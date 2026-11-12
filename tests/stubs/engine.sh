@@ -94,7 +94,7 @@ engine_up() {
     fi
     [ "$(cat "$STUB/state")" = absent ] && rm -rf "$STUB/disk"
     mkdir -p "$STUB/disk"
-    rm -rf "$STUB/guest-lib"
+    rm -rf "$STUB/guest-lib" "$STUB/attached"
     cp -R "$STUB/disk" "$STUB/guest-lib"
     echo "$persist" > "$STUB/boot-persist"
     rm -f "$STUB/guest-cache"
@@ -115,7 +115,7 @@ stub_boot_ended() {
         rm -rf "$STUB/disk"
         cp -R "$STUB/guest-lib" "$STUB/disk"
     fi
-    rm -rf "$STUB/boot-persist" "$STUB/guest-lib" "$STUB/guest-cache"
+    rm -rf "$STUB/boot-persist" "$STUB/guest-lib" "$STUB/guest-cache" "$STUB/attached"
 }
 
 engine_down() {
@@ -133,7 +133,39 @@ engine_down() {
 engine_destroy() {
     stub_log destroy
     stub_read after_destroy absent > "$STUB/state"
-    rm -rf "$STUB/disk" "$STUB/guest-lib" "$STUB/boot-persist" "$STUB/cache" "$STUB/guest-cache"
+    rm -rf "$STUB/disk" "$STUB/guest-lib" "$STUB/boot-persist" "$STUB/cache" "$STUB/guest-cache" "$STUB/attached"
+}
+
+# A RUN'S TREE, ATTACHED WHILE THE GUEST RUNS (#222). Recorded here as a file naming
+# the tree, and logged as `attach <run> <tree>` and `detach <run>`. The guest's side
+# mounts it with the logging `mount`. A test makes a daemon die by creating
+# daemon-dead.<run>, and an attach fail by creating attach_fails.
+engine_attach_tree() {
+    stub_log "attach $1 $2"
+    [ ! -f "$STUB/attach_fails" ] || { echo "vm: stub: attach refused" >&2; return 1; }
+    mkdir -p "$STUB/attached"
+    printf '%s\n' "$2" > "$STUB/attached/$1"
+}
+
+engine_tree_attached() {
+    [ -f "$STUB/attached/$1" ] || return 1
+    [ ! -f "$STUB/daemon-dead.$1" ] || return 3
+    return 0
+}
+
+engine_tree_slot() { printf '1\n'; }
+
+engine_detach_tree() {
+    stub_log "detach $1"
+    rm -f "$STUB/attached/$1"
+}
+
+engine_attached_runs() {
+    local record
+    for record in "$STUB/attached"/*; do
+        [ -f "$record" ] && printf '%s\n' "${record##*/}"
+    done
+    return 0
 }
 
 # Which kernel a boot runs is the real engine's business, and tests/boot-kernel.sh

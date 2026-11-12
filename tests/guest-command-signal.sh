@@ -79,11 +79,10 @@ cd "$CONSUMER" || exit 1
 identity="$("$VM" config | sed -n 's/^identity=//p')"
 machine="$("$VM" config | sed -n 's/^machine=//p')"
 mkdir -p "$identity"
-# The VM is up, booted by this harness for this root, so nothing boots and the
-# join is not refused.
-root="$("$VM" config | sed -n 's/^shared.root=//p')"
+# The VM is up, booted by this harness, so nothing boots and the join is not refused.
 run_tool="$(printf '%s' "$(cat "$SANDBOX/harness/scripts/lib/guest-run.sh")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-8)"
-printf '%s\t%s\n' "$root" "$run_tool" > "$machine/shared-boot"
+printf '%s\n' "$run_tool" > "$machine/shared-boot"
+qmp="$("$VM" config | sed -n 's/^qmp=//p')"
 # And the guest already carries this consumer's setup, so none runs.
 sha="$(shasum -a 256 setup.sh 2>/dev/null || sha256sum setup.sh)"
 printf '%s\n' "${sha%% *}" > "$GUEST/lib/setup-guest-command-signal.sha256"
@@ -100,6 +99,9 @@ perl -MPOSIX -e '
     exec { "/bin/sh" } "qemu-system-stub", "-c", q{n=0; while kill -0 "$FLTH_TEST_PID" 2>/dev/null && [ "$n" -lt 3600 ]; do /bin/sleep 1; n=$((n + 1)); done}, "$ARGV[0]/disk";
 ' "$identity" "$QEMU_PID"
 until [ -s "$QEMU_PID" ]; do /bin/sleep 0.05; done
+# Each run's tree is attached through QMP (#222), which the stand-in QEMU answers.
+mkdir -p "$(dirname "$qmp")"
+FLTH_VM_QMP="$qmp" FLTH_VM_SLOTS=32 "$FLTH_TEST_QMP_START" "$(cat "$QEMU_PID")"
 
 # Whatever a case leaves behind, so a failing run holds no process.
 LEFT="$SANDBOX/left"

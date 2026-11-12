@@ -203,8 +203,9 @@ check_eq "$(vm share)" "$(cd "$C" && pwd -P)/.vm-share" "share prints the host p
 out="$(vm config)"
 check_contains "$out" "identity=$IDENTITY" "config prints the shared machine's identity"
 check_contains "$out" "machine=$MACHINE" "and the shared machine"
-check_contains "$out" "shared.root=$(cd "$SANDBOX" && pwd -P)" "and the host directory it sees: the one holding the consumer"
-check_lacks "$out" "slot" "and no slot: there is none"
+check_contains "$out" "run.standing=" "and the run a call outside any session uses, whose tree is attached to the guest"
+check_lacks "$out" "shared.root" "and no host directory the guest sees at boot: there is none (#222)"
+check_lacks "$out" "slot.lock" "and no slot lock: there is none"
 check_contains "$out" "repo.guest=/repo" "and where the consumer repository is mounted in the guest"
 check_contains "$out" "cache.guest=none" "and that no cache is kept, none being declared"
 

@@ -62,6 +62,16 @@
 #                              that for this disk, or none needs to
 #   engine_forget_kernel       drop what engine_keep_kernel kept, when
 #                              the disk it came from is gone
+#   engine_attach_tree <run> <dir>
+#                              attach a host directory to the running guest
+#                              as the run's device, tagged with the run id,
+#                              served by a virtiofsd of its own (#222)
+#   engine_tree_attached <run> 0 attached, 1 not, 3 attached with its
+#                              virtiofsd gone
+#   engine_tree_slot <run>     the slot its device is on
+#   engine_detach_tree <run>   remove the device, then stop its daemon; the
+#                              guest has let go of the mount already
+#   engine_attached_runs       the runs with a device, one a line
 #   engine_run <script>        run a bash script as root in the guest;
 #                              exit with the script's status. stdout is
 #                              the script's stdout.

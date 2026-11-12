@@ -67,14 +67,13 @@ new_sandbox() {
     unset FLTH_CONFIG
     # What a guest or a person's shell leaves set, which sends a test somewhere else.
     unset FLTH_GUEST FLTH_SHARED_ROOT FLTH_SHARED_MEMORY FLTH_SHARED_CPUS FLTH_SHARED_DISK FLTH_SHARED_DEADLINE
-    # The shared guest sees the directory holding a consumer's main checkout. A
-    # sandbox may be inside a checkout (a worktree's own tmp/), and git would find
-    # that one, so git looks no higher than the sandbox: a consumer made here is its
-    # own main checkout, and the guest sees the directory it was made in.
-    GIT_CEILING_DIRECTORIES="$(cd "$(dirname "$SANDBOX")" && pwd -P)"
-    export GIT_CEILING_DIRECTORIES
     # A test that means to have a watchdog asks for one (tests/guest-watchdog.sh).
     export FLTH_WATCHDOG=off
+    # A test that drives the real engine attaches a run's tree through these: a
+    # virtiofsd that only holds its socket, and a QMP that tracks devices (#222). A
+    # stand-in QEMU starts the server: `"$FLTH_TEST_QMP_START" <its pid>`.
+    export FLTH_VIRTIOFSD="$REPO/tests/stubs/virtiofsd"
+    export FLTH_TEST_QMP_START="$REPO/tests/stubs/start-qmp"
     export FLTH_TEST_MEMINFO="$SANDBOX/meminfo"
     printf 'MemAvailable:   67108864 kB\n' > "$FLTH_TEST_MEMINFO"
     mkdir -p "$SANDBOX/memory-bin"

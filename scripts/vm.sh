@@ -20,7 +20,7 @@
 #   vm.sh config           print the resolved configuration
 #
 # NOT IN THE USAGE, AND NO CHORE TASK, ON PURPOSE: `session-begin <pid>`,
-# `session-end <pid>`, `run-id` and `guest-tree` are vm-session.sh's
+# `session-end <pid>`, `tree-lost <run>`, `run-id` and `guest-tree` are vm-session.sh's
 # and guest-test's plumbing, the calls that make a session visible to the reaper,
 # tell it whether there is a VM it may keep and set up a run on a shared guest.
 # `up-boot` is the boot `up` starts in a process group of its own (vm_up). A
@@ -105,6 +105,8 @@ sha256_of() {
 # goes to stderr, so the stdout of `vm.sh run` is only the command's.
 apply_setup() {
     local mode="$1" script hash guest force=0 payload out rc stamp take_turn with_tree
+    # The setup reads this consumer's tree, which is the run's device.
+    shared_attach || return
     script="$FLTH_ROOT/$CFG_setup_script"
     hash="$(sha256_of "$script")" || return
     [ "$mode" = force ] && force=1
@@ -201,6 +203,8 @@ shared_kernel_explain() {
 # reads the state afresh and finds the VM running. An owner that died
 # leaves a lock whose pid is gone, which the next caller takes over.
 UP_LOCK_WAIT_SECS="${FLTH_UP_LOCK_WAIT_SECS:-2700}"
+# Whether this process holds the lock, so that what it calls does not wait for itself.
+UP_LOCK_HELD=0
 
 up_lock_take() {
     local waited=0 owner
@@ -227,6 +231,7 @@ up_lock_try() {
         rm -rf "$lock"
     done
     echo "$$" > "$lock/pid"
+    UP_LOCK_HELD=1
     trap 'rm -rf "$FLTH_MACHINE_DIR/up.lock"' EXIT
 }
 
@@ -235,6 +240,7 @@ up_lock_try() {
 # other. The EXIT trap covers up's own `exit` paths.
 up_lock_drop() {
     rm -rf "$FLTH_MACHINE_DIR/up.lock"
+    UP_LOCK_HELD=0
     trap - EXIT
 }
 
@@ -314,6 +320,29 @@ vm_watchdog_end() {
     confirmed_stopped || true
     [ "$have_lock" = 0 ] || up_lock_drop
     for pid in $pids; do
+        kill -TERM "$pid" 2>/dev/null || true
+    done
+}
+
+# THE WATCHDOG FOUND A RUN'S virtiofsd GONE (#222): its device goes before anything
+# else runs there, then the run ends, and the suites on that run are told why and
+# stopped, as for a guest the watchdog ends. Other runs are not touched.
+vm_tree_lost() {
+    local run="$1" attached=0 marker pid start told reason
+    engine_tree_attached "$run" || attached=$?
+    [ "$attached" = 3 ] || return 0
+    reason="the virtiofsd serving run $run's tree has gone"
+    told="$(watchdog_told)"
+    mkdir -p "$told"
+    engine_detach_tree "$run" || true
+    engine_run "bash $FLTH_GUEST_RUNS/run.sh end $run" >&2 || true
+    for marker in "$(sessions_dir)"/*; do
+        [ -f "$marker" ] || continue
+        [ "$(cut -f4 "$marker" 2>/dev/null || true)" = "$run" ] || continue
+        IFS=$'\t' read -r pid start _ < "$marker" || true
+        case "$pid" in '' | *[!0-9]*) continue ;; esac
+        [ "$(process_start "$pid" || true)" = "$start" ] || continue
+        printf '%s\n' "$reason" > "$told/$pid"
         kill -TERM "$pid" 2>/dev/null || true
     done
 }
@@ -628,7 +657,10 @@ report_lost_guest() {
 }
 
 # A call into the guest. Keeps its status, and reports when that is ssh's own.
-guest_run() { guest_call_held "$(guest_call_script "$1")"; }
+guest_run() {
+    shared_attach || return
+    guest_call_held "$(guest_call_script "$1")"
+}
 
 # The same, outside any run of a shared guest. A setup is what makes the tools every
 # run uses, and it enters a namespace of its own (`run.sh setup`), so it must not go
@@ -831,6 +863,13 @@ vm_reap() {
         return 0
     fi
     live_sessions >/dev/null
+    # A device whose run has no live session: one killed outright, before it could end
+    # its run. A worktree's standing run has no session, and keeps its device.
+    local run
+    while IFS= read -r run; do
+        case "$run" in '' | *-worktree) continue ;; esac
+        shared_run_gone "$run"
+    done < <(engine_attached_runs)
     echo "[vm] left running: the shared guest stays up for the next run. 'chore vm:down' stops it when nobody is using it." >&2
 }
 
@@ -950,10 +989,48 @@ shared_new_run_id() {
 shared_run_places() {
     local cache=-
     [ -z "$FLTH_SHARED_CACHE" ] || cache="/var/lib/fs-linux-test-harness/caches/$CFG_project_name"
-    printf '%s %s %s %s' \
-        "$(quote_for_guest "$FLTH_REPO_GUEST/$FLTH_SHARED_RELATIVE")" \
-        "$(quote_for_guest "$FLTH_SHARE_GUEST/$FLTH_SHARED_RELATIVE/$CFG_share_dir")" \
-        "$cache" "$CFG_project_name"
+    printf '%s %s %s %s' "$(shared_run_id)" "$(quote_for_guest "$CFG_share_dir")" "$cache" "$CFG_project_name"
+}
+
+# THE RUN'S TREE IS A DEVICE OF ITS OWN (#222), attached to the running guest the
+# first time the run needs it, tagged with the run id, and mounted over /repo in the
+# run's namespace (lib/guest-run.sh). A call outside any session uses its worktree's
+# standing run, whose device lasts as long as the guest. Attaching takes the up
+# lock, so two calls of one run attach it once, and a free slot is taken by one.
+shared_attach() {
+    local run rc=0
+    run="$(shared_run_id)"
+    engine_tree_attached "$run" || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        3) shared_tree_lost "$run" ;;
+    esac
+    if [ "$UP_LOCK_HELD" = 1 ]; then
+        engine_attach_tree "$run" "$FLTH_ROOT"
+        return
+    fi
+    up_lock_take
+    rc=0
+    engine_tree_attached "$run" || rc=$?
+    if [ "$rc" != 0 ] && ! engine_attach_tree "$run" "$FLTH_ROOT"; then
+        up_lock_drop
+        return 1
+    fi
+    up_lock_drop
+}
+
+# A RUN WHOSE virtiofsd HAS GONE. A request the guest sends to a device whose daemon
+# has gone never completes, and removing the device after one wedges hot-plug for the
+# whole guest. So the device goes first, before anything else runs in that run, and
+# only then are the run's processes stopped and its namespace dropped. The call that
+# found it fails with the interrupted status: the suite did not fail, its tree went.
+shared_tree_lost() {
+    local run="$1"
+    echo "vm: the virtiofsd serving $FLTH_ROOT to run $run has gone. Its device is removed before anything" >&2
+    echo "    else runs there, and the run is ended. This is not a failure of the suite: run it again." >&2
+    engine_detach_tree "$run" || true
+    engine_run "bash $FLTH_GUEST_RUNS/run.sh end $run" >&2 || true
+    exit "$WATCHDOG_STATUS"
 }
 
 shared_in_run() {
@@ -966,6 +1043,7 @@ guest_call_script() { shared_in_run "$1"; }
 
 # A guest-test's run has its own copy of the tree (lib/guest-run.sh).
 vm_guest_tree() {
+    shared_attach || return
     engine_run "bash $FLTH_GUEST_RUNS/run.sh tree $(shared_run_id) $(shared_run_places) $(quote_for_guest "$CFG_share_dir")" >&2
 }
 
@@ -1001,53 +1079,56 @@ guest_run_listed() {
     return "$rc"
 }
 
-# WHAT A BOOT FIXED FOR EVERYONE WHO JOINS. The guest sees one host directory and carries
-# one lib/guest-run.sh. A join with another directory would mount a path that is not
-# there, and one from a harness with another tool would call it with the wrong words,
-# so it is refused here, where it can say why. Nobody is stopped for it: the guest is
-# in use, and it can be joined with its own settings, or later by a new boot.
+# WHAT A BOOT FIXED FOR EVERYONE WHO JOINS: the lib/guest-run.sh it carries. A join
+# from a harness with another tool would call it with the wrong words, so it is
+# refused here, where it can say why. Nobody is stopped for it: the guest is in use,
+# and it can be joined by that version, or later by a new boot.
 shared_boot_record() { printf '%s/shared-boot\n' "$FLTH_MACHINE_DIR"; }
 
 shared_boot_identity() {
-    printf '%s\t%s\n' "$FLTH_SHARED_ROOT" "$(flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")")"
+    flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")"
 }
 
 refuse_other_boot() {
-    local recorded root
+    local recorded
     recorded="$(cat "$(shared_boot_record)" 2>/dev/null || true)"
     [ "$recorded" != "$(shared_boot_identity)" ] || return 0
     if [ -z "$recorded" ]; then
         echo "vm: the shared guest has no record of how it was booted, so joining it is refused." >&2
     else
-        root="${recorded%%$'\t'*}"
-        if [ "$root" != "$FLTH_SHARED_ROOT" ]; then
-            if [ "$FLTH_SHARED_ROOT_FROM" = checkout ]; then
-                echo "vm: the shared guest was booted with FLTH_SHARED_ROOT=$root, and this call has $FLTH_SHARED_ROOT," >&2
-                echo "    the directory holding $CFG_project_name's main checkout. FLTH_SHARED_ROOT=$root joins it, if that holds this tree." >&2
-            else
-                echo "vm: the shared guest was booted with FLTH_SHARED_ROOT=$root, and this call has $FLTH_SHARED_ROOT." >&2
-            fi
-        else
-            echo "vm: the shared guest was booted by another version of the harness." >&2
-        fi
+        echo "vm: the shared guest was booted by another version of the harness." >&2
     fi
-    echo "    Nothing ran. Join with what it was booted with, or again once it has stopped." >&2
+    echo "    Nothing ran. Join with that version, or again once it has stopped." >&2
     exit 1
 }
 
 # A run nobody is on the list for any more: stop what it left and delete its root,
 # if the guest is there to ask. Nothing depends on this having worked. What it fails
 # to free goes with the boot.
+#
+# THE RUN ENDS IN THE GUEST BEFORE ITS DEVICE IS DETACHED: its processes are stopped,
+# its loop devices detached and its namespace dropped, so nothing can use the mount
+# when the device and then its virtiofsd go (#222). A daemon that has already gone
+# is the exception: its device goes first (shared_tree_lost says why).
 shared_run_gone() {
-    local run="$1" marker
+    local run="$1" marker attached=0
     [ -n "$run" ] || return 0
     for marker in "$(sessions_dir)"/*; do
         [ -f "$marker" ] || continue
         [ "$(cut -f4 "$marker" 2>/dev/null || true)" != "$run" ] || return 0
     done
-    engine_alive "$(engine_identity)" || return 0
-    engine_run "bash $FLTH_GUEST_RUNS/run.sh end $run" >&2 ||
-        echo "vm: run $run could not be cleaned up in the guest; what it left goes when the guest stops." >&2
+    engine_tree_attached "$run" || attached=$?
+    if [ "$attached" = 3 ]; then
+        engine_detach_tree "$run" || true
+        attached=1
+    fi
+    if engine_alive "$(engine_identity)"; then
+        engine_run "bash $FLTH_GUEST_RUNS/run.sh end $run" >&2 ||
+            echo "vm: run $run could not be cleaned up in the guest; what it left goes when the guest stops." >&2
+    fi
+    if [ "$attached" = 0 ] && ! engine_detach_tree "$run"; then
+        echo "vm: run $run's tree is still attached; it goes when the guest stops." >&2
+    fi
 }
 
 # The live suites, as `name (pid N)`, comma-separated.
@@ -1433,9 +1514,9 @@ test.guest_command=$CFG_test_guest_command
 cache.size=${FLTH_SHARED_CACHE:-none}
 cache.guest=$([ -n "$FLTH_SHARED_CACHE" ] && echo "$FLTH_CACHE_GUEST" || echo none)
 machine=$FLTH_MACHINE_DIR
-shared.root=$FLTH_SHARED_ROOT
-shared.root.from=$FLTH_SHARED_ROOT_FROM
-shared.relative=$FLTH_SHARED_RELATIVE
+run.standing=$(shared_run_prefix)-worktree
+qmp=${FLTH_VM_QMP:-none}
+slots=${FLTH_SHARED_SLOTS:-32}
 identity=$(engine_identity)
 EOF
 }
@@ -1454,7 +1535,7 @@ case "$command" in
         shift
         exec "$(dirname "$SELF")/vm-session.sh" "$@"
         ;;
-    up | up-boot | run | watchdog-end | watchdog-told | exec | put | share | provision | reload | test | guest-test | down | status | hold | reap | destroy | config | session-begin | session-end | run-id | guest-tree) ;;
+    up | up-boot | run | watchdog-end | watchdog-told | tree-lost | exec | put | share | provision | reload | test | guest-test | down | status | hold | reap | destroy | config | session-begin | session-end | run-id | guest-tree) ;;
     *)
         echo "vm: unknown command '$command'" >&2
         usage >&2
@@ -1502,6 +1583,7 @@ case "$command" in
     config) vm_config ;;
     watchdog-end) vm_watchdog_end "$1" ;;
     watchdog-told) vm_watchdog_told "$1" ;;
+    tree-lost) vm_tree_lost "$1" ;;
     run-id) shared_new_run_id ;;
     guest-tree) vm_guest_tree ;;
     session-begin | session-end)

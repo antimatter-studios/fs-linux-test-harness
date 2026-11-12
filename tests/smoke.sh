@@ -3,12 +3,14 @@
 # smoke.sh — the harness end to end, through a REAL VM.
 #
 # Boots the shared guest for tests/smoke-consumer on this host (KVM on Linux, HVF
-# on macOS), with FLTH_SHARED_ROOT unset so the guest sees the directory the
-# harness checkout is in, as every consumer's does (#220), and checks every
-# promise the harness makes against the machine itself:
+# on macOS), as every consumer's is booted (#220), and checks every promise the
+# harness makes against the machine itself:
 #
 #   up / setup    the shared guest boots, the consumer's setup installs its
 #                 tooling inside it, the guest deadline is armed
+#   attach        each run's tree is a virtiofs device attached to the running
+#                 guest, and a session's is detached when it ends, its daemon
+#                 after its device (#222)
 #   disposable    a run that leaves a file, a loop device and a mount
 #                 behind changes not one byte of the machine's disk, and
 #                 the next boot sees none of it
@@ -69,8 +71,7 @@ case "$SMOKE_GUEST" in
         ;;
     *) echo "smoke: FLTH_SMOKE_GUEST must be debian-12 or debian-13, got '$SMOKE_GUEST'" >&2; exit 2 ;;
 esac
-# The default root is what is proven here: the directory holding this checkout.
-unset FLTH_SHARED_ROOT FLTH_SHARED_DEADLINE
+unset FLTH_SHARED_DEADLINE
 # A machine of the smoke run's own, beside the one this host's consumers share.
 # chores.yml's net for a smoke run that never ends names the same directory.
 export FLTH_CACHE_DIR="${FLTH_SMOKE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/fs-linux-test-harness-smoke}"
@@ -108,7 +109,14 @@ qemu_process() {
     [ -n "$identity" ] || return 1
     ps -eo pid=,args= | awk -v want="$identity/" '$2 ~ /qemu-system-/ && index($0, want) > 0'
 }
-qemu_memory() { qemu_process | sed -n 's/.*mem-path=\([^, ]*\).*/\1/p'; }
+# A memory file the provider named; the harness's own backend is a directory, in
+# which QEMU unlinks the file it makes, so there is nothing to reclaim (#222).
+qemu_memory() {
+    local path
+    path="$(qemu_process | sed -n 's/.*mem-path=\([^, ]*\).*/\1/p')"
+    [ -f "$path" ] && printf '%s\n' "$path"
+    return 0
+}
 memory_stamp() { ruby -e 's = File.stat(ARGV[0]); puts "#{s.dev}:#{s.ino}"' "$1"; }
 check_artifacts_gone() {
     local memory="$1" action="$2" artifact identity remaining=""
@@ -129,7 +137,7 @@ check_artifacts_gone() {
 # has to be down for this to answer for the smoke guest alone.
 forwarders_left() {
     ps -axww -o command= |
-        awk -v want="$("$VM" config | sed -n 's/^shared.root=//p')" 'index($0, want) > 0 && /[n]otify-forwarder/ { n++ } END { print n + 0 }'
+        awk -v want="$CONSUMER" 'index($0, want) > 0 && /[n]otify-forwarder/ { n++ } END { print n + 0 }'
 }
 check_no_forwarders() {
     local left attempt=0
@@ -189,13 +197,35 @@ boot_or_stop "$rc"
 echo "  (boot + setup took $(( $(date +%s) - t0 ))s)"
 check_eq "$(state)" running "the VM is running"
 memory="$(qemu_memory)"
-if [ "$(uname -s)" = Darwin ]; then
-    check_true '[ -n "$memory" ] && [ -f "$memory" ]' "the running QEMU's shared-memory file is observed" "no shared-memory file was found for the running QEMU"
-fi
 smoke_config="$("$VM" config)"
 check_contains "$smoke_config" "machine=$FLTH_CACHE_DIR/machines/shared-$SMOKE_GUEST" "the machine is the shared guest's, named for its release"
-check_contains "$smoke_config" "shared.root=$(cd "$REPO/.." && pwd -P)" "and it sees the directory holding this checkout, with nothing set"
-check_contains "$smoke_config" "shared.root.from=checkout" "which config says was derived"
+check_contains "$(qemu_process)" "share=on" "guest memory is a shared backend, which a virtiofsd can reach"
+
+step "attach: each run's tree is a device of its own (#222)"
+# The oracles are QEMU's own QMP, the guest's findmnt, and the process
+# table: what the harness says is attached has to be what QEMU and the guest have.
+qmp="$(printf '%s\n' "$smoke_config" | sed -n 's/^qmp=//p')"
+standing="$(printf '%s\n' "$smoke_config" | sed -n 's/^run.standing=//p')"
+devices() { perl "$REPO/scripts/lib/qmp.pl" "$qmp" '{"execute":"qom-list","arguments":{"path":"/machine/peripheral"}}' 2>/dev/null; }
+check_contains "$(devices)" "\"fs-$standing\"" "QEMU has the standing run's device"
+check_eq "$("$VM" run "findmnt -n -o FSTYPE $repo_guest" 2>/dev/null)" virtiofs "and the run sees its tree at $repo_guest over virtiofs"
+check_eq "$("$VM" run "findmnt -n -o SOURCE $repo_guest" 2>/dev/null)" "$standing" "tagged with its run id"
+attach_dir="$CONTENDER/attach"
+mkdir -p "$attach_dir"
+attach_machine="$(printf '%s\n' "$smoke_config" | sed -n 's/^machine=//p')"
+"$VM" session bash -c '
+    "$1" run true || exit
+    printf "%s\n" "$FLTH_RUN_ID" > "$2/run"
+    sed -n "s/^pid //p" "$3/attached/$FLTH_RUN_ID" > "$2/pid"
+    "$1" run "findmnt -n -o SOURCE '"$repo_guest"'" > "$2/source"
+' flth-attach "$VM" "$attach_dir" "$attach_machine" 2>"$attach_dir/err"
+check_eq "$?" 0 "a session runs on its own tree ($(tail -n 1 "$attach_dir/err"))"
+session_run="$(cat "$attach_dir/run" 2>/dev/null)"
+check_eq "$(cat "$attach_dir/source" 2>/dev/null)" "$session_run" "a device tagged with the session's run"
+check_true '! devices | grep -q "\"fs-$session_run\""' "and when it ended its device was removed from QEMU" "its device is still in QEMU"
+attach_pid="$(cat "$attach_dir/pid" 2>/dev/null)"
+check_true '[ -n "$attach_pid" ] && ! kill -0 "$attach_pid" 2>/dev/null' "and its virtiofsd ($attach_pid) is gone" "its virtiofsd is still running"
+check_contains "$(devices)" "\"fs-$standing\"" "while the standing run keeps its own"
 check_eq "$("$VM" run hostname 2>/dev/null)" "shared-$SMOKE_GUEST" "the guest's hostname is the shared machine's name"
 check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux shared-$SMOKE_GUEST" "uname -a runs in the guest"
 check_contains "$("$VM" run 'mkfs.ext4 -V 2>&1 | head -1' 2>/dev/null)" "mke2fs" "the consumer's setup installed its tooling inside the VM"

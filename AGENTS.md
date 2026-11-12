@@ -358,18 +358,22 @@ prints `PASS  <name> (N checks)` and sets the exit status.
   reads `FLTH_*` variables that `engine_prepare` exports, and it stops at the
   first missing one if run by hand.
 - **There is one guest, and nobody has a VM of their own (#220).** The machine is
-  `machines/shared-<guest>/`, its `/repo` and `/share` mount the shared directory
-  (`FLTH_SHARED_ROOT`, by default the directory holding the consumer's main
-  checkout, found through `git rev-parse --git-common-dir`), and each run binds
-  its own tree and share over them in a private mount namespace
-  (`scripts/lib/guest-run.sh`, sent to the guest at boot). Calls into the guest go
-  through `guest_call_script`. `tests/stubs/engine.sh` runs that script here with
-  `mount`, `unshare` and `nsenter` logging stand-ins (its own, or the test's from
-  `make_stub_guest_tools`), and `tests/smoke-shared/guest.sh` holds a real guest
-  to it. A test sandbox under a checkout's `tmp/` would find that checkout through
-  git, so `new_sandbox` sets `GIT_CEILING_DIRECTORIES` and a consumer made there
-  sees the sandbox. `tests/shared-default-root.sh` holds the derivation to git's
-  own answer.
+  `machines/shared-<guest>/`, and it shares no host directory at boot: each run
+  attaches its own tree while the guest runs (#222), a `vhost-user-fs` device on a
+  free root port, served by a virtiofsd of its own (`engine_attach_tree` in
+  `scripts/lib/engine-vagrant.sh`, through `scripts/lib/qmp.pl`), and mounts it
+  over `/repo` in a private mount namespace (`scripts/lib/guest-run.sh`, sent to the
+  guest at boot). Calls into the guest go through `guest_call_script`, after
+  `shared_attach`. `tests/stubs/engine.sh` records attachments and runs the guest's
+  side here with logging stand-ins for `mount`, `unshare` and `nsenter`; tests that
+  drive the real engine get a stand-in QMP (`tests/stubs/qmp-server.pl`, started by
+  `$FLTH_TEST_QMP_START`) and virtiofsd (`tests/stubs/virtiofsd`).
+- **A virtiofsd must never go while the guest can use its mount.** A request sent
+  after the daemon has gone never completes, and removing the device then wedges
+  hot-plug for the whole guest until it reboots. So a run ends in the guest before
+  its device is removed, the device goes before its daemon is stopped, and a daemon
+  that died anyway has its device removed before anything else runs in that run.
+  Keep that order in any new path that ends a run.
 - **A run's writes are gone when its boot stops.** Every boot is disposable
   (QEMU `snapshot=on`), and each consumer's setup runs again on the next boot it
   joins. A test that wants the guest to remember something between boots is

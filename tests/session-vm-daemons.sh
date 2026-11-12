@@ -106,6 +106,7 @@ case "$1" in
             exec { "/bin/sh" } "qemu-system-stub", "-c", q{n=0; while kill -0 "$FLTH_TEST_PID" 2>/dev/null && [ "$n" -lt 3600 ]; do sleep 1; n=$((n + 1)); done}, "$ARGV[0]/disk";
         ' "$VAGRANT_DOTFILE_PATH"
         until [ -s "$STUB/qemu.pid" ]; do sleep 0.05; done
+        "$FLTH_TEST_QMP_START" "$(cat "$STUB/qemu.pid")"
         ;;
     halt)
         # QEMU and virtiofsd, from the provider's own records. Not the forwarders:

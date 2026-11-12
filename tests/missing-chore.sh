@@ -39,7 +39,7 @@ check_contains "$(PATH="$bare" command -v bash)" "bash" "and still has everythin
 # word and the run's last line rather than the whole run three times.
 says() { case "$out" in *"$1"*) echo yes ;; *) echo no ;; esac; }
 
-t=shared-default-root
+t=shared-worktrees
 out="$(PATH="$bare" bash "$REPO/tests/$t.sh" 2>&1)"
 rc=$?
 last="$(printf '%s' "$out" | tail -n 1)"

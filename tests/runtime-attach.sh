@@ -87,4 +87,26 @@ rm -f "$FLTH_TEST_STUB/daemon-dead.$two_run"
 (cd "$TWO" && "$VM" exec 'echo again') >/dev/null 2>&1
 check_eq "$?" 0 "the next call attaches the tree again"
 
+# --- the watchdog finds a run's virtiofsd gone (vm-watchdog.sh, look_at_trees) ----
+
+# A session whose command waits, on a run with its tree attached.
+GO="$SANDBOX/go"
+(cd "$ONE" && exec "$VM" session bash -c '"$1" run true && touch "$2.started" && until [ -f "$2" ]; do /bin/sleep 0.1; done' \
+    flth-test "$VM" "$GO") >/dev/null 2>"$SANDBOX/lost.err" &
+lost_session=$!
+ticks=0
+until [ -f "$GO.started" ] || [ "$ticks" -ge 300 ]; do /bin/sleep 0.1; ticks=$((ticks + 1)); done
+lost_run="$(cut -f4 "$FLTH_CACHE_DIR/machines/shared-debian-12/sessions/$lost_session" 2>/dev/null)"
+check_contains "$lost_run" "-" "a session's run has its tree attached"
+: > "$CALLS"
+: > "$FLTH_TEST_STUB/daemon-dead.$lost_run"
+(cd "$ONE" && "$VM" tree-lost "$lost_run") >/dev/null 2>&1
+wait "$lost_session"
+check_eq "$?" 75 "the session whose tree's daemon went ends with the interrupted status"
+check_contains "$(cat "$SANDBOX/lost.err")" "has gone" "saying why"
+order="$(grep -nE "^(run|detach $lost_run)$" "$CALLS" | head -n 2 | sed 's/^[0-9]*://' | paste -sd, -)"
+check_eq "$order" "detach $lost_run,run" "its device was removed before anything ran in the guest"
+: > "$GO"
+rm -f "$FLTH_TEST_STUB/daemon-dead.$lost_run"
+
 finish runtime-attach

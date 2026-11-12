@@ -137,8 +137,8 @@ and the runner that starts it runs it through
 wrapper that boots the VM sources `../fs-linux-test-harness/scripts/vm-session.sh`
 near its top instead; its run ends when it exits.
 
-Nothing else is set up: every consumer on the host uses one shared guest, which
-sees the directory holding the consumer's main checkout ([One guest for every
+Nothing else is set up: every consumer on the host uses one shared guest, and each
+run attaches its own tree to it while it runs ([One guest for every
 consumer](#one-guest-for-every-consumer)).
 
 Copy-ready versions of all of this are in [`examples/minimal/`](./examples/minimal/);
@@ -434,7 +434,7 @@ relative, and must not leave the repository.
 | `chore vm:hold` | Mark the guest as deliberately running (its deadline stands down). |
 | `chore vm:reap` | Stop a guest whose boot did not finish, and drop suites that have gone from the list. Meant for `lifecycle: after_all`. An idle shared guest is not a leak, and stays up. |
 | `chore vm:destroy` | Delete the shared guest and its disk, unless a suite is using it. The box stays in Vagrant's store, so the next boot does not download it again. |
-| `chore vm:config` | Print the resolved config, the shared guest's machine, the host directory it sees (`shared.root=`), and where that came from (`shared.root.from=checkout` or `FLTH_SHARED_ROOT`). |
+| `chore vm:config` | Print the resolved config, the shared guest's machine, its QMP socket (`qmp=`), the run a call outside any session uses (`run.standing=`) and how many trees can be attached at once (`slots=`). |
 | `chore vm:host:check` | Check the host; print the exact install command for anything missing. |
 
 ### For the harness itself (`chores.yml`)
@@ -453,7 +453,8 @@ relative, and must not leave the repository.
 | `FLTH_CONFIG` | search upward | Path of the consumer's config. |
 | `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
 | `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and Vagrant's temporary directory, on a path short enough for a socket. |
-| `FLTH_SHARED_ROOT` | the directory holding the consumer's main checkout | The host directory the shared guest sees. Unset, it is derived through git, so a worktree resolves to the same directory as its main checkout. See [One guest for every consumer](#one-guest-for-every-consumer). |
+| `FLTH_SHARED_SLOTS` | `32` | How many runs' trees can be attached to the shared guest at once: the free PCIe root ports it boots with, 1–64. A run past it is refused, naming the setting. |
+| `FLTH_VIRTIOFSD` | `virtiofsd` on PATH, then `/usr/libexec/virtiofsd` | The virtiofsd that serves a run's tree. |
 | `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` | `8G`, `8`, `64G` | The size of the shared guest. |
 | `FLTH_SHARED_DEADLINE` | `480` | Minutes the shared guest stays up **with nothing asking anything of it**, unless held. Every `run` and `exec` re-arms it when the call starts and when it ends, so a suite of many calls is never cut off however long it runs; only a single call longer than this is. The setup call re-arms it too. The guest takes new logins until it powers off. Re-arming happens at most once in a sixth of this, and at most once a minute, so the poweroff can fall up to that much early. |
 | `FLTH_WATCHDOG` | on | `off` starts no [watchdog](#what-stops-a-vm) with a guest. |
@@ -475,9 +476,9 @@ falling back.
 
 | Host | Accelerator | Box | Vagrant provider plugin | Firmware | Shared directory |
 | --- | --- | --- | --- | --- | --- |
-| macOS, Apple Silicon | HVF | `christhomas/vagrant-rpi-bookworm-arm64` | `vagrant-qemu-christhomas` + `vagrant-notify-forwarder-christhomas` (forks that fix Mac-specific problems) | Homebrew QEMU's | virtiofs |
-| Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | 9p |
-| Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned | stock `vagrant-qemu` | none (SeaBIOS) | 9p |
+| macOS, Apple Silicon | HVF | `christhomas/vagrant-rpi-bookworm-arm64` | `vagrant-qemu-christhomas` + `vagrant-notify-forwarder-christhomas` (forks that fix Mac-specific problems) | Homebrew QEMU's | virtiofs, attached per run |
+| Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
+| Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `vagrant-qemu` | none (SeaBIOS) | virtiofs, attached per run |
 
 **Apple Silicon smoke runs have been recorded.** On 2026-11-03,
 `tests/smoke.sh` ran six times during the work on #84, using
@@ -524,15 +525,13 @@ and its GitHub release is in a private repository, whose download URL
 answers 404 to Vagrant. `chore vm:host:check` says so and prints the
 command that adds a copy of the `.box` file by hand.
 
-**Why 9p on Linux:** the stock provider has no virtiofs support; 9p
-needs no daemon and no root. The **share** uses
-`security_model=mapped-xattr`, so root in the guest can create files the
-host user owns. The **repository** mount uses `security_model=none`, so
-the guest sees the host's real ownership, modes and extended attributes:
-mapped-xattr synthesises the xattr namespace, and a tool that walks the
-tree reading attributes is told one exists and then that there is no data
-for it. Nothing writes ownership into the repository from the guest, so
-there is nothing to map.
+**Why virtiofs on Linux too:** a run's tree is attached while the guest runs, and
+QEMU has no way to add a 9p device's backend at runtime, only from its command line.
+The stock provider has no virtiofs support of its own, so the harness starts the
+distribution's virtiofsd itself, unprivileged and with no sandbox, and attaches the
+device through QMP (see [One guest for every consumer](#one-guest-for-every-consumer)).
+The Linux aarch64 path is untested: its guest boots UEFI with ACPI, so it takes the
+same `device_del` as x86_64.
 
 **Where state lives:** there is one machine for each guest release,
 `FLTH_CACHE_DIR/machines/shared-<guest>/`, outside every repository; the
@@ -749,25 +748,37 @@ chore test:vm      # in another, or another worktree of the same one, at the sam
 chore vm:down      # when you are done: stops it if nobody is using it
 ```
 
-**The guest sees one host directory**, `FLTH_SHARED_ROOT`. Unset, it is the
-directory holding the consumer's **main checkout**, found through git's common
-directory, so a worktree resolves to the same directory as the checkout it was
-added from, wherever git put it under that directory. A tree git does not track
-is its own main checkout. With checkouts side by side in `~/projects` and
-worktrees in `~/projects/worktrees/...`, every consumer and every worktree sees
-`~/projects`; on a CI runner the consumer at `/home/runner/work/<repo>/<repo>`
-sees `/home/runner/work/<repo>`, which also holds its sibling checkouts.
-`chore vm:config` says what a call has (`shared.root=`) and where it came from
-(`shared.root.from=`). Set `FLTH_SHARED_ROOT` to override it, for instance to a
-directory holding checkouts that are not side by side.
+**Each run attaches its own tree** to the running guest (#222): a `vhost-user-fs`
+device served by a virtiofsd of its own, hot-plugged into one of the free PCIe root
+ports the guest boots with (`FLTH_SHARED_SLOTS`, 32), tagged with the run's id, and
+mounted at `/repo` in the run's namespace. `/share` is the consumer's `[share] dir`
+in that tree. So a tree anywhere on the host can be tested: a worktree on another
+volume or under `/tmp` included, and there is no host directory to set. Attaching
+takes about a fifth of a second. A session's run is attached at its first call and
+detached when it ends; a call outside any session uses its worktree's standing run,
+which stays attached as long as the guest runs. `vm.sh reap` detaches the device of
+a run whose session died without ending it.
 
-Every consumer joining one boot needs the same directory and the same harness
-version. A join that differs is refused, saying which and what joins it, because
-the guest was given both when it booted. A tree outside the directory is refused
-too, naming the directory and how it was found.
+**A run's virtiofsd never goes while the guest can use its mount.** A request the
+guest sends after the daemon has gone never completes, and removing that device then
+wedges PCI hot-plug and every new virtiofs mount in the guest until it reboots. So:
 
-The guest can read and write everything under that directory. A run only has its
-own tree mounted, at `/repo`, and its own share, at `/share`.
+- the daemon runs in a session of its own, where no signal to a suite reaches it;
+- a run ends in the guest first: its processes are stopped, the loop devices backed
+  by its tree detached, and its namespace dropped. Only then is the device removed,
+  then its chardev, and only then is the daemon stopped, if it has not stopped by
+  itself;
+- a daemon that has gone anyway is found by the watchdog each minute and by the next
+  call of its run. Its device is removed at once, before anything else runs in that
+  run; then the run is ended, and its suites end with **status 75**, saying why.
+
+On a Linux host the device is removed with `device_del`, which q35's ACPI hot-plug
+takes in tens of milliseconds. The macOS guest has no ACPI, and its kernel waits five
+seconds after `device_del`, so the guest is asked to power the slot off itself, about
+a second.
+
+Every consumer joining one boot needs the same harness version: a join from another
+is refused, because the guest was given the version's `guest-run.sh` when it booted.
 
 **One boot, each consumer's own setup.** The first suite boots the guest. The machine
 is `machines/shared-<guest>/`, so a consumer naming another `[vm] guest` gets a guest
@@ -904,13 +915,13 @@ vagrant plugin install vagrant-notify-forwarder-christhomas --plugin-version 0.7
 **Linux x86_64** (a CI runner does all of this with `scripts/ci-setup-linux.sh`)
 
 ```sh
-sudo apt-get install qemu-system-x86 qemu-utils
+sudo apt-get install qemu-system-x86 qemu-utils virtiofsd
 # Vagrant 2.4.9 from HashiCorp's apt repository, then:
 vagrant plugin install vagrant-qemu --plugin-version 0.6.3
 # and read-write /dev/kvm (the kvm group)
 ```
 
-**Linux aarch64.** `apt-get install qemu-system-arm qemu-utils qemu-efi-aarch64`
+**Linux aarch64.** `apt-get install qemu-system-arm qemu-utils qemu-efi-aarch64 virtiofsd`
 and read-write `/dev/kvm`. HashiCorp ships no linux-arm64 Vagrant, so a
 current one runs from source under bundler, with its plugins in the
 Gemfile's `:plugins` group (Vagrant's bundler mode does not use

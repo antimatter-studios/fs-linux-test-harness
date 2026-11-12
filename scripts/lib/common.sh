@@ -47,8 +47,8 @@ flth_load() {
     FLTH_HOLD="$FLTH_MACHINE_DIR/keep-running"
 }
 
-# THE SHARED GUEST (#153, #220). Every consumer's suites use one guest, the one
-# every other consumer on the host uses, and nobody has a VM of their own. The
+# THE SHARED GUEST (#153, #220, #222). Every consumer's suites use one guest, the
+# one every other consumer on the host uses, and nobody has a VM of their own. The
 # machine is therefore nobody's: it is named for its guest release, and what a
 # consumer's [vm] section says about memory, CPUs, disk, the SSH port and the
 # deadline is not read. A host with other needs says so here.
@@ -58,61 +58,13 @@ FLTH_SHARED_DISK_DEFAULT=64G
 FLTH_SHARED_SSH_PORT=50200
 FLTH_SHARED_DEADLINE_MINUTES=480
 
-# THE HOST DIRECTORY THE GUEST SEES, when FLTH_SHARED_ROOT does not name one: the
-# directory holding the consumer's MAIN checkout. A worktree resolves through
-# git's common directory to the checkout it was added from, so every worktree of
-# a consumer, wherever git put it under that directory, joins the guest its main
-# checkout joins, and so does every sibling repository beside that checkout. A
-# tree git does not track, or a host with no git, is its own main checkout. A
-# bare or a submodule's common directory is not inside a checkout, so the tree's
-# own top level stands in for it.
-flth_shared_default_root() {
-    local common main=""
-    if common="$(cd "$FLTH_ROOT" && git rev-parse --git-common-dir 2>/dev/null)" &&
-        common="$(cd "$FLTH_ROOT" && cd "$common" 2>/dev/null && pwd -P)"; then
-        case "$common" in
-            */.git) main="${common%/.git}" ;;
-            *) main="$(cd "$FLTH_ROOT" && git rev-parse --show-toplevel 2>/dev/null)" || main="" ;;
-        esac
-    fi
-    [ -n "$main" ] || main="$FLTH_ROOT"
-    dirname "$main"
-}
-
+# THE GUEST SEES NO HOST DIRECTORY OF ITS OWN (#222). Each run attaches its own
+# tree to the running guest (lib/engine.sh, engine_attach_tree), so a tree anywhere
+# on the host can be tested, and there is no root to set or derive.
 # shellcheck disable=SC2034  # read by the scripts that source this
 flth_shared_load() {
-    local named="FLTH_SHARED_ROOT"
-    if [ -z "${FLTH_SHARED_ROOT:-}" ]; then
-        FLTH_SHARED_ROOT="$(flth_shared_default_root)"
-        named="the directory holding $CFG_project_name's main checkout ($FLTH_SHARED_ROOT), which FLTH_SHARED_ROOT overrides,"
-        FLTH_SHARED_ROOT_FROM=checkout
-    else
-        FLTH_SHARED_ROOT_FROM=FLTH_SHARED_ROOT
-    fi
-    case "$FLTH_SHARED_ROOT" in
-        /*) ;;
-        *) flth_config_error "$named must be an absolute path, got $FLTH_SHARED_ROOT"; return 1 ;;
-    esac
-    case "$FLTH_SHARED_ROOT" in
-        *[!A-Za-z0-9._/\ -]*)
-            flth_config_error "$named may use only letters, digits, spaces, '.', '_', '-' and '/', got $FLTH_SHARED_ROOT"
-            return 1 ;;
-    esac
-    if ! FLTH_SHARED_ROOT="$(cd "$FLTH_SHARED_ROOT" 2>/dev/null && pwd -P)"; then
-        flth_config_error "$named is not a directory"
-        return 1
-    fi
-    export FLTH_SHARED_ROOT
-    case "$FLTH_ROOT/" in
-        "${FLTH_SHARED_ROOT%/}"/*) ;;
-        *)
-            flth_config_error "$FLTH_ROOT is not under $named, the host directory the shared guest can see." \
-                "Move the tree under it, or set FLTH_SHARED_ROOT to a directory holding every consumer that shares the guest."
-            return 1 ;;
-    esac
-    # Where this tree is in what the guest sees, and the /cache it asks for: that
-    # is a directory of the guest's in a run, not a disk of the machine's.
-    FLTH_SHARED_RELATIVE="${FLTH_ROOT#"${FLTH_SHARED_ROOT%/}"/}"
+    # Where the /cache a consumer asks for is: a directory of the guest's in a run,
+    # not a disk of the machine's.
     FLTH_SHARED_CACHE="$CFG_cache_size"
     CFG_cache_size=""
     FLTH_MACHINE_NAME="shared-$CFG_vm_guest"
@@ -124,6 +76,12 @@ flth_shared_load() {
     case "$CFG_vm_deadline_minutes" in
         '' | *[!0-9]*)
             flth_config_error "FLTH_SHARED_DEADLINE must be a whole number of minutes, got $CFG_vm_deadline_minutes"
+            return 1 ;;
+    esac
+    case "${FLTH_SHARED_SLOTS:-32}" in
+        [1-9] | [1-5][0-9] | 6[0-4]) ;;
+        *)
+            flth_config_error "FLTH_SHARED_SLOTS must be a whole number from 1 to 64, got $FLTH_SHARED_SLOTS"
             return 1 ;;
     esac
     flth_config_validate "$FLTH_CONFIG"

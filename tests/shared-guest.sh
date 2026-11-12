@@ -20,8 +20,8 @@ make_consumer "$SRC/one" shared-one
 make_consumer "$SRC/two" shared-two
 
 # Calls that opted in, from each consumer's directory.
-one() { (cd "$SRC/one" && FLTH_SHARED_ROOT="$SRC" "$VM" "$@"); }
-two() { (cd "$SRC/two" && FLTH_SHARED_ROOT="$SRC" "$VM" "$@"); }
+one() { (cd "$SRC/one" && "$VM" "$@"); }
+two() { (cd "$SRC/two" && "$VM" "$@"); }
 
 # A live process to stand in for a suite's session, and its end.
 suite() {
@@ -180,17 +180,14 @@ check_eq "$?" 0 "the last suite of a guest that stopped itself ends cleanly"
 check_eq "$(downs)" 0 "and asks nothing to stop"
 end_suite "$A"
 
-# THE SETTING ITSELF.
-out="$(cd "$SRC/one" && FLTH_SHARED_ROOT=relative/path "$VM" status 2>&1)"
-check_eq "$?" 1 "a relative FLTH_SHARED_ROOT is refused"
-check_contains "$out" "FLTH_SHARED_ROOT must be an absolute path" "naming the setting"
-out="$(cd "$SRC/one" && FLTH_SHARED_ROOT="$SRC/with,comma" "$VM" status 2>&1)"
-check_eq "$?" 1 "a path the VM cannot share is refused"
+# FLTH_SHARED_ROOT IS NOT READ (#222): a run attaches its own tree.
+(cd "$SRC/one" && FLTH_SHARED_ROOT=relative/path "$VM" status) >/dev/null 2>&1
+check_eq "$?" 1 "a FLTH_SHARED_ROOT that names nothing changes nothing: status still answers, not running"
 
 # A CONSUMER THAT SETS NOTHING joins the same guest (#220): there is no other.
 stub_state absent
 (cd "$SRC/one" && "$VM" up) >/dev/null 2>&1
-check_eq "$?" 0 "with FLTH_SHARED_ROOT unset a consumer still boots"
+check_eq "$?" 0 "a consumer that sets nothing boots"
 check_eq "$([ -e "$FLTH_CACHE_DIR/machines/shared-one" ] && echo own)" "" "and has no machine of its own"
 suite; A=$SUITE; suites="$suites $A"
 (cd "$SRC/one" && "$VM" session-begin "$A") 2>/dev/null

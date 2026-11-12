@@ -15,7 +15,9 @@
 # boot output's follower polling, and it must not spin.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
-new_sandbox
+# Short on purpose: the QMP and virtiofsd sockets are under FLTH_STATE_DIR, and a
+# Unix socket path is limited to about 104 bytes.
+TMPDIR="${FLTH_TEST_SOCKET_ROOT:-/tmp}" new_sandbox
 require_guest_bash || exit 1
 
 BIN="$SANDBOX/bin"
@@ -81,7 +83,7 @@ case "$1" in
             answer=503
         fi
         case "$answer" in
-            '') echo running > "$STUBDIR/status"; exit 0 ;;
+            '') echo running > "$STUBDIR/status"; "$FLTH_TEST_QMP_START" ""; exit 0 ;;
             503 | 404) catalog "The requested URL returned error: $answer" ;;
             resolve) catalog "Could not resolve host: vagrantcloud.com" ;;
             download)
