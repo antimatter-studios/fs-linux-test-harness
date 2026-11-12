@@ -91,3 +91,93 @@ jobs:
           run cache-disk -drive if=none,id=c,file=/tmp/cache.img,format=raw -device virtio-blk-pci,drive=c,serial=flth-cache,addr=0x10
           run vga-none-then-std -vga none -vga std
           run vga-none-plus-device -vga none -device VGA
+
+  # Runtime virtiofs attach on a real KVM host (#222): the distribution's virtiofsd,
+  # unprivileged, a q35 guest with free pcie-root-ports, a memfd memory backend and
+  # QMP. What it prints answers what the harness has to pass and what the guest sees.
+  virtiofs-hotplug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils virtiofsd cloud-image-utils >/dev/null
+          sudo chmod 666 /dev/kvm
+          vfs="$(command -v virtiofsd || ls /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd 2>/dev/null | head -1)"
+          echo "VFS=$vfs" >> "$GITHUB_ENV"
+          echo "virtiofsd: $vfs"; "$vfs" --version; "$vfs" --help 2>&1 | grep -E -- '--(sandbox|translate|inode-file|cache|xattr|announce)' || true
+          qemu-system-x86_64 --version | sed -n 1p
+          dpkg -l virtiofsd | tail -1
+      - name: Guest image
+        run: |
+          set -eu
+          cd /tmp
+          curl -fsSL -o base.qcow2 https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-genericcloud-amd64.qcow2
+          qemu-img create -q -f qcow2 -F qcow2 -b base.qcow2 disk.qcow2 8G
+          ssh-keygen -q -t ed25519 -N '' -f key
+          cat > user-data <<UD
+          #cloud-config
+          users:
+            - name: probe
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              ssh_authorized_keys: [$(cat key.pub)]
+          UD
+          echo 'instance-id: probe' > meta-data
+          cloud-localds seed.iso user-data meta-data
+      - name: Boot and attach
+        run: |
+          set -u
+          cd /tmp
+          cat > qmp.py <<'PY'
+          import json, socket, sys
+          s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw")
+          def rd():
+              while True:
+                  m = json.loads(f.readline())
+                  if "event" in m: print("event", json.dumps(m), file=sys.stderr); continue
+                  return m
+          rd(); f.write(json.dumps({"execute": "qmp_capabilities"}) + "\n"); f.flush(); rd()
+          for c in sys.argv[2:]:
+              f.write(c + "\n"); f.flush(); print(json.dumps(rd()))
+          PY
+          ports=""
+          for i in 1 2 3 4; do
+            mf=""; [ "$i" = 1 ] && mf=",multifunction=on"
+            ports="$ports -device pcie-root-port,id=rp$i,bus=pcie.0,chassis=$i,slot=$i,io-reserve=0,addr=0x18.$((i-1))$mf"
+          done
+          # shellcheck disable=SC2086
+          qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2G -smp 2 \
+            -object memory-backend-memfd,id=mem,size=2G,share=on -numa node,memdev=mem $ports \
+            -drive file=disk.qcow2,if=virtio -drive file=seed.iso,if=virtio,format=raw \
+            -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n \
+            -qmp unix:/tmp/qmp.sock,server=on,wait=off -display none -serial file:/tmp/serial.log -daemonize
+          g() { ssh -i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p 2222 probe@127.0.0.1 "$@"; }
+          for i in $(seq 1 90); do g true 2>/dev/null && break; sleep 2; done
+          g 'uname -r; ls /sys/bus/pci/slots/; sudo modprobe virtiofs && echo virtiofs-ok'
+          mkdir -p /tmp/tree && echo hello > /tmp/tree/hello && truncate -s 64M /tmp/tree/img
+          for flags in "--sandbox=none --inode-file-handles=never --xattr" "--sandbox=none --xattr"; do
+            echo "=== virtiofsd $flags"
+            rm -f /tmp/vfs.sock
+            # shellcheck disable=SC2086
+            setsid "$VFS" --socket-path=/tmp/vfs.sock --shared-dir=/tmp/tree $flags > /tmp/vfs.log 2>&1 &
+            for i in $(seq 1 50); do [ -S /tmp/vfs.sock ] && break; sleep 0.1; done
+            t0=$(date +%s%N)
+            python3 qmp.py /tmp/qmp.sock \
+              '{"execute":"chardev-add","arguments":{"id":"c1","backend":{"type":"socket","data":{"addr":{"type":"unix","data":{"path":"/tmp/vfs.sock"}},"server":false}}}}' \
+              '{"execute":"device_add","arguments":{"driver":"vhost-user-fs-pci","id":"fs1","chardev":"c1","tag":"run1","bus":"rp2"}}'
+            g 'sudo mkdir -p /mnt/t; for i in $(seq 1 300); do sudo mount -t virtiofs run1 /mnt/t 2>/dev/null && break; sleep 0.01; done; findmnt /mnt/t'
+            echo "attach+mount ms: $(( ($(date +%s%N) - t0) / 1000000 ))"
+            g 'cat /mnt/t/hello; sudo sh -c "echo from-root > /mnt/t/root-wrote"; sudo mkdir /mnt/t/d; sudo chown 1000 /mnt/t/root-wrote; echo chown=$?; ls -ln /mnt/t; sudo setfattr -n user.x -v 1 /mnt/t/hello && sudo getfattr -n user.x /mnt/t/hello; sudo mkfs.ext4 -q -F /mnt/t/img && d=$(sudo losetup -f --show /mnt/t/img) && sudo mount $d /mnt && sudo umount /mnt && sudo losetup -d $d && echo loop-ok; dd if=/dev/zero of=/mnt/t/dio bs=4096 count=4 oflag=direct status=none && echo dio-ok'
+            ls -ln /tmp/tree; cat /tmp/tree/root-wrote
+            g 'sudo umount /mnt/t'
+            t0=$(date +%s%N)
+            python3 qmp.py /tmp/qmp.sock '{"execute":"device_del","arguments":{"id":"fs1"}}'
+            for i in $(seq 1 200); do python3 qmp.py /tmp/qmp.sock '{"execute":"qom-list","arguments":{"path":"/machine/peripheral"}}' | grep -q '"fs1"' || break; sleep 0.02; done
+            echo "detach ms: $(( ($(date +%s%N) - t0) / 1000000 ))"
+            python3 qmp.py /tmp/qmp.sock '{"execute":"chardev-remove","arguments":{"id":"c1"}}'
+            sleep 1; pgrep -fa "virtiofsd --socket-path=/tmp/vfs.sock" || echo virtiofsd-exited
+            cat /tmp/vfs.log | tail -5
+            rm -f /tmp/tree/root-wrote /tmp/tree/dio; rmdir /tmp/tree/d 2>/dev/null || sudo rm -rf /tmp/tree/d
+          done
+          g 'sudo dmesg | grep -iE "pcie|hotplug|acpiphp|virtio" | tail -20'
