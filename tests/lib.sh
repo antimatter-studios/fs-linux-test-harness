@@ -3,7 +3,7 @@
 # tests/lib.sh — shared by the VM-free tests. Sourced.
 #
 # Every test works in a sandbox under mktemp and points the harness's
-# cache and state there, so nothing touches the real slot or machines.
+# cache and state there, so nothing touches the real machines.
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 fails=0
@@ -64,12 +64,15 @@ new_sandbox() {
     export FLTH_TEST_PID=$$
     export FLTH_CACHE_DIR="$SANDBOX/cache"
     export FLTH_STATE_DIR="$SANDBOX/state"
-    unset FLTH_CONFIG FLTH_KEEP_VM FLTH_SLOT_WAIT FLTH_SLOT_BOOT_GRACE FLTH_SLOT_COUNT
+    unset FLTH_CONFIG
     # What a guest or a person's shell leaves set, which sends a test somewhere else.
-    unset FLTH_GUEST FLTH_SHARED_ROOT FLTH_SHARED_MEMORY FLTH_SHARED_CPUS FLTH_SHARED_DISK
-    # A dead holder is reclaimed on sight unless a test asks for the window it
-    # is held to on a real machine: tests/slot-reload.sh does.
-    export FLTH_SLOT_ABSENT_GRACE=0
+    unset FLTH_GUEST FLTH_SHARED_ROOT FLTH_SHARED_MEMORY FLTH_SHARED_CPUS FLTH_SHARED_DISK FLTH_SHARED_DEADLINE
+    # The shared guest sees the directory holding a consumer's main checkout. A
+    # sandbox may be inside a checkout (a worktree's own tmp/), and git would find
+    # that one, so git looks no higher than the sandbox: a consumer made here is its
+    # own main checkout, and the guest sees the directory it was made in.
+    GIT_CEILING_DIRECTORIES="$(cd "$(dirname "$SANDBOX")" && pwd -P)"
+    export GIT_CEILING_DIRECTORIES
     # A test that means to have a watchdog asks for one (tests/guest-watchdog.sh).
     export FLTH_WATCHDOG=off
     export FLTH_TEST_MEMINFO="$SANDBOX/meminfo"

@@ -9,7 +9,6 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 make_stub_harness
-export FLTH_SLOT_WAIT=0
 VM="$STUB_HARNESS/scripts/vm.sh"
 TOOLS="$FLTH_TEST_STUB/guest-tools"
 export SETUP_LOG="$SANDBOX/setup.log"
@@ -72,7 +71,8 @@ cached up 2>/dev/null
 check_eq "$?" 0 "a consumer that declares a cache joins"
 check_contains "$(cat "$TOOLS")" "mount --bind $FLTH_TEST_STUB/guest-lib/caches/join-cached " "and has it in a directory of the guest's"
 check_eq "$(cached exec 'echo cached')" cached "its calls run"
-check_contains "$(cached config)" "cache.size=none" "and the machine carries nobody's cache disk"
+check_eq "$([ -e "$FLTH_TEST_STUB/cache" ] && echo disk)" "" "and the machine carries nobody's cache disk"
+check_contains "$(cached config)" "cache.guest=/cache" "and config names where the run finds it"
 
 # A CONSUMER'S BUILD STATE OUTLIVES ITS RUNS. /var/cache is where a suite keeps its
 # target directory, so a second run does not build from nothing. It is the consumer's,
@@ -161,14 +161,11 @@ check_eq "$(setups join-two)" "$before" "and nobody else's"
 two up 2>/dev/null
 check_eq "$(setups join-two)" "$((before + 1))" "until that one joins"
 
-# ONLY THE SETTING CHANGES ANY OF THIS.
-one down 2>/dev/null
-: > "$TOOLS"
-stub_reset_calls
-stub_state absent
-(cd "$SRC/one" && "$VM" up) 2>/dev/null
-check_contains "$(stub_calls)" "up --persist" "with the setting off a boot provisions as it did"
-check_eq "$(cat "$TOOLS")" "" "and touches no mount"
-check_contains "$(cd "$SRC/one" && "$VM" config)" "shared.root=none" "and config says so"
+# WITHOUT THE SETTING NOTHING CHANGES (#220): the root is the directory holding the
+# tree, which for these trees is not the one the guest was booted with, so the
+# join is refused rather than run against a tree the guest cannot see.
+out="$(cd "$SRC/deep/two" && "$VM" up 2>&1)"
+check_eq "$?" 1 "a join whose derived root is not the guest's is refused"
+check_contains "$out" "booted with FLTH_SHARED_ROOT=$SRC" "naming the root the guest was booted with"
 
 finish shared-guest-join

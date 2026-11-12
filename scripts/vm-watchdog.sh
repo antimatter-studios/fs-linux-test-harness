@@ -55,7 +55,7 @@ say() {
 suite_of() {
     local run="$1" marker
     if [ "$run" = - ]; then
-        if flth_shared; then echo "no suite: it is outside every run"; else echo "$CFG_project_name"; fi
+        echo "no suite: it is outside every run"
         return 0
     fi
     for marker in "$FLTH_MACHINE_DIR"/sessions/*; do

@@ -8,7 +8,6 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 make_stub_harness
-export FLTH_SLOT_WAIT=0
 VM="$STUB_HARNESS/scripts/vm.sh"
 SESSION="$STUB_HARNESS/scripts/vm-session.sh"
 TOOLS="$FLTH_TEST_STUB/guest-tools"
@@ -197,14 +196,14 @@ for kind in 'guest_command' 'command'; do
     fi
 done
 
-# A CONSUMER THAT DOES NOT OPT IN: its calls go as they went.
+# A CONSUMER THAT SETS NOTHING (#220): its calls go in a run too, on the one guest.
 one down >/dev/null 2>&1
 : > "$TOOLS"
 (cd "$SRC/one" && "$VM" up) >/dev/null 2>&1
 : > "$FLTH_TEST_STUB/scripts"
-out="$(cd "$SRC/one" && "$VM" exec 'echo private')"
-check_eq "$out" private "with the setting off a call runs"
-check_lacks "$(cat "$FLTH_TEST_STUB/scripts")" "run.sh" "and goes through no run"
-check_eq "$(cat "$TOOLS")" "" "and no mount or namespace is touched"
+out="$(cd "$SRC/one" && "$VM" exec 'echo shared')"
+check_eq "$out" shared "with FLTH_SHARED_ROOT unset a call runs"
+check_contains "$(cat "$FLTH_TEST_STUB/scripts")" "run.sh enter" "and goes through its run"
+check_contains "$(cat "$TOOLS")" "mount --bind" "on the shared guest, whose boot was prepared for runs"
 
 finish shared-guest-run

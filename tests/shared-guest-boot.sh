@@ -8,7 +8,6 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 make_stub_harness
-export FLTH_SLOT_WAIT=0
 VM="$STUB_HARNESS/scripts/vm.sh"
 TOOL="$STUB_HARNESS/scripts/lib/guest-run.sh"
 export SETUP_LOG="$SANDBOX/setup.log"

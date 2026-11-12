@@ -158,15 +158,33 @@ stub_guest_paths() {
             -e "s|/cache\\([/ ']\\)|$STUB/guest-cache\\1|g" -e "s|/cache\$|$STUB/guest-cache|"
 }
 
-# A GUEST SCRIPT RUN HERE GETS A SYNC THAT ONLY LOGS (#202). A provisioning boot's
-# script is `sync`, and on the host that flushes every disk on the machine. A test
-# that copies this engine sets up its own PATH, so the stand-in comes from the
-# engine, first on the PATH of every script it runs, children included.
+# A GUEST SCRIPT RUN HERE GETS A SYNC THAT ONLY LOGS (#202). A `sync` sent to the
+# guest, on the host, flushes every disk on the machine. A test that copies this
+# engine sets up its own PATH, so the stand-in comes from the engine, first on the
+# PATH of every script it runs, children included.
+#
+# AND MOUNT TOOLS THAT ONLY LOG (#220). Every boot prepares the shared guest
+# (lib/guest-run.sh), which binds directories over /tmp, /repo and the rest and
+# enters namespaces. On the host those would be this machine's mounts, or fail. So
+# each tool gets a stand-in that logs to guest-tools, unless the test put one of its
+# own in the stub's bin (tests/lib.sh, make_stub_guest_tools), which then stands.
 stub_host_bin() {
+    local tool
     mkdir -p "$STUB/host-bin"
     [ -x "$STUB/host-bin/sync" ] ||
         printf '#!/bin/sh\necho sync >> "%s/calls"\n' "$STUB" > "$STUB/host-bin/sync"
     chmod +x "$STUB/host-bin/sync"
+    for tool in mount umount mountpoint systemctl flock losetup tar unshare nsenter; do
+        [ ! -e "$STUB/bin/$tool" ] || continue
+        [ ! -x "$STUB/host-bin/$tool" ] || continue
+        case "$tool" in
+            mountpoint) printf '#!/bin/sh\necho "mountpoint $*" >> "%s/guest-tools"\nexit 1\n' "$STUB" ;;
+            unshare) printf '#!/bin/sh\necho "unshare $*" >> "%s/guest-tools"\ncase "$1" in --mount=*) : > "${1#--mount=}" ;; esac\nshift 3\nexec "$@"\n' "$STUB" ;;
+            nsenter) printf '#!/bin/sh\necho "nsenter $*" >> "%s/guest-tools"\nwhile [ "$1" != -- ]; do shift; done\nshift\n[ "$1" != readlink ] || { echo "mnt:[stub]"; exit 0; }\nexec "$@"\n' "$STUB" ;;
+            *) printf '#!/bin/sh\necho "%s $*" >> "%s/guest-tools"\n' "$tool" "$STUB" ;;
+        esac > "$STUB/host-bin/$tool"
+        chmod +x "$STUB/host-bin/$tool"
+    done
 }
 
 stub_guest_script() {

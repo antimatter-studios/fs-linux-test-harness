@@ -400,8 +400,8 @@ Vagrant.configure("2") do |config|
 
   # A DEADLINE THE HOST CANNOT FAIL TO ENFORCE. Every other teardown is
   # passive: `down` needs the caller's control flow to reach it, `reap`
-  # needs a later chore invocation, and the slot reclaims only a DEAD
-  # holder. A host process that hangs holds a live VM and the global slot
+  # needs a later chore invocation, and the watchdog needs a host process
+  # that is still running. A host process that hangs holds a live VM
   # forever with every net behaving as written — it happened, for
   # thirteen hours. So the guest schedules its own poweroff at every boot.
   # `vm.sh hold` cancels it for a person working in the guest.

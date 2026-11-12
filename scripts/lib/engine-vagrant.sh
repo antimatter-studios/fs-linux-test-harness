@@ -24,10 +24,10 @@ ENGINE_VAGRANT_LOCK_WAIT=2
 
 engine_prepare() {
     export VAGRANT_CWD="$ENGINE_VAGRANT_DIR"
-    # A shared guest sees the host directory that holds every tree using it, in
+    # The shared guest sees the host directory that holds every tree using it, in
     # both mounts, each with its own security model. A run then mounts its own
     # tree and share over them (lib/guest-run.sh), so that is all it can see.
-    export FLTH_REPO_DIR="${FLTH_SHARED_ROOT:-$FLTH_ROOT}"
+    export FLTH_REPO_DIR="$FLTH_SHARED_ROOT"
     export VAGRANT_DOTFILE_PATH="$FLTH_MACHINE_DIR/vagrant"
     export FLTH_VM_NAME="$FLTH_MACHINE_NAME"
     export FLTH_VM_MEMORY="$CFG_vm_memory"
@@ -36,7 +36,7 @@ engine_prepare() {
     export FLTH_VM_SSH_PORT="$CFG_vm_ssh_port"
     export FLTH_VM_DEADLINE_MINUTES="$CFG_vm_deadline_minutes"
     export FLTH_VM_GUEST="$CFG_vm_guest"
-    export FLTH_SHARE_DIR="${FLTH_SHARED_ROOT:-$FLTH_SHARE_HOST}"
+    export FLTH_SHARE_DIR="$FLTH_SHARED_ROOT"
     # Every Vagrant command evaluates the Vagrantfile, which requires it;
     # only `up` acts on it, and engine_up --persist overrides it there.
     export FLTH_VM_DISPOSABLE=1
@@ -156,7 +156,7 @@ engine_state() {
         # and not_created, the stock provider's states. `poweroff` was
         # carried over from older copies of this code and never observed;
         # it stays mapped because the cost of dropping it, if some build
-        # does say it, is a halted VM read as `unknown` holding the slot.
+        # does say it, is a halted VM read as `unknown`, which nothing stops.
         stopped | poweroff | shutoff) echo stopped ;;
         *) echo unknown ;;
     esac
@@ -168,7 +168,7 @@ engine_state() {
 # limited to 104 bytes with its terminator. Inherited, TMPDIR is whatever
 # the caller had — a consumer's scratch directory inside its checkout —
 # and a path over the limit stops the VM booting with nothing naming the
-# cause. So `vagrant up` gets a directory beside the slot, like the ssh
+# cause. So `vagrant up` gets a directory under FLTH_STATE_DIR, like the ssh
 # control socket, and a boot is refused, naming the path and its length,
 # if even that is too long.
 #
@@ -187,7 +187,7 @@ engine_vagrant_tmpdir() {
     if [ "$(uname -s)" = Darwin ] && [ "$longest" -gt "$ENGINE_VAGRANT_SOCKET_MAX" ]; then
         echo "vm: the virtiofs sockets would be created under $dir, a path of" >&2
         echo "    $longest bytes; a Unix socket path must be at most $ENGINE_VAGRANT_SOCKET_MAX. Put FLTH_STATE_DIR" >&2
-        echo "    (or XDG_STATE_HOME) on a shorter path, for every repository alike: the slot lives there too." >&2
+        echo "    (or XDG_STATE_HOME) on a shorter path, for every repository alike." >&2
         return 1
     fi
     mkdir -p "$dir" && chmod u=rwx,go= "$dir" || return 1
@@ -235,7 +235,7 @@ engine_vagrant_cache_disk() {
 }
 
 # The disposable overlay is created under the TMPDIR QEMU inherits, which
-# is this directory too: on disk beside the slot, never a RAM-backed /tmp
+# is this directory too: on disk under FLTH_STATE_DIR, never a RAM-backed /tmp
 # that a long run's writes could fill.
 # THE SSH FORWARD PORT IS CHOSEN AT EVERY BOOT (#49). QEMU cannot forward
 # a port another socket holds, and the configured one ([vm] ssh_port,
@@ -419,15 +419,13 @@ engine_up() {
     export FLTH_VM_SSH_PORT="$port"
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
-    # A SHARED GUEST'S DISK NEVER KEEPS VAGRANT'S KEY. Vagrant replaces the box's key
-    # with one of its own on a machine's first boot and connects with it from then on.
-    # A private machine keeps that on its provisioning boot. A shared machine has none,
-    # so the key went with the overlay and every later boot failed with `Authentication
-    # failure` until its timeout (measured on an Apple Silicon host, #153). Forgetting
-    # the machine's copy makes each boot a first boot to Vagrant.
-    if [ -n "${FLTH_SHARED_ROOT:-}" ]; then
-        rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key
-    fi
+    # THE SHARED GUEST'S DISK NEVER KEEPS VAGRANT'S KEY. Vagrant replaces the box's
+    # key with one of its own on a machine's first boot and connects with it from then
+    # on. The shared machine has no boot whose writes are kept, so the key went with
+    # the overlay and every later boot failed with `Authentication failure` until its
+    # timeout (measured on an Apple Silicon host, #153). Forgetting the machine's copy
+    # makes each boot a first boot to Vagrant.
+    rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key
     # QEMU starts the log afresh, but a boot that fails before QEMU starts
     # must not leave the last boot's console to be shown as its own.
     rm -f "$(engine_console_log)"
@@ -507,7 +505,7 @@ engine_ssh_config() {
 # seconds of them. So the first call opens a master that persists, and
 # every later call rides it.
 #
-# The socket lives beside the slot rather than in the machine directory:
+# The socket lives under FLTH_STATE_DIR rather than in the machine directory:
 # a Unix socket path is limited to about 104 bytes, and a machine
 # directory under a deep checkout can exceed that on its own. Hashed, so
 # the length is fixed whatever the project is called.

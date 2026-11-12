@@ -3,8 +3,8 @@
 # lib/common.sh — where things live, for every script in the harness.
 #
 # Sourced, never executed. Loading a consumer is separate from sourcing
-# this file so that a command which needs no consumer (`vm-slot.sh
-# status`, the usage text) never fails for want of one.
+# this file so that a command which needs no consumer (the usage text)
+# never fails for want of one.
 
 FLTH_HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 
@@ -14,9 +14,9 @@ FLTH_HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 . "$FLTH_HARNESS/scripts/lib/engine.sh"
 
 # Machines, their disks and the firmware links are CACHE: regenerable,
-# large, and nothing a repository should carry. The slot lock is STATE:
-# small, and its whole meaning is that it is shared by every repository
-# on the machine, so it lives outside all of them.
+# large, and nothing a repository should carry. Sockets and Vagrant's
+# temporary directory are STATE: small, and on a path short enough for a
+# socket, outside every repository.
 FLTH_CACHE_DIR="${FLTH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/fs-linux-test-harness}"
 FLTH_STATE_DIR="${FLTH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fs-linux-test-harness}"
 
@@ -30,59 +30,84 @@ flth_die() {
 #   FLTH_CONFIG       absolute path of the consumer's config
 #   FLTH_ROOT         the consumer repository
 #   FLTH_SHARE_HOST   the shared directory, host side
-#   FLTH_MACHINE_DIR  this consumer's machine: engine state, hold marker,
-#                     setup stamp
+#   FLTH_MACHINE_DIR  the shared guest's machine: engine state, hold
+#                     marker, setup stamps
 #   FLTH_HOLD         the hold marker
 #
-# The machine directory is keyed by [project] name, so two checkouts of
-# one project share a machine and two projects never do.
+# The machine directory is keyed by the guest release, so every consumer
+# and every checkout of one shares a machine (flth_shared_load).
 # shellcheck disable=SC2034  # read by the scripts that source this
 flth_load() {
     FLTH_CONFIG="$(flth_find_config)" || return 1
     export FLTH_CONFIG
     flth_config_load "$FLTH_CONFIG" || return 1
     FLTH_SHARE_HOST="$FLTH_ROOT/$CFG_share_dir"
-    FLTH_MACHINE_NAME="$CFG_project_name"
     flth_shared_load || return 1
     FLTH_MACHINE_DIR="$FLTH_CACHE_DIR/machines/$FLTH_MACHINE_NAME"
     FLTH_HOLD="$FLTH_MACHINE_DIR/keep-running"
 }
 
-# THE SHARED GUEST (#153). One setting, FLTH_SHARED_ROOT, and a consumer's suites
-# use the one guest every consumer that set it uses, instead of a VM of its own.
-# The machine is therefore nobody's: it is named for its guest release, and what a
-# consumer's [vm] section says about memory, CPUs, disk and the deadline describes
-# the private VM it would otherwise have. A host with other needs says so here.
+# THE SHARED GUEST (#153, #220). Every consumer's suites use one guest, the one
+# every other consumer on the host uses, and nobody has a VM of their own. The
+# machine is therefore nobody's: it is named for its guest release, and what a
+# consumer's [vm] section says about memory, CPUs, disk, the SSH port and the
+# deadline is not read. A host with other needs says so here.
 FLTH_SHARED_MEMORY_DEFAULT=8G
 FLTH_SHARED_CPUS_DEFAULT=8
 FLTH_SHARED_DISK_DEFAULT=64G
 FLTH_SHARED_SSH_PORT=50200
 FLTH_SHARED_DEADLINE_MINUTES=480
 
-flth_shared() { [ -n "${FLTH_SHARED_ROOT:-}" ]; }
+# THE HOST DIRECTORY THE GUEST SEES, when FLTH_SHARED_ROOT does not name one: the
+# directory holding the consumer's MAIN checkout. A worktree resolves through
+# git's common directory to the checkout it was added from, so every worktree of
+# a consumer, wherever git put it under that directory, joins the guest its main
+# checkout joins, and so does every sibling repository beside that checkout. A
+# tree git does not track, or a host with no git, is its own main checkout. A
+# bare or a submodule's common directory is not inside a checkout, so the tree's
+# own top level stands in for it.
+flth_shared_default_root() {
+    local common main=""
+    if common="$(cd "$FLTH_ROOT" && git rev-parse --git-common-dir 2>/dev/null)" &&
+        common="$(cd "$FLTH_ROOT" && cd "$common" 2>/dev/null && pwd -P)"; then
+        case "$common" in
+            */.git) main="${common%/.git}" ;;
+            *) main="$(cd "$FLTH_ROOT" && git rev-parse --show-toplevel 2>/dev/null)" || main="" ;;
+        esac
+    fi
+    [ -n "$main" ] || main="$FLTH_ROOT"
+    dirname "$main"
+}
 
 # shellcheck disable=SC2034  # read by the scripts that source this
 flth_shared_load() {
-    flth_shared || return 0
+    local named="FLTH_SHARED_ROOT"
+    if [ -z "${FLTH_SHARED_ROOT:-}" ]; then
+        FLTH_SHARED_ROOT="$(flth_shared_default_root)"
+        named="the directory holding $CFG_project_name's main checkout ($FLTH_SHARED_ROOT), which FLTH_SHARED_ROOT overrides,"
+        FLTH_SHARED_ROOT_FROM=checkout
+    else
+        FLTH_SHARED_ROOT_FROM=FLTH_SHARED_ROOT
+    fi
     case "$FLTH_SHARED_ROOT" in
         /*) ;;
-        *) flth_config_error "FLTH_SHARED_ROOT must be an absolute path, got $FLTH_SHARED_ROOT"; return 1 ;;
+        *) flth_config_error "$named must be an absolute path, got $FLTH_SHARED_ROOT"; return 1 ;;
     esac
     case "$FLTH_SHARED_ROOT" in
         *[!A-Za-z0-9._/\ -]*)
-            flth_config_error "FLTH_SHARED_ROOT may use only letters, digits, spaces, '.', '_', '-' and '/', got $FLTH_SHARED_ROOT"
+            flth_config_error "$named may use only letters, digits, spaces, '.', '_', '-' and '/', got $FLTH_SHARED_ROOT"
             return 1 ;;
     esac
     if ! FLTH_SHARED_ROOT="$(cd "$FLTH_SHARED_ROOT" 2>/dev/null && pwd -P)"; then
-        flth_config_error "FLTH_SHARED_ROOT is not a directory"
+        flth_config_error "$named is not a directory"
         return 1
     fi
     export FLTH_SHARED_ROOT
     case "$FLTH_ROOT/" in
         "${FLTH_SHARED_ROOT%/}"/*) ;;
         *)
-            flth_config_error "$FLTH_ROOT is not under FLTH_SHARED_ROOT ($FLTH_SHARED_ROOT), the host directory" \
-                "the shared guest can see. Set it to a directory holding every consumer that shares the guest."
+            flth_config_error "$FLTH_ROOT is not under $named, the host directory the shared guest can see." \
+                "Move the tree under it, or set FLTH_SHARED_ROOT to a directory holding every consumer that shares the guest."
             return 1 ;;
     esac
     # Where this tree is in what the guest sees, and the /cache it asks for: that
@@ -95,7 +120,12 @@ flth_shared_load() {
     CFG_vm_cpus="${FLTH_SHARED_CPUS:-$FLTH_SHARED_CPUS_DEFAULT}"
     CFG_vm_disk="${FLTH_SHARED_DISK:-$FLTH_SHARED_DISK_DEFAULT}"
     CFG_vm_ssh_port="$FLTH_SHARED_SSH_PORT"
-    CFG_vm_deadline_minutes="$FLTH_SHARED_DEADLINE_MINUTES"
+    CFG_vm_deadline_minutes="${FLTH_SHARED_DEADLINE:-$FLTH_SHARED_DEADLINE_MINUTES}"
+    case "$CFG_vm_deadline_minutes" in
+        '' | *[!0-9]*)
+            flth_config_error "FLTH_SHARED_DEADLINE must be a whole number of minutes, got $CFG_vm_deadline_minutes"
+            return 1 ;;
+    esac
     flth_config_validate "$FLTH_CONFIG"
 }
 
