@@ -28,7 +28,7 @@ engine_prepare() {
     # runs, through QMP, to one of FLTH_VM_SLOTS free root ports (engine_attach_tree).
     export FLTH_VM_QMP
     FLTH_VM_QMP="$(engine_vagrant_qmp_socket)"
-    export FLTH_VM_SLOTS="${FLTH_SHARED_SLOTS:-32}"
+    export FLTH_VM_SLOTS="$FLTH_SHARED_SLOTS_RESOLVED"
     export FLTH_VM_MEM_DIR="$FLTH_STATE_DIR/tmp"
     export VAGRANT_DOTFILE_PATH="$FLTH_MACHINE_DIR/vagrant"
     export FLTH_VM_NAME="$FLTH_MACHINE_NAME"

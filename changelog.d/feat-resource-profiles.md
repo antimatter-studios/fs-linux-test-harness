@@ -1,0 +1,1 @@
+Host-selected resource profiles now set guest sizing, build concurrency and attached-run limits. Use `FLTH_RESOURCE_PROFILE` to select a preset and `FLTH_BUILD_JOBS` to override build parallelism. VM/kernel profile selection moves to `FLTH_VM_PROFILE` and `FLTH_VM_PROFILE_DIR`; the previous `FLTH_PROFILE` names fail with migration guidance.
