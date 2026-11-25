@@ -1,0 +1,43 @@
+name: Vagrant TCG on Antimatter VPS
+
+on:
+  push:
+    branches: [test/vagrant-tcg-vps]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: antimatter-vps-linux-x64
+    timeout-minutes: 110
+    env:
+      FLTH_ACCELERATOR: tcg
+      FLTH_SMOKE_GUEST: debian-12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm this runner has no KVM
+        run: test ! -e /dev/kvm
+      - uses: ./.github/actions/install-chore
+        with:
+          version: '0.11.0'
+      - uses: ./.github/actions/install-virtiofsd
+      - id: vm-host
+        run: scripts/ci-setup-linux.sh
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: Run the harness smoke suite
+        shell: bash
+        run: bash tests/smoke.sh 2>&1 | tee smoke-tcg.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vagrant-tcg-smoke
+          path: |
+            smoke-tcg.log
+            tests/smoke-consumer/.vm-share/results
+          if-no-files-found: ignore
