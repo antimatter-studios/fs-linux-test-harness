@@ -9,6 +9,30 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.11.1 — 2026-11-28
+
+### Added
+
+- QEMU guest boots report their host memory estimate and can refuse to start above a configured budget. Standalone TCG launchers can use the same check and a capped translation cache.
+
+- **A `[build]` section: a container on the host compiles, the guest tests what it
+  compiled.** `chore vm:build` builds the consumer's Dockerfile for the guest's
+  architecture, once per recipe, and runs `[build] command` in it with the
+  repository and the named siblings mounted read-only. What the command writes to
+  `/output` is `/share/build` in the guest. `chore vm:guest-test` runs the build
+  first and boots no guest for a build that failed; the guest command finds the
+  output as `FLTH_BUILD_DIR`. The guest needs no compiler, and a run on a
+  workstation goes through the same two steps as a pipeline. Needs Docker on the
+  host; there is no fallback to compiling in the guest.
+
+### Fixed
+
+- `ci-setup-linux.sh` skips the KVM udev rule and `chmod` when `/dev/kvm` is already read-write, so setup no longer fails on a runner with no udevd and a read-only `/sys` (`Failed to send reload request`) (#308).
+
+- **An index with no candidate is retried after a wait.** With no mirror list to move to, the QEMU install waits before each retry and the failure names the sources it fetched from, rather than running all three attempts within two seconds (#304).
+
+- Test guests boot with `/tmp` on disk, so large files written there during early setup do not fill guest RAM.
+
 ## v0.11.0 — 2026-11-22
 
 ### Added
