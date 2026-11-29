@@ -816,6 +816,24 @@ confirmed_stopped() {
     return 1
 }
 
+# A HALT THAT RETURNED IS GIVEN TIME FOR QEMU TO EXIT. vagrant-qemu's halt returns
+# once the process its pidfile names stops answering, while the process table can
+# still list qemu-system as it exits: on a loaded host, for seconds. Read at once,
+# that clean halt was taken for one that left the guest running, and a profile
+# preparation was failed and forced down (v0.11.1's release smoke). So a state of
+# running is read again, once a second, for up to HALT_SETTLE_SECS before the
+# state is taken as the answer. Any other state is answered at once.
+HALT_SETTLE_SECS="${FLTH_HALT_SETTLE_SECS:-30}"
+
+halt_settled() {
+    local waited=0
+    while [ "$waited" -lt "$HALT_SETTLE_SECS" ] && [ "$(engine_state 2>/dev/null)" = running ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    confirmed_stopped
+}
+
 # THE HOST HAS ROOM FOR THE GUEST, or the boot is refused. The QEMU estimate and
 # HOST_MEMORY_RESERVE_MIB for the host must both fit in what the host has
 # available: MemAvailable on Linux, free, inactive and speculative pages on macOS.
