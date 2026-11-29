@@ -354,7 +354,7 @@ n=0
 loud=""
 while [ "$n" -lt 20 ]; do
     out="$("$VM" exec 'echo fast' 2>&1)" || loud="status $?"
-    [ "$(without_memory_report <<< "$out")" = fast ] || loud="$loud [$out]"
+    [ "$(without_memory_report /dev/stdin <<< "$out")" = fast ] || loud="$loud [$out]"
     n=$((n + 1))
 done
 check_eq "$loud" "" "twenty short calls each print only what the command printed"
