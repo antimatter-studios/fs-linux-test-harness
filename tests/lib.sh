@@ -206,6 +206,9 @@ make_stub_harness() {
     mkdir -p "$STUB_HARNESS"
     cp -R "$REPO/scripts" "$STUB_HARNESS/"
     cp "$REPO/tests/stubs/engine.sh" "$STUB_HARNESS/scripts/lib/engine.sh"
+    # The stub's sleep does not wait. Keep the sampler from spinning on the
+    # real host and logging calls into fixtures for guest mount operations.
+    printf '#!/bin/sh\nif [ "$1" = stop ]; then echo 128; fi\n' > "$STUB_HARNESS/scripts/lib/guest-memory.sh"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_HARNESS/scripts/host-tools.sh"
     chmod +x "$STUB_HARNESS/scripts/host-tools.sh"
     export FLTH_TEST_STUB="$SANDBOX/stub"
