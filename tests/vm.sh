@@ -10,8 +10,6 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
-# This fixture exercises orchestration with a stub, not the high profile's size.
-export FLTH_SHARED_MEMORY=2G
 make_stub_harness
 VM="$STUB_HARNESS/scripts/vm.sh"
 
