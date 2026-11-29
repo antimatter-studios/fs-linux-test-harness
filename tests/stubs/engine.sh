@@ -12,6 +12,10 @@
 #   after_down     state after engine_down (default stopped)
 #   after_force_down state after engine_down --force (default: after_down's)
 #   after_destroy  state after engine_destroy (default absent)
+#   down_lingers   how many engine_state reads still see QEMU running after a
+#                  graceful down that stopped the guest: a halt returns once
+#                  the provider's pidfile is gone, and QEMU itself exits a
+#                  little later on a loaded host
 #   ps_unreadable  present: engine_alive answers 2
 #   console        what every boot, failed or not, writes to its console log
 #   vm_status      what engine_vm_status prints; absent: QEMU does not answer
@@ -69,7 +73,14 @@ engine_console_log() { printf '%s\n' "$STUB/console.log"; }
 engine_box_failure() { return 1; }
 
 engine_state() {
+    local left
     stub_log state
+    left="$(stub_read lingering 0)"
+    if [ "$left" -gt 0 ]; then
+        echo $((left - 1)) > "$STUB/lingering"
+        echo running
+        return 0
+    fi
     cat "$STUB/state"
 }
 
@@ -111,9 +122,11 @@ engine_down() {
     stub_log "down${1:+ $1}"
     if [ "${1:-}" = --force ]; then
         [ ! -f "$STUB/on_force_down" ] || bash "$STUB/on_force_down"
+        rm -f "$STUB/lingering"
         stub_read after_force_down "$(stub_read after_down stopped)" > "$STUB/state"
     else
         stub_read after_down stopped > "$STUB/state"
+        stub_read down_lingers 0 > "$STUB/lingering"
     fi
     case "$(cat "$STUB/state")" in stopped | absent) stub_boot_ended ;; esac
     stub_gate gate_down

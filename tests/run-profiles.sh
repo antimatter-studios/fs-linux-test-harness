@@ -225,6 +225,20 @@ check_eq "$([ -f "$machine/profile-ready" ] && echo false-ready)" '' "an unconfi
 check_eq "$(cat "$FLTH_TEST_STUB/state")" stopped "the failed preparation's guest is forced down"
 rm -f "$FLTH_TEST_STUB/after_down" "$FLTH_TEST_STUB/after_force_down"
 "$VM" destroy >/dev/null 2>&1
+# A graceful halt returns once the provider's pidfile is gone, and on a loaded
+# host QEMU itself is still exiting for a few reads after it. That is a clean
+# stop, not one that needs forcing.
+printf 3 > "$FLTH_TEST_STUB/down_lingers"
+calls_before="$(wc -l < "$FLTH_TEST_STUB/calls" | tr -d ' ')"
+out="$("$VM" up 2>&1)"
+rc=$?
+check_eq "$rc" 0 "a preparation whose QEMU exits just after the halt returns is certified"
+[ "$rc" = 0 ] || printf '%s\n' "$out" >&2
+check_eq "$([ -s "$machine/profile-ready" ] && echo ready)" ready "the halt that stopped it cleanly caches the profile"
+check_eq "$(tail -n +"$((calls_before + 1))" "$FLTH_TEST_STUB/calls" | grep -c '^down --force$' | tr -d ' ')" 0 "a QEMU that is exiting on its own is never forced"
+rm -f "$FLTH_TEST_STUB/down_lingers" "$FLTH_TEST_STUB/lingering"
+"$VM" down >/dev/null 2>&1
+"$VM" destroy >/dev/null 2>&1
 : > "$FLTH_TEST_STUB/corrupt-transfer"
 out="$("$VM" up 2>&1)"
 check_eq "$?" 1 "corrupted bytes received over SSH fail preparation"
