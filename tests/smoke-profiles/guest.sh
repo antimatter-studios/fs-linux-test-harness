@@ -44,6 +44,19 @@ check_eq "$?" 0 "another suite joins the prepared profile"
 check_eq "$(profile_vm two exec 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null)" "$profile_boot" "both suites use the same kernel VM"
 check_eq "$(profile_vm one exec 'cat /repo/name' 2>/dev/null)" one "the first suite keeps its own hotplug tree"
 check_eq "$(profile_vm two exec 'cat /repo/name' 2>/dev/null)" two "the second suite keeps its own hotplug tree"
+profile_memory_log="$CONTENDER/profile-memory.log"
+profile_vm one run 'true' > "$profile_memory_log" 2>&1
+check_eq "$?" 0 "a standalone profile call succeeds"
+check_eq "$(grep -Ec '^flth-memory: guest_ram_mib=[1-9][0-9]* guest_peak_mib=[0-9]+ host_peak_mib=([0-9]+|unknown)$' "$profile_memory_log" || true)" 1 \
+    "a standalone call reports its guest and host memory once"
+profile_vm one run 'exit 42' > "$profile_memory_log" 2>&1
+check_eq "$?" 42 "a failed standalone call retains its status"
+check_eq "$(grep -Ec '^flth-memory: guest_ram_mib=[1-9][0-9]* guest_peak_mib=[0-9]+ host_peak_mib=([0-9]+|unknown)$' "$profile_memory_log" || true)" 1 \
+    "a failed standalone call also reports memory once"
+profile_vm one session "$VM" exec 'exit 42' > "$profile_memory_log" 2>&1
+check_eq "$?" 42 "a failed profile session retains its status"
+check_eq "$(grep -Ec '^flth-memory: guest_ram_mib=[1-9][0-9]* guest_peak_mib=[0-9]+ host_peak_mib=([0-9]+|unknown)$' "$profile_memory_log" || true)" 1 \
+    "a failed session also reports memory once"
 profile_vm one exec 'echo disposable > /var/lib/profile-runtime-only'
 profile_vm one down
 check_eq "$?" 0 "the profile stops after its suites finish"
