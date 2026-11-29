@@ -126,7 +126,7 @@ check_contains "$err" "what stopped it: QEMU paused the guest" "and reports a lo
 
 VM_STATUS='VM status: paused' lose 'exit 7'
 check_eq "$rc" 7 "a command that fails with another status"
-check_eq "$err" "" "prints nothing it did not print itself"
+check_eq "$(without_memory_report <<< "$err")" "" "prints nothing it did not print itself"
 check_lacks "$(stub_calls)" "vm-status" "and costs no question of QEMU"
 
 printf 'VM status: paused (io-error)\nI/O status: nospace\n' > "$STUB/vm_status"

@@ -1189,7 +1189,7 @@ memory_report() {
     fi
     case "$ram" in '' | *[!0-9]*) ram=unknown ;; esac
     case "$peak" in '' | *[!0-9]*) peak=unknown ;; esac
-    host="$(flth_host_memory_peak)"
+    host="$(flth_host_memory_peak /proc/self/cgroup /proc/self/mountinfo)"
     printf 'flth-memory: guest_ram_mib=%s guest_peak_mib=%s host_peak_mib=%s\n' "$ram" "$peak" "$host" >&2
 }
 

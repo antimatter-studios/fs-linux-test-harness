@@ -32,6 +32,11 @@ check_lacks() {
     esac
 }
 
+# Keep output assertions strict apart from the documented memory summary.
+without_memory_report() {
+    sed -E '/^flth-memory: guest_ram_mib=([0-9]+|unknown) guest_peak_mib=([0-9]+|unknown) host_peak_mib=([0-9]+|unknown)$/d' "$@"
+}
+
 require_guest_bash() {
     export FLTH_TEST_GUEST_BASH="${FLTH_TEST_GUEST_BASH:-bash}"
     if ! "$FLTH_TEST_GUEST_BASH" -c 'printf -v now "%(%s)T" -1' >/dev/null 2>&1; then
