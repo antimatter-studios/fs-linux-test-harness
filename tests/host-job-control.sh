@@ -52,7 +52,7 @@ status=$?
 check_eq "$status" 0 "a session runs its command"
 read -r pid pgid <<< "$out"
 check_eq "${pgid:-none}" "${pid:-unknown}" "the session's command leads a process group of its own"
-check_eq "$(cat "$SANDBOX/session.err")" "" "and the session prints nothing of its own"
+check_eq "$(without_memory_report "$SANDBOX/session.err")" "" "and the session prints nothing of its own"
 
 # A session passes a signal on: the command signals the session, which runs it.
 "$VM" session "$BASH" -c 'echo started; kill -TERM "$PPID"; exec /bin/sleep 30' \
@@ -60,7 +60,7 @@ check_eq "$(cat "$SANDBOX/session.err")" "" "and the session prints nothing of i
 status=$?
 check_eq "$status" 143 "a signalled session exits 143"
 check_eq "$(cat "$SANDBOX/signalled.out")" started "its command ran until the signal"
-check_eq "$(cat "$SANDBOX/signalled.err")" "" "and the session prints nothing of its own"
+check_eq "$(without_memory_report "$SANDBOX/signalled.err")" "" "and the session prints nothing of its own"
 
 # `up` boots.
 "$VM" up > "$SANDBOX/up.out" 2>&1
