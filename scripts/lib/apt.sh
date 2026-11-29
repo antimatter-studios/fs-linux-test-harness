@@ -39,9 +39,8 @@
 #     package: one with none fetches the next mirror's index before it installs.
 #
 # Environment:
-#   FLTH_APT_SOURCES   the sources files to read and rewrite (default: the
-#                      runner's /etc/apt/sources.list.d/ubuntu.sources and
-#                      /etc/apt/sources.list, whichever exist)
+#   FLTH_APT_SOURCES   the Ubuntu source lists to read and rewrite (default:
+#                      the runner's /etc/apt/sources.list.d/ubuntu.sources)
 #   FLTH_APT_MIRRORS   the Ubuntu mirrors to move to, in order (default:
 #                      http://archive.ubuntu.com/ubuntu/ and
 #                      http://mirrors.edge.kernel.org/ubuntu/)
@@ -60,7 +59,7 @@ FLTH_APT_OPTIONS=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire:
 # that found nothing once ended its setup step there, printing nothing.
 flth_apt_sources() {
     local f
-    for f in ${FLTH_APT_SOURCES:-/etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list}; do
+    for f in ${FLTH_APT_SOURCES:-/etc/apt/sources.list.d/ubuntu.sources}; do
         if [ -f "$f" ]; then printf '%s\n' "$f"; fi
     done
     return 0
@@ -127,7 +126,8 @@ flth_apt_switch_mirror() {
     rm -f "$tmp"
 }
 
-# The packages an install names that the index has no candidate for, space-separated.
+# The packages an install names that the scoped index has no candidate for.
+# Use the same options as the calling flth_apt, including its source scope.
 flth_apt_missing() {
     local pkg policy missing=""
     local -a pkgs=()
@@ -137,7 +137,7 @@ flth_apt_missing() {
         case "$pkg" in -*) ;; *) pkg="${pkg%%=*}"; pkgs+=("${pkg%%/*}") ;; esac
     done
     [ "${#pkgs[@]}" -gt 0 ] || return 0
-    policy="$(apt-cache policy "${pkgs[@]}" 2>/dev/null || true)"
+    policy="$(apt-cache policy "${pkgs[@]}" "${apt_options[@]}" 2>/dev/null || true)"
     for pkg in "${pkgs[@]}"; do
         printf '%s\n' "$policy" | awk -v want="$pkg:" '
             $0 == want { inside = 1; next }
@@ -154,6 +154,16 @@ flth_apt_index_incomplete() { grep -qE 'Some index files failed to download|^(W|
 flth_apt() {
     local what="$1" limit="${FLTH_APT_TIMEOUT:-240}" attempts="${FLTH_APT_ATTEMPTS:-3}"
     local attempt=1 start rc log mirror name="" next tried="" named="" refresh="" missing="" incomplete="" refresh_done="" wait from
+    local -a apt_options=("${FLTH_APT_OPTIONS[@]}")
+    if [ -n "${FLTH_APT_SOURCE_PARTS:-}" ]; then
+        # A scoped update must preserve the lists fetched by the other scope.
+        apt_options+=(
+            -o "Dir::Etc::sourcelist=${FLTH_APT_SOURCE_LIST:--}"
+            -o "Dir::Etc::sourceparts=$FLTH_APT_SOURCE_PARTS"
+            -o APT::Get::List-Cleanup=false
+            -o APT::Update::Error-Mode=any
+        )
+    fi
     shift
     log="$(mktemp)" || return 1
     mirror="$(flth_apt_mirror)"
@@ -172,12 +182,12 @@ flth_apt() {
         if [ -n "$refresh" ]; then
             # A new mirror's package index, before an install can use it.
             timeout --kill-after=30 "$limit" \
-                sudo DEBIAN_FRONTEND=noninteractive apt-get "${FLTH_APT_OPTIONS[@]}" update -qq > "$log" 2>&1 ||
+                sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" update -qq > "$log" 2>&1 ||
                 rc=$?
             refresh=""
             refresh_done=1
         fi
-        if [ "$rc" -eq 0 ] && [ -n "$refresh_done" ] && flth_apt_index_incomplete "$log"; then
+        if [ -n "$refresh_done" ] && { [ "$rc" -eq 0 ] || [ "$rc" -eq 100 ]; } && flth_apt_index_incomplete "$log"; then
             rc=100
             incomplete=1
         fi
@@ -191,9 +201,9 @@ flth_apt() {
         fi
         [ "$rc" -ne 0 ] ||
             timeout --kill-after=30 "$limit" \
-                sudo DEBIAN_FRONTEND=noninteractive apt-get "${FLTH_APT_OPTIONS[@]}" "$@" >> "$log" 2>&1 ||
+                sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" "$@" >> "$log" 2>&1 ||
             rc=$?
-        if [ "$rc" -eq 0 ] && [ "$1" = update ] && flth_apt_index_incomplete "$log"; then
+        if [ "$1" = update ] && { [ "$rc" -eq 0 ] || [ "$rc" -eq 100 ]; } && flth_apt_index_incomplete "$log"; then
             rc=100
             incomplete=1
         fi

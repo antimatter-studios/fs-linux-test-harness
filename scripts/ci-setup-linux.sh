@@ -42,8 +42,8 @@
 #                               before it is cut off (lib/apt.sh)
 #   FLTH_APT_ATTEMPTS           3: the attempts each apt-get call makes before
 #                               it fails naming itself (lib/apt.sh)
-#   FLTH_APT_SOURCES            the runner's ubuntu.sources and sources.list: the
-#                               files whose Ubuntu mirror a stall moves (lib/apt.sh)
+#   FLTH_APT_SOURCES            the Ubuntu-only lists to read and switch on a stall
+#                               (default: /etc/apt/sources.list.d/ubuntu.sources)
 #   FLTH_APT_MIRRORS            archive.ubuntu.com, then mirrors.edge.kernel.org:
 #                               the mirrors an attempt after a stall moves to
 #   FLTH_VM_GUEST               the guest whose box is cached: the consumer's
@@ -134,6 +134,25 @@ fi
 endgroup
 
 group "QEMU"
+# The runner image carries other vendors' source lists. Give apt a directory
+# containing only our Ubuntu lists. Links keep mirror switches visible to apt.
+ubuntu_sources="$(flth_apt_sources)"
+if [ -z "$ubuntu_sources" ]; then
+    echo "ci-setup-linux: Ubuntu source list is missing: ${FLTH_APT_SOURCES:-/etc/apt/sources.list.d/ubuntu.sources}" >&2
+    exit 1
+fi
+apt_scope="$(mktemp -d)"
+trap 'rm -rf "$apt_scope"' EXIT
+FLTH_APT_SOURCE_PARTS="$apt_scope/ubuntu"
+FLTH_APT_SOURCE_LIST=-
+mkdir "$FLTH_APT_SOURCE_PARTS"
+source_number=0
+while IFS= read -r source; do
+    source_number=$((source_number + 1))
+    ln -s "$(cd "$(dirname "$source")" && pwd -P)/$(basename "$source")" \
+        "$FLTH_APT_SOURCE_PARTS/$source_number-${source##*/}"
+done <<< "$ubuntu_sources"
+
 # Each apt-get retries, times out, is bounded and tried again after a stall
 # (lib/apt.sh): a stalled mirror once held this group for 26 minutes,
 # printing nothing (#77). The attempt after a stall uses another Ubuntu
@@ -152,9 +171,14 @@ group "Vagrant $VAGRANT_VERSION and vagrant-qemu $VAGRANT_QEMU_VERSION"
 if ! vagrant --version 2>/dev/null | grep -x "Vagrant $VAGRANT_VERSION" >/dev/null; then
     curl -fsSL https://apt.releases.hashicorp.com/gpg |
         sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
-    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" |
-        sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
-    flth_apt "HashiCorp's package index" update -qq
+    hashicorp_list="$apt_scope/hashicorp.list"
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" \
+        > "$hashicorp_list"
+    # Explicit vendor source for the pinned Vagrant package. Refresh it alone,
+    # then allow Ubuntu dependencies during the install.
+    FLTH_APT_SOURCES=/dev/null FLTH_APT_SOURCE_PARTS=- FLTH_APT_SOURCE_LIST="$hashicorp_list" \
+        flth_apt "HashiCorp's package index" update -qq
+    FLTH_APT_SOURCE_LIST="$hashicorp_list"
     flth_apt "Vagrant $VAGRANT_VERSION" install -y -qq "vagrant=${VAGRANT_VERSION}-*"
 fi
 vagrant --version
