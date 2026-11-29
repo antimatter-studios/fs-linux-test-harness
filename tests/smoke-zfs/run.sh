@@ -54,7 +54,7 @@ cp "$repo/tests/smoke-zfs/guest.sh" "$consumer/guest.sh"
 . "$repo/scripts/lib/host-memory-peak.sh"
 peak="$(flth_host_memory_peak /proc/self/cgroup /proc/self/mountinfo)"
 printf 'ZFS smoke job memory peak: %s MiB\n' "$peak"
-if [ "${FLTH_REQUIRE_JOB_PEAK:-}" = 1 && { ! [[ "$peak" =~ ^[0-9]+$ ]] || [ "$peak" -ge 4096 ]; }; then
+if [ "${FLTH_REQUIRE_JOB_PEAK:-}" = 1 ] && { ! [[ "$peak" =~ ^[0-9]+$ ]] || [ "$peak" -ge 4096 ]; }; then
     echo 'ZFS smoke requires a measured job memory peak below 4096 MiB.' >&2
     exit 1
 fi
