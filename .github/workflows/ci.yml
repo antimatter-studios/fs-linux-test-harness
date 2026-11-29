@@ -214,15 +214,24 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   smoke-x86_64:
-    name: smoke (real VM, x86_64 KVM, ${{ matrix.guest }})
+    name: smoke (real VM, x86_64 KVM, ${{ matrix.suite || matrix.guest }})
     needs: [changes, smoke-x86_64-gate]
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ needs.smoke-x86_64-gate.outputs.runner }}
+    runs-on: ${{ matrix.hosted && 'ubuntu-24.04' || needs.smoke-x86_64-gate.outputs.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        guest: [debian-12, debian-13]
+        include:
+          - guest: debian-12
+          - guest: debian-13
+          - guest: debian-13
+            suite: zfs-gated
+            zfs: true
+          - guest: debian-13
+            suite: zfs-hosted
+            zfs: true
+            hosted: true
     env:
       # The guest smoke.sh boots, and the guest whose box ci-setup-linux.sh
       # caches.
@@ -255,12 +264,18 @@ jobs:
       - name: chore host:check
         run: chore host:check
       - name: chore smoke
+        if: '!matrix.zfs'
         run: chore smoke
+      - name: ZFS guest profile
+        if: matrix.zfs
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: bash tests/smoke-zfs/run.sh
       - name: Collect results
-        if: always()
+        if: always() && !matrix.zfs
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-x86_64-${{ matrix.guest }}-results
+          name: smoke-x86_64-${{ matrix.suite || matrix.guest }}-results
           path: tests/smoke-consumer/.vm-share/results
           if-no-files-found: ignore
 

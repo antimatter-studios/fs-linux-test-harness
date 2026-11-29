@@ -11,12 +11,16 @@ flth_profile_load() {
         *[!a-z0-9-]* | -* | *-)
             flth_config_error "profile must use lowercase letters, digits and inner hyphens"; return 1 ;;
     esac
-    local arch records key value
+    local arch catalog records key value
     arch="$(uname -m)"
     case "$arch" in arm64) arch=aarch64 ;; esac
     FLTH_PROFILE_ARCH="$arch"
+    catalog="${FLTH_VM_PROFILE_DIR:-$FLTH_ROOT/run-profiles}"
+    if [ -z "${FLTH_VM_PROFILE_DIR:-}" ] && [ ! -e "$catalog/$FLTH_PROFILE_NAME.toml" ]; then
+        catalog="$FLTH_HARNESS/run-profiles"
+    fi
     records="$(ruby "$FLTH_HARNESS/scripts/run-profile.rb" resolve \
-        "${FLTH_VM_PROFILE_DIR:-$FLTH_ROOT/run-profiles}/$FLTH_PROFILE_NAME.toml" "$arch")" || return 1
+        "$catalog/$FLTH_PROFILE_NAME.toml" "$arch")" || return 1
     while IFS="$(printf '\t')" read -r key value; do
         case "$key" in
             guest) CFG_vm_guest="$value" ;;
