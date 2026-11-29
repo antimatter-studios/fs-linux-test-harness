@@ -48,6 +48,8 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE
 . "$(dirname "$SELF")/lib/common.sh"
 # shellcheck source=scripts/lib/qemu-memory.sh
 . "$(dirname "$SELF")/lib/qemu-memory.sh"
+# shellcheck source=lib/host-memory-peak.sh
+. "$(dirname "$SELF")/lib/host-memory-peak.sh"
 # shellcheck source=scripts/lib/build.sh
 . "$(dirname "$SELF")/lib/build.sh"
 
@@ -1019,9 +1021,17 @@ vm_session_begin() {
 
 # A SESSION'S END STOPS NOTHING BUT ITS RUN: the guest is there for the next one.
 vm_session_end() {
-    local pid="$1" run
+    local pid="$1" run marker
     run="$(cut -f4 "$(sessions_dir)/$pid" 2>/dev/null || true)"
     rm -f "$(sessions_dir)/$pid"
+    for marker in "$(sessions_dir)"/*; do
+        [ -f "$marker" ] || continue
+        if [ -n "$run" ] && [ "$(cut -f4 "$marker" 2>/dev/null || true)" = "$run" ]; then
+            shared_session_ended "$pid" "$run"
+            return
+        fi
+    done
+    memory_report "$run"
     shared_session_ended "$pid" "$run"
     shared_tell_oops
 }
@@ -1135,11 +1145,12 @@ shared_attach() {
     run="$(shared_run_id)"
     engine_tree_attached "$run" || rc=$?
     case "$rc" in
-        0) return 0 ;;
+        0) memory_start; return 0 ;;
         3) shared_tree_lost "$run" ;;
     esac
     if [ "$UP_LOCK_HELD" = 1 ]; then
         engine_attach_tree "$run" "$FLTH_ROOT"
+        memory_start
         return
     fi
     up_lock_take
@@ -1150,6 +1161,45 @@ shared_attach() {
         return 1
     fi
     up_lock_drop
+    memory_start
+}
+
+# Sessions share a sampler across calls; standing calls use their process id.
+memory_id() {
+    case "$(shared_run_id)" in
+        *-worktree) printf 'call-%s\n' "$$" ;;
+        *) shared_run_id ;;
+    esac
+}
+
+memory_start() {
+    local id
+    case "$(shared_run_id)" in
+        *-worktree) [ -n "$SHARED_CALL_ENTRY" ] || return 0 ;;
+    esac
+    id="$(memory_id)"
+    engine_run "bash $FLTH_GUEST_RUNS/memory.sh start $FLTH_GUEST_RUNS/memory-$id" >/dev/null 2>&1 || true
+}
+
+memory_report() {
+    local id="$1" values ram=unknown peak=unknown host
+    if [ -n "$id" ] && engine_alive "$(engine_identity)"; then
+        values="$(engine_run "awk '\$1 == \"MemTotal:\" { printf \"%.0f\\n\", \$2 / 1024 }' /proc/meminfo; bash $FLTH_GUEST_RUNS/memory.sh stop $FLTH_GUEST_RUNS/memory-$id" 2>/dev/null)" || values=""
+        ram="$(printf '%s\n' "$values" | sed -n '1p')"
+        peak="$(printf '%s\n' "$values" | sed -n '2p')"
+    fi
+    case "$ram" in '' | *[!0-9]*) ram=unknown ;; esac
+    case "$peak" in '' | *[!0-9]*) peak=unknown ;; esac
+    host="$(flth_host_memory_peak)"
+    printf 'flth-memory: guest_ram_mib=%s guest_peak_mib=%s host_peak_mib=%s\n' "$ram" "$peak" "$host" >&2
+}
+
+memory_call_end() {
+    local status=$?
+    trap - EXIT
+    memory_report "call-$$"
+    [ -z "$SHARED_CALL_ENTRY" ] || rm -f "$SHARED_CALL_ENTRY"
+    exit "$status"
 }
 
 # A RUN WHOSE virtiofsd HAS GONE. A request the guest sends to a device whose daemon
@@ -1187,6 +1237,9 @@ shared_prepare_guest() {
 cat > $FLTH_GUEST_RUNS/run.sh <<'FLTH_GUEST_RUN_END'
 $(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")
 FLTH_GUEST_RUN_END
+cat > $FLTH_GUEST_RUNS/memory.sh <<'FLTH_GUEST_MEMORY_END'
+$(cat "$FLTH_HARNESS/scripts/lib/guest-memory.sh")
+FLTH_GUEST_MEMORY_END
 bash $FLTH_GUEST_RUNS/run.sh prepare" >&2
 }
 
@@ -1203,12 +1256,12 @@ shared_call_begin() {
     mkdir -p "$(sessions_dir)"
     SHARED_CALL_ENTRY="$(sessions_dir)/$$"
     printf '%s\t%s\t%s\n' "$$" "$(process_start "$$")" "$CFG_project_name" > "$SHARED_CALL_ENTRY"
+    trap memory_call_end EXIT
 }
 
 guest_run_listed() {
     local rc=0
     guest_run "$1" || rc=$?
-    [ -z "$SHARED_CALL_ENTRY" ] || rm -f "$SHARED_CALL_ENTRY"
     return "$rc"
 }
 
@@ -1220,6 +1273,7 @@ shared_boot_record() { printf '%s/shared-boot\n' "$FLTH_MACHINE_DIR"; }
 
 shared_boot_identity() {
     flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")"
+    flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-memory.sh")"
     [ -z "$FLTH_PROFILE_ID" ] || printf '%s\n' "$FLTH_PROFILE_ID"
 }
 
@@ -1600,6 +1654,7 @@ EOF
 # It also skips the setup check: the suite's task brought the VM up, and
 # the setup script cannot change while it runs.
 vm_exec() {
+    shared_call_begin
     if [ -s "$(shared_kernel_record)" ]; then
         shared_kernel_explain "$(cat "$(shared_kernel_record)")" "the kernel it booted with"
         exit 1
@@ -1615,7 +1670,6 @@ vm_exec() {
         exit 1
     fi
     refuse_unfinished_boot
-    shared_call_begin
     guest_run_listed "$*"
 }
 
