@@ -9,8 +9,8 @@
 # shape. A gate has its job's `needs` and `if`, so it never picks a runner for
 # a job that will not run; a job that runs whatever became of the jobs before
 # it (`always()`) falls back to GitHub's runner when its gate answered
-# nothing. A matrix job has one gate for every leg, so its runs-on names no
-# matrix value. A job that only calls a reusable workflow (`uses:`) has no
+# nothing. A matrix job shares one gate across its legs. CI also runs the
+# ZFS profile on an explicit hosted leg to cover both runner classes. A job that only calls a reusable workflow (`uses:`) has no
 # runner of its own and no gate.
 #
 # The class is the job's: a job that boots a VM needs KVM. Our runner's image
@@ -95,12 +95,24 @@ files.each do |wf|
     check needs(g) + ["#{id}-gate"] == needs(job), "#{wf}: #{id} needs what #{id}-gate needs, then #{id}-gate"
     check g["if"] == job["if"], "#{wf}: #{id}-gate runs when #{id} would"
     answer = "needs.#{id}-gate.outputs.runner"
+    covers_hosted_kvm = wf == "ci.yml" && id == "smoke-x86_64"
     if job["if"].to_s.include?("always()")
       check job["runs-on"] == "${{ #{answer} || '#{FALLBACK}' }}", "#{wf}: #{id} runs where its gate answered, or on #{FALLBACK}"
+    elsif covers_hosted_kvm
+      check job["runs-on"] == "${{ matrix.hosted && 'ubuntu-24.04' || #{answer} }}",
+            "#{wf}: #{id} also proves the profile on GitHub-hosted KVM"
+      legs = job.dig("strategy", "matrix", "include") || []
+      check legs.select { |leg| leg["hosted"] }.map { |leg| leg["suite"] } == ["zfs-hosted"],
+            "#{wf}: only the hosted ZFS smoke leg overrides the gate"
+      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted],
+            "#{wf}: the ZFS profile runs on both KVM paths"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end
-    check !g.key?("strategy") && job["runs-on"].to_s !~ /matrix/, "#{wf}: #{id} has one gate for every matrix leg" if job.key?("strategy")
+    if job.key?("strategy")
+      check !g.key?("strategy") && (covers_hosted_kvm || job["runs-on"].to_s !~ /matrix/),
+            "#{wf}: #{id} uses one gate without a strategy"
+    end
     body = (job["steps"] || []).map { |s| s["run"].to_s }.join("\n")
     check asked == "linux-x64-kvm", "#{wf}: #{id} boots a VM, so its gate asks for KVM" if body =~ KVM
     ((TOOLS[wf] || {})[id] || []).each do |tool|

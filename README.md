@@ -851,7 +851,9 @@ Each selection applies to the whole session, including its `up`, `run`, `exec`,
 `vm.sh config` reports the selected profile, release, required modules,
 fingerprint and machine path; `status` also names the profile.
 
-Create `run-profiles/kernel-oracle.toml` beside the consumer config:
+Create `run-profiles/kernel-oracle.toml` beside the consumer config. The
+consumer's catalog takes precedence over the harness's bundled profiles. When
+`FLTH_VM_PROFILE_DIR` is set, only that catalog is used.
 
 ```toml
 [profile]
@@ -877,7 +879,7 @@ pins a release, every supported host architecture must resolve an exact release.
 Unknown or duplicate sections and keys, invalid module names and missing pinned
 releases fail before an engine is touched. `modules` is
 a whitespace-separated list of names, not paths; ordering and duplicates do not
-change the identity. The profile's `guest` takes precedence over `[vm] guest.
+change the identity. The profile's `guest` takes precedence over `[vm] guest`.
 The existing macOS restriction still applies: its base guest must be Debian 12.
 
 The preparation script lives inside the manifest's directory and runs as root
@@ -932,6 +934,33 @@ runtime boot. Profiles do not reserve a machine-wide slot.
 Set `FLTH_VM_PROFILE_DIR` to a common catalog directory when several repositories
 use the same definitions. Without a profile, the existing pinned guest and
 `machines/shared-<guest>/` identity are unchanged.
+
+### ZFS on Linux x86_64 KVM
+
+The bundled `zfs` profile prepares a Debian 13 guest with the kernel, matching
+headers, and OpenZFS DKMS module and tools pinned to a signed Debian snapshot.
+The harness loads the module inside the guest before admitting a suite. The host
+needs KVM access. The module and utilities are installed only inside the guest.
+
+Set these variables for the whole session, then run the consumer's guest suite.
+
+```sh
+export FLTH_VM_PROFILE=zfs FLTH_SHARED_MEMORY=2G FLTH_SHARED_DISK=10G
+export FLTH_SHARED_CPUS=1 FLTH_BUILD_JOBS=1 FLTH_TEST_JOBS=1
+chore vm:guest-test
+```
+
+Use these settings on a runner with a 4 GiB job limit and a 10 GiB work disk.
+The guest ARC is capped at 256 MiB within its 2 GiB of RAM. For tests that
+need a pool, create a file-backed vdev inside the guest's disk-backed
+`$TMPDIR` and destroy the pool before the guest command returns. The
+[smoke fixture](tests/smoke-zfs/guest.sh) shows the create, write, export,
+import and destroy sequence. For suites that also compile on the runner,
+finish the build before starting the guest.
+
+The Debian OpenZFS packages are fetched only by the opt-in guest profile. See
+the [OpenZFS license](https://github.com/openzfs/zfs/blob/zfs-2.3.9/LICENSE) and
+[Debian package copyright](https://metadata.ftp-master.debian.org/changelogs/contrib/z/zfs-linux/zfs-linux_2.3.9-0+deb13u1_copyright).
 
 ## Resource profiles
 
@@ -1255,10 +1284,12 @@ Every pull request, merge-queue group, main push and version-tag push runs
 | --- | --- | --- |
 | `unit (VM-free, Linux x86_64)`, `unit (VM-free, macOS arm64)` | gate class `linux-x64`, `macos-arm64` | `chore check` with each host's system Bash: every script parses and is shellcheck-clean; the config reader accepts the shipped configs and refuses invalid ones with clear errors; the orchestration against a stub engine (the shared guest's default root, worktrees, the list of suites, the host memory check, boot retries, never taking an unread state for a stop, setup stamping, hold/reap, the session rules); the Vagrant engine against stub `vagrant`/`ssh`/`ps`; the guest deadline script; the Vagrantfile evaluated for all three hosts with hostile inputs refused; and that the harness names no filesystem. |
 | `smoke (real VM, x86_64 KVM)` | gate class `linux-x64-kvm` | `chore smoke`: a real Debian VM boots through the harness under KVM; the smoke consumer's setup installs `e2fsprogs` inside it; the machine is the shared guest's and sees the directory holding the checkout, with nothing set; a run that leaves a file, a loop device and a mount behind changes no byte of the machine's disk, and the next boot sees none of it; exit status, output and files cross host↔guest; the reaper leaves the shared guest up; a consumer whose setup installs a kernel is refused; two consumers join one guest at once; a realistic suite (build an ext4 image from host files, read back with `debugfs`, compare, `e2fsck -fn`, collect results on the host) **passes**; the same suite with one byte of file data corrupted **fails with a non-zero exit**; `down` and `destroy` behave. |
+| `smoke (real VM, x86_64 KVM, zfs-gated/zfs-hosted)` | gate class `linux-x64-kvm` and GitHub-hosted `ubuntu-24.04` | The bundled ZFS profile boots with the pinned tools and module, and a guest pool preserves data across export and import. A self-hosted run checks the 4 GiB job peak. |
 | `ci-ok` | gate class `linux-x64`, else `ubuntu-latest` | Green only if every job above ran and succeeded (a failed, cancelled **or skipped** job fails it). |
 
-Every job takes its runner from a gate job, `<job>-gate`, placed just
-before it. The gate job runs on the `antimatter-vps-gate` runner, and its one
+Jobs take their runner from a gate job, `<job>-gate`, placed just before
+them. The explicit GitHub-hosted ZFS matrix leg provides a hosted KVM check
+when the gate selects a self-hosted runner. The gate job runs on the `antimatter-vps-gate` runner, and its one
 step, `runner-gate pick <class>`, answers the label the job runs on: one of
 our runners when the class has a free one, otherwise GitHub's. The classes
 here are `linux-x64` (`changes`, the Linux unit job, `ci-ok`, `release`),

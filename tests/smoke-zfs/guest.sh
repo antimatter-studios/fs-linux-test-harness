@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$mountpoint"
 truncate -s 256M "$vdev"
-zpool create -m "$mountpoint" "$pool" "$vdev"
+zpool create -o cachefile=none -m "$mountpoint" "$pool" "$vdev"
 created=1
 printf 'harness pool data\n' > "$mountpoint/proof"
 zpool export "$pool"
