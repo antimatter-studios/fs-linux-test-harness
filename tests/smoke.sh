@@ -95,7 +95,8 @@ export FLTH_CACHE_DIR="${FLTH_SMOKE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/f
 # and later two standing runs and two suites, all fit (#264).
 export FLTH_RESOURCE_PROFILE=low FLTH_BUILD_JOBS=1
 unset FLTH_SHARED_SLOTS
-export FLTH_SHARED_MEMORY=2G FLTH_SHARED_CPUS=2 FLTH_SHARED_DISK=16G
+# Two profile guests run together below; leave room for both and their host.
+export FLTH_SHARED_MEMORY=1G FLTH_SHARED_CPUS=2 FLTH_SHARED_DISK=16G
 # Looks often enough to be seen here, with the limits as a consumer gets them.
 export FLTH_WATCHDOG_INTERVAL=5
 
@@ -380,13 +381,14 @@ step "overlay: what the guest deletes goes back to the host (#105)"
 # short of disk carrying on is the very failure this checks for.
 overlay_before="$(overlay_mib)"
 check_true '[ -n "$overlay_before" ]' "QEMU's monitor measures the overlay: $overlay_before MiB" "QEMU's monitor did not give the overlay's size"
-overlay_chunk=2048
-overlay_limit=$((overlay_chunk / 4))
+# Bound each write's guest page cache while still writing more than free space.
+overlay_chunk=512
+overlay_limit=512
 guest_free="$("$VM" run 'df -m --output=avail / | tail -n 1' 2>/dev/null | tr -d ' ')"
 overlay_written=0
 overlay_after="${overlay_before:-0}"
 while [ "$overlay_written" -le "${guest_free:-0}" ] && [ $((overlay_after - ${overlay_before:-0})) -lt "$overlay_limit" ]; do
-    "$VM" run "dd if=/dev/zero of=/var/tmp/flth-smoke-chunk bs=1M count=$overlay_chunk conv=fsync status=none; rm -f /var/tmp/flth-smoke-chunk; sync" 2>/dev/null ||
+    "$VM" run "dd if=/dev/zero of=/var/tmp/flth-smoke-chunk bs=1M count=$overlay_chunk oflag=direct conv=fsync status=none; rm -f /var/tmp/flth-smoke-chunk; sync" 2>/dev/null ||
         { bad "writing and deleting a chunk failed in the guest"; break; }
     overlay_written=$((overlay_written + overlay_chunk))
     # The guest sends its discards when the commit that freed the blocks ends,
