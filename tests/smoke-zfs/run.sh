@@ -45,7 +45,8 @@ cp "$repo/tests/smoke-zfs/guest.sh" "$consumer/guest.sh"
     done
     test "${module%%-*}" = 2.3.9
     test "${userland%%-*}" = 2.3.9
-    bash /repo/guest.sh'
+    bash /repo/guest.sh /var/lib
+    echo "ZFS smoke: pool data verified after export and import; pool destroyed"'
 
 # On the 4 GiB runner pod, check the whole job cgroup, including preparation,
 # the QEMU process, page cache, helpers and the runner's own processes.

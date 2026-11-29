@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run inside a prepared guest: exercise a file-backed pool through export/import.
 set -euo pipefail
-work="$(mktemp -d "${TMPDIR:-/var/tmp}/flth-zfs.XXXXXXXX")"
+# The kernel opens file vdevs by path. Use a directory visible from the
+# guest's initial mount namespace as well as the suite's namespace.
+work="$(mktemp -d "${1:?pool fixture needs a guest-global directory}/flth-zfs.XXXXXXXX")"
 pool="flth_${work##*.}"
 mountpoint="$work/mount"
 vdev="$work/vdev"

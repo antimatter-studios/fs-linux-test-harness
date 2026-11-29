@@ -952,8 +952,10 @@ chore vm:guest-test
 
 Use these settings on a runner with a 4 GiB job limit and a 10 GiB work disk.
 The guest ARC is capped at 256 MiB within its 2 GiB of RAM. For tests that
-need a pool, create a file-backed vdev inside the guest's disk-backed
-`$TMPDIR` and destroy the pool before the guest command returns. The
+need a pool, use a unique directory under the guest's `/var/lib` for the
+file-backed vdev. OpenZFS opens the vdev by path in the kernel, so the file
+must be visible outside the suite's mount namespace. Destroy the pool and
+remove its directory before the guest command returns. The
 [smoke fixture](tests/smoke-zfs/guest.sh) shows the create, write, export,
 import and destroy sequence. For suites that also compile on the runner,
 finish the build before starting the guest.
