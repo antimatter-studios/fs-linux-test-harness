@@ -189,9 +189,11 @@ check_eq "$(stub_calls | grep -vc '^prepare$' | tr -d ' ')" 0 "reap with nothing
 # --- run, put, share, config -------------------------------------------
 
 stub_state absent
-out="$(vm run 'echo from-guest; exit 3' 2>/dev/null)"
+out="$(vm run 'echo from-guest; exit 3' 2>"$SANDBOX/run.err")"
 check_eq "$?" 3 "run passes the guest command's exit status through"
 check_eq "$out" "from-guest" "and its stdout, without setup or boot chatter"
+check_eq "$(grep -c '^flth-memory:' "$SANDBOX/run.err")" 1 "a standalone run reports memory once after booting"
+check_eq "$(find "$MACHINE/sessions" -type f | wc -l | tr -d ' ')" 0 "a standalone run removes its marker on exit"
 out="$(vm run 'echo a && echo b | tr b c' 2>/dev/null)"
 check_eq "$out" "a
 c" "operators in the command belong to the guest's shell"

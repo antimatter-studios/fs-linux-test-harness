@@ -268,7 +268,7 @@ up_lock_try() {
     echo "$$" > "$lock/pid"
     exec 4>&-
     UP_LOCK_HELD=1
-    trap 'rm -rf "$FLTH_MACHINE_DIR/up.lock"' EXIT
+    trap vm_exit_cleanup EXIT
 }
 
 # Held only while up decides and boots: `run` comes through up on every
@@ -277,7 +277,6 @@ up_lock_try() {
 up_lock_drop() {
     rm -rf "$FLTH_MACHINE_DIR/up.lock"
     UP_LOCK_HELD=0
-    trap - EXIT
 }
 
 # A BOOT THAT DID NOT FINISH IS NOT A VM (#134). QEMU daemonizes early in a boot
@@ -1194,11 +1193,18 @@ memory_report() {
     printf 'flth-memory: guest_ram_mib=%s guest_peak_mib=%s host_peak_mib=%s\n' "$ram" "$peak" "$host" >&2
 }
 
-memory_call_end() {
+# Boot and attach can take the lock during a standalone call. Keep both
+# cleanups on the same trap so releasing the lock preserves the call cleanup.
+vm_exit_cleanup() {
     local status=$?
     trap - EXIT
-    memory_report "call-$$"
-    [ -z "$SHARED_CALL_ENTRY" ] || rm -f "$SHARED_CALL_ENTRY"
+    if [ "$UP_LOCK_HELD" = 1 ]; then
+        up_lock_drop
+    fi
+    if [ -n "$SHARED_CALL_ENTRY" ]; then
+        memory_report "call-$$"
+        rm -f "$SHARED_CALL_ENTRY"
+    fi
     exit "$status"
 }
 
@@ -1256,7 +1262,7 @@ shared_call_begin() {
     mkdir -p "$(sessions_dir)"
     SHARED_CALL_ENTRY="$(sessions_dir)/$$"
     printf '%s\t%s\t%s\n' "$$" "$(process_start "$$")" "$CFG_project_name" > "$SHARED_CALL_ENTRY"
-    trap memory_call_end EXIT
+    trap vm_exit_cleanup EXIT
 }
 
 guest_run_listed() {
