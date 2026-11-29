@@ -59,7 +59,7 @@ profile_prepare() {
     # Flush while SSH still answers. A forced stop must never certify a disk.
     if [ "$rc" = 0 ]; then engine_run sync >&2 || rc=$?; fi
     engine_down >&2 || rc=1
-    if ! confirmed_stopped; then
+    if ! halt_settled; then
         engine_down --force >&2 || true
         confirmed_stopped || true
         return 1
