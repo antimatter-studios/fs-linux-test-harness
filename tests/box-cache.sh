@@ -38,8 +38,16 @@ check_contains "$wf" "scripts/ci-setup-linux.sh" "the save installs Vagrant the 
 check_lacks "$wf" "--box-version 2" "the box version is read from the Vagrantfile, not written into the workflow"
 
 # The guests the smoke jobs boot are the guests whose boxes are saved.
-smoke_guests="$(sed -n 's/^ *guest: \[\(.*\)\]$/\1/p' "$ci" | head -1)"
-save_guests="$(printf '%s\n' "$wf" | sed -n 's/^ *guest: \[\(.*\)\]$/\1/p' | head -1)"
+matrix_guests() {
+    ruby -ryaml -e '
+        matrix = YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("strategy").fetch("matrix")
+        guests = matrix.fetch("guest", []) + matrix.fetch("include", []).map { |leg| leg.fetch("guest") }
+        abort "no guests in #{ARGV[1]} matrix" if guests.empty?
+        puts guests.uniq.sort.join(", ")
+    ' "$1" "$2"
+}
+smoke_guests="$(matrix_guests "$ci" smoke-x86_64)" || smoke_guests="unreadable smoke matrix"
+save_guests="$(matrix_guests "$save" save)" || save_guests="unreadable save matrix"
 check_eq "$save_guests" "$smoke_guests" "the save covers every guest the smoke jobs boot"
 
 # The smoke jobs restore and never save, so a queue ref adds no entry.
