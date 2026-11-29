@@ -83,6 +83,8 @@ STUB
 chmod +x "$BIN/uname" "$BIN/pgrep" "$BIN/ssh" "$BIN/vagrant"
 export PATH="$BIN:$PATH"
 export FLTH_TEST_VFS_LOG="$STUB/virtiofsd.log"
+# Exercise each profile's slot count with a CI-sized guest.
+export FLTH_SHARED_MEMORY=2G
 
 ONE="$SANDBOX/worktree-one"
 TWO="$SANDBOX/worktree-two"
