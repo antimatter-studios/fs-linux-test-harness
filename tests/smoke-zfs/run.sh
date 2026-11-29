@@ -52,11 +52,9 @@ cp "$repo/tests/smoke-zfs/guest.sh" "$consumer/guest.sh"
 # the QEMU process, page cache, helpers and the runner's own processes.
 # shellcheck source=scripts/lib/host-memory-peak.sh
 . "$repo/scripts/lib/host-memory-peak.sh"
-peak="$(flth_host_memory_peak)"
+peak="$(flth_host_memory_peak /proc/self/cgroup /proc/self/mountinfo)"
 printf 'ZFS smoke job memory peak: %s MiB\n' "$peak"
-if [ "${FLTH_REQUIRE_JOB_PEAK:-}" = 1 ]; then
-    [[ "$peak" =~ ^[0-9]+$ ]] && [ "$peak" -lt 4096 ] || {
-        echo 'ZFS smoke requires a measured job memory peak below 4096 MiB.' >&2
-        exit 1
-    }
+if [ "${FLTH_REQUIRE_JOB_PEAK:-}" = 1 && { ! [[ "$peak" =~ ^[0-9]+$ ]] || [ "$peak" -ge 4096 ]; }; then
+    echo 'ZFS smoke requires a measured job memory peak below 4096 MiB.' >&2
+    exit 1
 fi

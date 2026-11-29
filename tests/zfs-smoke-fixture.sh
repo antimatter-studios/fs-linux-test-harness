@@ -17,7 +17,7 @@ fixture="$REPO/tests/smoke-zfs/guest.sh"
 check_eq "$?" 0 "the pool fixture completes its lifecycle"
 check_eq "$(cat "$ZPOOL_LOG")" "$(printf 'create\nexport\nimport\ndestroy')" "the pool is exported, imported and destroyed in order"
 : > "$ZPOOL_LOG"
-ZPOOL_FAIL=export "$fixture" "$SANDBOX/tmp" >/dev/null 2>&1
+ZPOOL_FAIL='export' "$fixture" "$SANDBOX/tmp" >/dev/null 2>&1
 check_eq "$?" 1 "an export failure fails the fixture"
 check_eq "$(cat "$ZPOOL_LOG")" "$(printf 'create\nexport\ndestroy')" "an export failure destroys the created pool"
 : > "$ZPOOL_LOG"
