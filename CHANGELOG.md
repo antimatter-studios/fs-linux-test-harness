@@ -9,6 +9,16 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.12.0 — 2026-11-30
+
+### Added
+
+- The `zfs` run profile provides a Debian 13 x86_64 guest with matching pinned OpenZFS tools and kernel module for file-backed pool tests.
+
+### Fixed
+
+- Runner setup refreshes only the Ubuntu package index and, when installing Vagrant, the HashiCorp index. Outages from unrelated apt sources cannot block QEMU or Vagrant installation (#307).
+
 ## v0.11.2 — 2026-11-29
 
 ### Fixed
