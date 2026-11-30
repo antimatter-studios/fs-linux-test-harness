@@ -986,6 +986,32 @@ its slot for as long as the guest is up, so `vm.sh up` and then `vm.sh session`
 already take two, and each further worktree takes one more. A root port costs
 little, so the guest keeps room for them.
 
+### A suite fits the `low` guest
+
+`low` stays the default on GitHub Actions, and a consumer does not enlarge the
+guest with `FLTH_SHARED_MEMORY` or `FLTH_SHARED_CPUS` to make its suite pass: a
+CI job's memory, guest included, is the runner's to limit, and a bigger guest
+moves the kill from the guest's kernel to the runner. A suite killed in a 2G
+guest is holding too much at once, and the fix is in the suite:
+
+- **Run fewer things at once.** Leave `FLTH_TEST_JOBS` at the profile's 1, or
+  set `[vm] test_jobs`, and give the job a longer timeout. It caps tests, not
+  the threads or child processes inside one test: a test that starts its own
+  pool or a tool's default worker count still multiplies memory, so give each
+  an explicit limit.
+- **Stream images; do not hold them.** A test that reads a whole disk image
+  into memory, or several at once, needs the sum of their sizes plus every
+  mutated copy. Read the ranges a case needs, open one image at a time, and
+  damage a sparse copy on disk (`/tmp` and `TMPDIR` in a run are on the
+  guest's disk) instead of a buffer.
+- **Keep scratch on disk.** Build targets and caches belong under `/var/cache`
+  or the run's `TMPDIR`, both disk-backed; `/dev/shm`, `/run` and any tmpfs
+  mount are guest memory.
+
+A failed guest command prints the guest kernel's out-of-memory messages from
+that call, so a SIGKILL from the OOM killer is told apart from a test failure.
+The guest is shared, so check that the process it names is the suite's own.
+
 ## One guest for every consumer
 
 Consumers using the same run profile share **one guest**. Without a profile,
