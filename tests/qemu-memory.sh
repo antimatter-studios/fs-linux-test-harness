@@ -37,6 +37,14 @@ for invalid in '' 0 02048 2T -1 1000000; do
 done
 check_contains "$(accel 2048 extra 2>&1)" 'usage:' "the standalone helper refuses extra arguments"
 
+output="$(GITHUB_ACTIONS=true accel 4G 2>&1)"
+check_eq "$?" 1 "CI refuses a guest that exceeds its job budget"
+check_contains "$output" 'CI QEMU budget of 3072 MiB' "CI refusal names the budget reserved for QEMU"
+output="$(GITHUB_ACTIONS=true FLTH_HOST_MEMORY_LIMIT_MIB=8192 accel 4G 2>&1)"
+check_eq "$?" 1 "a larger explicit limit cannot bypass the CI budget"
+output="$(GITHUB_ACTIONS=true accel 2G 2>&1)"
+check_eq "$?" 0 "the CI default guest fits with TCG overhead"
+
 make_stub_harness
 consumer="$SANDBOX/consumer"
 make_consumer "$consumer" budget

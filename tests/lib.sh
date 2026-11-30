@@ -150,7 +150,8 @@ new_sandbox() {
     unset FLTH_HOST_MEMORY_LIMIT_MIB FLTH_TCG_TB_SIZE_MIB
     unset FLTH_PROFILE FLTH_PROFILE_DIR FLTH_VM_PROFILE FLTH_VM_PROFILE_DIR
     unset FLTH_RESOURCE_PROFILE FLTH_BUILD_JOBS CARGO_BUILD_JOBS RUST_TEST_THREADS FLTH_SHARED_SLOTS
-    export FLTH_RESOURCE_PROFILE=high
+    # Keep sandbox boots within the CI admission budget on every host.
+    export FLTH_RESOURCE_PROFILE=low
     # A test that means to have a watchdog asks for one (tests/guest-watchdog.sh).
     export FLTH_WATCHDOG=off
     # A test that drives the real engine attaches a run's tree through these: a

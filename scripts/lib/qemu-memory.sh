@@ -29,6 +29,12 @@ flth_qemu_memory_check() {
     FLTH_QEMU_TOTAL_MIB=$((FLTH_QEMU_GUEST_MIB + FLTH_QEMU_TB_MIB + FLTH_QEMU_OVERHEAD_MIB))
     printf '[vm] qemu-memory accelerator=%s ram_mib=%s tb_mib=%s overhead_mib=%s total_mib=%s limit_mib=%s\n' \
         "$accel" "$FLTH_QEMU_GUEST_MIB" "$FLTH_QEMU_TB_MIB" "$FLTH_QEMU_OVERHEAD_MIB" "$FLTH_QEMU_TOTAL_MIB" "$limit" >&2
+    # Reserve 1024 MiB of the 4096 MiB CI pod for the runner and helpers.
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$FLTH_QEMU_TOTAL_MIB" -gt 3072 ]; then
+        printf 'vm: QEMU memory estimate of %s MiB exceeds the CI QEMU budget of 3072 MiB; no guest started\n' \
+            "$FLTH_QEMU_TOTAL_MIB" >&2
+        return 1
+    fi
     if [ "$limit" != unset ] && [ "$FLTH_QEMU_TOTAL_MIB" -gt "$limit" ]; then
         printf 'vm: QEMU memory estimate of %s MiB exceeds FLTH_HOST_MEMORY_LIMIT_MIB=%s; no guest started\n' \
             "$FLTH_QEMU_TOTAL_MIB" "$limit" >&2

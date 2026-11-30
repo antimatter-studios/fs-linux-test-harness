@@ -1058,6 +1058,11 @@ line with each term and the limit. This is a preflight limit, not an RSS
 ceiling or a cgroup limit; budget separately for disk cache, helper processes,
 the runner and other jobs. It does not resize an already-running VM.
 
+On GitHub Actions the estimate must also fit within 3072 MiB, reserving
+1024 MiB of a 4096 MiB job budget for the runner and other processes. This
+admission estimate is not a measurement of peak pod memory; CI must measure
+the full job to establish that its workload fits.
+
 A standalone TCG runner can use the same preflight before launching QEMU:
 
 ```sh

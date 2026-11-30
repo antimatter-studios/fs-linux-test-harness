@@ -42,7 +42,7 @@ for attempt in 1 2; do
     output="$(vm up 2>&1)"
     check_eq "$?" 1 "attempt $attempt: a memory refusal fails up"
     check_contains "$output" 'not enough host memory for the shared guest: 0 MiB available' "attempt $attempt: up names the refusal and the numbers"
-    check_contains "$output" '8192 MiB for the guest and 2048 MiB left for the host' "attempt $attempt: what the guest and the host need"
+    check_contains "$output" '2048 MiB for the guest and 2048 MiB left for the host' "attempt $attempt: what the guest and the host need"
     check_lacks "$output" 'setup script (setup.sh) failed inside the VM' "attempt $attempt: refusal is not called a setup failure"
     check_lacks "$output" 'The VM is left running' "attempt $attempt: refusal does not claim a running VM"
     check_eq "$(grep -c '^memory-refused$' "$FLTH_TEST_STUB/calls")" 1 "attempt $attempt: one boot is refused"
@@ -60,8 +60,8 @@ done
 # The probes, as a host answers them.
 stub_state absent
 stub_reset_calls
-printf 'MemAvailable: 8192000 kB\n' > "$FLTH_TEST_MEMINFO"
-check_contains "$(vm up 2>&1)" '8000 MiB available' "the Linux probe converts MemAvailable from KiB to MiB"
+printf 'MemAvailable: 4000000 kB\n' > "$FLTH_TEST_MEMINFO"
+check_contains "$(vm up 2>&1)" '3906 MiB available' "the Linux probe converts MemAvailable from KiB to MiB"
 printf 'MemTotal: 67108864 kB\n' > "$FLTH_TEST_MEMINFO"
 check_contains "$(vm up 2>&1)" 'free memory could not be measured' "a missing Linux available-memory field refuses rather than guessing"
 printf 'MemAvailable: 67108864 kB\n' > "$FLTH_TEST_MEMINFO"
