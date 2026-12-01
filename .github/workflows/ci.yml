@@ -218,7 +218,9 @@ jobs:
     needs: [changes, smoke-x86_64-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.hosted && 'ubuntu-24.04' || needs.smoke-x86_64-gate.outputs.runner }}
-    timeout-minutes: 60
+    # Above `chore smoke`'s own 90 minutes, so its cleanup runs and its
+    # verdict is kept; the rest is host setup and the log upload.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
