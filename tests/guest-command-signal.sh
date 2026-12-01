@@ -57,6 +57,7 @@ ln -s "$BASH" "$BIN/bash"
 # must not be what pgrep answers with.
 printf '#!/bin/sh\nexit 1\n' > "$BIN/pgrep"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/shutdown"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/dmesg"
 cat > "$BIN/vagrant" <<'STUB'
 #!/bin/sh
 [ "$1" = ssh-config ] && echo 'Host default'

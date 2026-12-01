@@ -216,10 +216,11 @@ stub_host_bin() {
     [ -x "$STUB/host-bin/sync" ] ||
         printf '#!/bin/sh\necho sync >> "%s/calls"\n' "$STUB" > "$STUB/host-bin/sync"
     chmod +x "$STUB/host-bin/sync"
-    for tool in mount umount mountpoint systemctl flock losetup tar unshare nsenter; do
+    for tool in mount umount mountpoint systemctl flock losetup tar unshare nsenter dmesg; do
         [ ! -e "$STUB/bin/$tool" ] || continue
         [ ! -x "$STUB/host-bin/$tool" ] || continue
         case "$tool" in
+            dmesg) printf '#!/bin/sh\nexit 0\n' ;;
             mountpoint) printf '#!/bin/sh\necho "mountpoint $*" >> "%s/guest-tools"\nexit 1\n' "$STUB" ;;
             unshare) printf '#!/bin/sh\necho "unshare $*" >> "%s/guest-tools"\ncase "$1" in --mount=*) : > "${1#--mount=}" ;; esac\nshift 3\nexec "$@"\n' "$STUB" ;;
             nsenter) printf '#!/bin/sh\necho "nsenter $*" >> "%s/guest-tools"\nwhile [ "$1" != -- ]; do shift; done\nshift\n[ "$1" != readlink ] || { echo "mnt:[stub]"; exit 0; }\nexec "$@"\n' "$STUB" ;;

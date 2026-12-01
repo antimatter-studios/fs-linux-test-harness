@@ -1540,9 +1540,19 @@ wait "\$flth_command"
 flth_status=\$?
 { kill -TERM "\$flth_watcher"; wait "\$flth_watcher"; } 2> /dev/null
 if [ "\$flth_status" -ne 0 ]; then
-    flth_oom="\$(dmesg --since "\$flth_started" 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' || true)"
-    if [ -n "\$flth_oom" ]; then
-        printf '%s\n%s\n' 'vm: shared guest kernel OOM messages during this call (another run may be responsible):' "\$flth_oom" >&2
+    # Keep the read's status distinct from a successful read with no matches.
+    if ! (
+        set -o pipefail
+        dmesg --since "\$flth_started" 2>/dev/null |
+            awk 'tolower(\$0) ~ /out of memory|oom-kill|killed process/ {
+                if (!seen++) print "vm: shared guest kernel OOM messages during this call (another run may be responsible):"
+                print
+            }'
+    ) >&2; then
+        printf '%s\n' 'vm: could not read the shared guest kernel log for this call' >&2
+    fi
+    if [ "\$flth_status" -eq 137 ]; then
+        printf '%s\n' 'vm: guest command status 137 is consistent with SIGKILL. A status alone does not establish an OOM kill.' >&2
     fi
 fi
 exit "\$flth_status"
