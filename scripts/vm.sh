@@ -894,7 +894,9 @@ host_memory_check() {
                 echo "vm: the host's free memory could not be measured, so the shared guest is not booted." >&2
                 return 1 ;;
         esac
-        [ "$available" -lt "$needed" ] && [ "$waited" -lt "$wait" ] || break
+        if [ "$available" -ge "$needed" ] || [ "$waited" -ge "$wait" ]; then
+            break
+        fi
         echo "[vm] waiting for host memory: $available MiB available, $needed MiB needed (${waited}s of ${wait}s)" >&2
         sleep 30
         waited=$((waited + 30))
@@ -1650,8 +1652,9 @@ vm_guest_test() {
     local script arg build_env=""
     if build_configured; then
         if [ "${FLTH_BUILD_PREBUILT:-}" = 1 ]; then
-            [ -d "$FLTH_SHARE_HOST/build" ] && [ -n "$(ls -A "$FLTH_SHARE_HOST/build")" ] ||
+            if [ ! -d "$FLTH_SHARE_HOST/build" ] || [ -z "$(ls -A "$FLTH_SHARE_HOST/build")" ]; then
                 flth_die "FLTH_BUILD_PREBUILT=1, and $FLTH_SHARE_HOST/build holds no build; run 'vm.sh build' or copy one there"
+            fi
             echo "[vm] testing the prebuilt $FLTH_SHARE_HOST/build (FLTH_BUILD_PREBUILT=1); no build" >&2
         else
             (vm_build) || exit
