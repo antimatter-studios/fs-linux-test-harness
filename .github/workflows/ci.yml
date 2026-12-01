@@ -53,6 +53,11 @@ permissions:
 
 env:
   CHORE_VERSION: "0.11.0"
+  # vm.sh's host check measures a runner pod's limit minus what the pod already
+  # uses (about 2900 MiB in a 4 GiB pod), then keeps a workstation's 2048 MiB
+  # back on top, which refuses even the 1408 MiB KVM guest. A runner pod runs
+  # nothing beside its guest, so every job keeps 256 MiB back instead.
+  FLTH_HOST_MEMORY_RESERVE_MIB: "256"
 
 jobs:
   # Does this change need the full pipeline? rust-fs-core's
@@ -318,10 +323,6 @@ jobs:
       # all (768 + 1024 + 384 of QEMU overhead), inside the CI budget of 3072.
       FLTH_VM_MEM: "1024"
       FLTH_GUEST_MEM: "768"
-      # The host check measures the pod's limit minus what it already uses, so
-      # the workstation's 2048 MiB reserve would refuse the guest in a 4 GiB pod
-      # (2900 MiB measured): the pod runs nothing else beside it.
-      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
       FLTH_SHARED_CPUS: "2"
       FLTH_VM_GUEST: debian-12
       FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
