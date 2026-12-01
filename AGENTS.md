@@ -302,7 +302,7 @@ a fragment until it ships and a line of `CHANGELOG.md` after, never both.
 ```sh
 chore check           # tests/run.sh: bash -n, shellcheck, ruby -c, every test
 bash tests/vm.sh      # one test file (VM-free, seconds)
-chore smoke           # boots a REAL VM (KVM on Linux, HVF on macOS), up to 60m
+chore smoke           # boots a REAL VM (KVM on Linux, HVF on macOS), up to 90m
 chore host:check      # what this host is missing to run the VM
 ```
 
