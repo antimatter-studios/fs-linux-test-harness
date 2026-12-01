@@ -1011,6 +1011,8 @@ guest is holding too much at once, and the fix is in the suite:
 A failed guest command prints the guest kernel's out-of-memory messages from
 that call, so a SIGKILL from the OOM killer is told apart from a test failure.
 The guest is shared, so check that the process it names is the suite's own.
+A status of 137 is reported as consistent with SIGKILL. The harness also
+reports an unreadable kernel log, so a failed log read is visible in CI.
 
 ## One guest for every consumer
 
