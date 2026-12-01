@@ -192,6 +192,7 @@ stub_guest_paths() {
             -e "s|/run/fs-linux-test-harness-held|$STUB/guest-held|g" \
             -e "s|/run/fs-linux-test-harness-rearmed|$STUB/guest-rearmed|g" \
             -e "s|/run/fs-linux-test-harness-runs|$STUB/guest-runs|g" \
+            -e "s|/run/systemd/system|$STUB/guest-systemd/system|g" \
             -e "s|/proc/|$STUB/guest-proc/|g" \
             -e "s|/boot/|$STUB/guest-boot/|g" \
             -e "s|/lib/modules/|$STUB/guest-modules/|g" \
@@ -216,11 +217,12 @@ stub_host_bin() {
     [ -x "$STUB/host-bin/sync" ] ||
         printf '#!/bin/sh\necho sync >> "%s/calls"\n' "$STUB" > "$STUB/host-bin/sync"
     chmod +x "$STUB/host-bin/sync"
-    for tool in mount umount mountpoint systemctl flock losetup tar unshare nsenter dmesg; do
+    for tool in mount umount mountpoint systemctl systemd-escape flock losetup tar unshare nsenter dmesg; do
         [ ! -e "$STUB/bin/$tool" ] || continue
         [ ! -x "$STUB/host-bin/$tool" ] || continue
         case "$tool" in
             dmesg) printf '#!/bin/sh\nexit 0\n' ;;
+            systemd-escape) printf '#!/bin/sh\necho stub-guest-ns.mount\n' ;;
             mountpoint) printf '#!/bin/sh\necho "mountpoint $*" >> "%s/guest-tools"\nexit 1\n' "$STUB" ;;
             unshare) printf '#!/bin/sh\necho "unshare $*" >> "%s/guest-tools"\ncase "$1" in --mount=*) : > "${1#--mount=}" ;; esac\nshift 3\nexec "$@"\n' "$STUB" ;;
             nsenter) printf '#!/bin/sh\necho "nsenter $*" >> "%s/guest-tools"\nwhile [ "$1" != -- ]; do shift; done\nshift\n[ "$1" != readlink ] || { echo "mnt:[stub]"; exit 0; }\nexec "$@"\n' "$STUB" ;;

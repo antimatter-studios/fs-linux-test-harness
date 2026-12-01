@@ -41,6 +41,21 @@ SSH_SESSIONS=128
 # How long, in ticks of 0.1 s, each signal has to stop a run's processes.
 STOP_TICKS=50
 
+# PID 1 discovers both the private bind mount and the nsfs pins beneath it.
+# During poweroff a normal unmount can wait for an active run's virtiofs tree.
+# Detach the pins lazily so shutdown can continue while their users exit. The
+# generic shutdown still flushes the filesystems. Bound each mount's stop so
+# systemd names the unit if even the detach does not finish.
+prepare_namespace_shutdown() {
+    local unit dir
+    unit="$(systemd-escape --path --suffix=mount "$STATE/ns")"
+    for dir in "/run/systemd/system/$unit.d" "/run/systemd/system/${unit%.mount}-.mount.d"; do
+        mkdir -p "$dir"
+        printf '[Mount]\nLazyUnmount=yes\nTimeoutSec=15s\n' > "$dir/50-flth-shutdown.conf"
+    done
+    systemctl daemon-reload
+}
+
 # `unshare --mount=<file>` needs the file on a mount that does not propagate.
 #
 # EVERY SUITE'S CALLS SHARE ONE CONNECTION, and sshd's default of ten sessions on a
@@ -51,6 +66,7 @@ prepare() {
     # Where a run mounts its tree and its share, in its own namespace.
     mkdir -p /repo /share 2>/dev/null || true
     if ! mountpoint -q "$STATE/ns"; then
+        prepare_namespace_shutdown
         mount --bind "$STATE/ns" "$STATE/ns"
         mount --make-private "$STATE/ns"
     fi

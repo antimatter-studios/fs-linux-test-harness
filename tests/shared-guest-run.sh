@@ -54,6 +54,14 @@ at_exit cleanup
 one up >/dev/null 2>&1
 check_eq "$?" 0 "a boot succeeds"
 check_contains "$(cat "$TOOLS")" "mount --make-private" "the boot prepares the guest for runs"
+# Systemd discovers the bind mount and the nsfs pins in PID 1's mount
+# table. Its normal unmount can wait on an active run during poweroff.
+for unit in stub-guest-ns.mount stub-guest-ns-.mount; do
+    drop_in="$FLTH_TEST_STUB/guest-systemd/system/$unit.d/50-flth-shutdown.conf"
+    check_contains "$(cat "$drop_in" 2>/dev/null)" 'LazyUnmount=yes' "shutdown detaches $unit lazily"
+    check_contains "$(cat "$drop_in" 2>/dev/null)" 'TimeoutSec=15s' "shutdown bounds the mount stop for $unit"
+done
+check_contains "$(cat "$TOOLS")" 'systemctl daemon-reload' "PID 1 loads the mount policy"
 
 begin_suite one; A=$SUITE; RUN_A=$RUN
 begin_suite two; B=$SUITE; RUN_B=$RUN
