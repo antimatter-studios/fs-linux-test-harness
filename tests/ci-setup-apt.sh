@@ -313,7 +313,7 @@ unset FLTH_APT_RETRY_WAIT
 export FLTH_APT_SOURCES="$SANDBOX/no-such.sources"
 
 # ci-setup-linux.sh calls apt-get only through the bounded call: the
-# the package index, Ruby and QEMU (one of two installs, for the guest's
+# package index, Ruby and QEMU (one of two installs, for the guest's
 # architecture), then HashiCorp's index and Vagrant.
 direct="$(grep -nE '(^|[^-_[:alnum:]])apt-get ' "$SETUP" | grep -vE '^[0-9]+: *#' || true)"
 check_eq "$direct" "" "ci-setup-linux.sh runs no apt-get of its own"

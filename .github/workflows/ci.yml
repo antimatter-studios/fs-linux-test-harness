@@ -312,8 +312,12 @@ jobs:
     env:
       FLTH_ACCELERATOR: tcg
       FLTH_GUEST_ARCH: ${{ matrix.arch }}
-      FLTH_VM_MEM: "256"
-      FLTH_GUEST_MEM: "192"
+      # Guest RAM is at most 75% of the TCG cache cap. At 192 MiB Debian 12
+      # could not boot: the x86_64 kernel ran out of memory unpacking its
+      # initramfs, and the arm64 GRUB could not load the kernel. 2176 MiB in
+      # all (768 + 1024 + 384 of QEMU overhead), inside the CI budget of 3072.
+      FLTH_VM_MEM: "1024"
+      FLTH_GUEST_MEM: "768"
       FLTH_SHARED_CPUS: "2"
       FLTH_VM_GUEST: debian-12
       FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
