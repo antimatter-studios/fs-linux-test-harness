@@ -14,7 +14,7 @@ new_sandbox
 make_stub_harness
 VM="$STUB_HARNESS/scripts/vm.sh"
 BOX="$(cd "$SANDBOX" && pwd -P)"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 CALLS="$FLTH_TEST_STUB/calls"
 
 git_quiet() { git -c user.name=t -c user.email=t@example.invalid "$@" >/dev/null 2>&1; }

@@ -291,6 +291,19 @@ engine_vagrant_follow() {
 
 engine_vagrant_up_log() { printf '%s/vagrant-up.log\n' "$FLTH_MACHINE_DIR"; }
 
+# Vagrant has already spent its boot timeout trying these credentials.
+# A connection warning alone can clear on the same boot.
+engine_ssh_boot_timeout() {
+    local log
+    log="$(engine_vagrant_up_log)"
+    [ -f "$log" ] || return 1
+    awk '
+        /Warning: / { auth = index($0, "Warning: Authentication failure.") > 0 }
+        /Timed out while waiting for the machine to boot/ { timed_out = auth }
+        END { exit !timed_out }
+    ' "$log"
+}
+
 # WHAT VAGRANT SAID WHEN IT COULD NOT FETCH THE BOX (#145). Vagrant's up ends with
 # exit status 1, the same as any other failure, so read Vagrant 2.4.9's messages
 # from its locale file. A checksum mismatch is terminal and its expected and

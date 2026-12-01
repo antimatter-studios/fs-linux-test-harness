@@ -266,7 +266,8 @@ check_true '[ -n "$boot_tmp_type" ] && [ "$boot_tmp_type" != tmpfs ] && [ "$boot
     "the guest's boot namespace has disk-backed /tmp" "findmnt reported '${boot_tmp_type:-nothing}'"
 memory="$(qemu_memory)"
 smoke_config="$("$VM" config)"
-check_contains "$smoke_config" "machine=$FLTH_CACHE_DIR/machines/shared-$SMOKE_GUEST" "the machine is the shared guest's, named for its release"
+smoke_machine="shared-$SMOKE_GUEST-disk-tmp"
+check_contains "$smoke_config" "machine=$FLTH_CACHE_DIR/machines/$smoke_machine" "the machine is the shared guest's, named for its release"
 check_contains "$(qemu_process)" "share=on" "guest memory is a shared backend, which a virtiofsd can reach"
 # The forwarder plugin starts a host watcher for each synced folder that is not
 # disabled, and the shared guest has none: a run's tree is attached by the harness
@@ -298,8 +299,8 @@ check_true '! devices | grep "\"fs-$session_run\"" >/dev/null' "and when it ende
 attach_pid="$(cat "$attach_dir/pid" 2>/dev/null)"
 check_true '[ -n "$attach_pid" ] && ! kill -0 "$attach_pid" 2>/dev/null' "and its virtiofsd ($attach_pid) is gone" "its virtiofsd is still running"
 check_contains "$(devices)" "\"fs-$standing\"" "while the standing run keeps its own"
-check_eq "$("$VM" run hostname 2>/dev/null)" "shared-$SMOKE_GUEST" "the guest's hostname is the shared machine's name"
-check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux shared-$SMOKE_GUEST" "uname -a runs in the guest"
+check_eq "$("$VM" run hostname 2>/dev/null)" "$smoke_machine" "the guest's hostname is the shared machine's name"
+check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux $smoke_machine" "uname -a runs in the guest"
 check_contains "$("$VM" run 'mkfs.ext4 -V 2>&1 | head -1' 2>/dev/null)" "mke2fs" "the consumer's setup installed its tooling inside the VM"
 # The guest's serial console is logged in the machine directory, for a
 # failed boot to show (#61). The oracle is the guest's own kernel: the

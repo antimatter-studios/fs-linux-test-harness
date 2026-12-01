@@ -328,7 +328,7 @@ else
     bad "preparing, up killed: the boot never got there ($(cat "$CASE/log" 2>/dev/null))"
 fi
 qemu="$(pid_of qemu)"
-up_pid="$(cat "$FLTH_CACHE_DIR/machines/shared-debian-12/up.lock/pid" 2>/dev/null)"
+up_pid="$(cat "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/up.lock/pid" 2>/dev/null)"
 kill -KILL "$up_pid" 2>/dev/null
 start_watchdog 120 "$CASE/timeout" "$SESSION"
 wait "$SESSION"

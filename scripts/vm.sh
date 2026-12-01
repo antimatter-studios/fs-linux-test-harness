@@ -809,6 +809,12 @@ boot_engine() {
         fi
         [ "$attempt" -lt "$BOOT_ATTEMPTS" ] ||
         show_console || true
+        if engine_ssh_boot_timeout; then
+            echo "vm: SSH authentication timed out during guest boot. Check that the prepared disk and its Vagrant SSH key belong to the same machine." >&2
+            engine_down --force >/dev/null 2>&1 || true
+            confirmed_stopped || true
+            return 1
+        fi
         if [ "$attempt" -ge "$BOOT_ATTEMPTS" ]; then
             echo "vm: the VM would not boot after $BOOT_ATTEMPTS attempts." >&2
             confirmed_stopped || true
