@@ -11,11 +11,15 @@ begin
   when "seal"
     digest = Digest::SHA256.new
     names = %w[release]
-    names += File.read(File.join(file, "release")).empty? ? %w[guest-release] : %w[vmlinuz initrd.img cmdline]
+    names += File.zero?(File.join(file, "release")) ? %w[guest-release] : %w[vmlinuz initrd.img cmdline]
     names.each do |name|
-      bytes = File.binread(File.join(file, name))
-      raise "empty profile boot artifact: #{name}" if bytes.empty? && name != "release"
-      digest << [bytes.bytesize].pack("Q>") << bytes
+      File.open(File.join(file, name), "rb") do |artifact|
+        size = artifact.size
+        raise "empty profile boot artifact: #{name}" if size.zero? && name != "release"
+        digest << [size].pack("Q>")
+        buffer = +""
+        digest << buffer while artifact.read(65_536, buffer)
+      end
     end
     puts digest.hexdigest
   when "cmdline"
