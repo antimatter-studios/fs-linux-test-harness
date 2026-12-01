@@ -53,11 +53,6 @@ permissions:
 
 env:
   CHORE_VERSION: "0.11.0"
-  # vm.sh's host check measures a runner pod's limit minus what the pod already
-  # uses (about 2900 MiB in a 4 GiB pod), then keeps a workstation's 2048 MiB
-  # back on top, which refuses even the 1408 MiB KVM guest. A runner pod runs
-  # nothing beside its guest, so every job keeps 256 MiB back instead.
-  FLTH_HOST_MEMORY_RESERVE_MIB: "256"
 
 jobs:
   # Does this change need the full pipeline? rust-fs-core's
@@ -245,6 +240,12 @@ jobs:
       # caches.
       FLTH_SMOKE_GUEST: ${{ matrix.guest }}
       FLTH_VM_GUEST: ${{ matrix.guest }}
+      # vm.sh's host check measures the runner pod's limit minus what the pod
+      # already uses (about 2900 MiB in a 4 GiB pod), then keeps a workstation's
+      # 2048 MiB back on top, which refuses even the 1408 MiB KVM guest. The pod
+      # runs nothing beside its guest. Only the jobs that boot one: the unit
+      # tests check the default.
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
@@ -316,6 +317,8 @@ jobs:
         arch: [x86_64, aarch64]
     env:
       FLTH_ACCELERATOR: tcg
+      # As the KVM smoke jobs: 256 MiB kept back for the pod, not 2048.
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
       FLTH_GUEST_ARCH: ${{ matrix.arch }}
       # Guest RAM is at most 75% of the TCG cache cap. At 192 MiB Debian 12
       # could not boot: the x86_64 kernel ran out of memory unpacking its
