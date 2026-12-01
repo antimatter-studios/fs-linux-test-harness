@@ -19,8 +19,13 @@ after_refusal() {
 # THE HOST'S MEMORY IS MEASURED BEFORE EACH BOOT ATTEMPT (#220, which moved it out
 # of the slot). The probe asks `uname -s` first, so a stand-in that counts the
 # probes takes the host's memory away at the one named by FLTH_TEST_REFUSE_BOOT.
-cat > "$FLTH_TEST_STUB/bin/uname" <<'STUB'
+real_uname="$(command -v uname)"
+cat > "$FLTH_TEST_STUB/bin/uname" <<STUB
 #!/bin/sh
+# The guest's architecture is the host's (uname -m), asked before the probe.
+[ "\${1:-}" = -s ] || exec "$real_uname" "\$@"
+STUB
+cat >> "$FLTH_TEST_STUB/bin/uname" <<'STUB'
 probe="$(cat "$FLTH_TEST_STUB/memory-probes" 2>/dev/null || echo 0)"
 probe=$((probe + 1))
 echo "$probe" > "$FLTH_TEST_STUB/memory-probes"
