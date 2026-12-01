@@ -295,6 +295,13 @@ jobs:
           name: smoke-x86_64-${{ matrix.suite || format('{0}-{1}', matrix.guest, matrix.part) }}-results
           path: tests/smoke-consumer/.vm-share/results
           if-no-files-found: ignore
+      - name: Record job memory peak
+        if: always() && !matrix.zfs
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
   # ci-ok-gate picks only ci-ok's runner. Like ci-ok it runs whatever became
   # of the jobs before it, and ci-ok falls back to GitHub's runner when it
