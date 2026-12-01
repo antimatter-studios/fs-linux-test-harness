@@ -846,14 +846,20 @@ host_memory_mib() {
         Linux)
             # The machine's available memory, or less when this process runs in
             # a cgroup with a memory limit (a container, a CI runner pod): the
-            # limit minus what the group already uses.
-            local machine cgroup max current
+            # limit minus what the group already uses. Its inactive file cache
+            # is not counted as used: the kernel reclaims that before it kills
+            # anything (the same working set the kubelet measures).
+            local machine cgroup max current inactive
             machine="$(awk '/^MemAvailable:/ {print int($2 / 1024); found=1} END {if (!found) exit 1}' "${FLTH_TEST_MEMINFO:-/proc/meminfo}")" || return 1
             cgroup="${FLTH_TEST_CGROUP:-}"
             [ -n "$cgroup" ] || [ -n "${FLTH_TEST_MEMINFO:-}" ] || cgroup=/sys/fs/cgroup
             if [ -n "$cgroup" ]; then
                 max="$(cat "$cgroup/memory.max" 2>/dev/null || true)"
                 current="$(cat "$cgroup/memory.current" 2>/dev/null || true)"
+                inactive="$(awk '$1 == "inactive_file" {print $2}' "$cgroup/memory.stat" 2>/dev/null || true)"
+                if [[ "$current" =~ ^[0-9]+$ && "$inactive" =~ ^[0-9]+$ ]]; then
+                    current=$((inactive < current ? current - inactive : 0))
+                fi
                 if [[ "$max" =~ ^[0-9]+$ && "$current" =~ ^[0-9]+$ ]] && [ "$max" -gt "$current" ] &&
                     [ $(((max - current) / 1048576)) -lt "$machine" ]; then
                     machine=$(((max - current) / 1048576))
