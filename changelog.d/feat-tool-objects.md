@@ -1,0 +1,3 @@
+### Added
+
+- **`scripts/tool-object.sh`: anything a script installs can be built once and used by every runner.** `key <recipe>` names an object by the content of the recipe, the files it names, its versions, the architecture and the base OS release; `get <recipe> <dest>` takes it from a read-only mount, else from a cache directory, else runs the recipe, and says which and how many bytes it wrote; `put <recipe> <dest>` publishes it, from a build of main only. A half-written, wrong-key or changed object is refused and the recipe runs. Two recipes come with it: Rust 1.95.0 minimal with rustfmt and clippy, and a guest's Debian packages.

@@ -1456,6 +1456,60 @@ Vagrantfile under real Vagrant and the forked provider. It records whether
 the runner can start an HVF guest, and warns if one ever can. It is not
 part of `ci-ok`.
 
+## Tool objects: what a script installs, built once
+
+Anything a script installs (a toolchain, packages, a built tool) can be an **object**,
+keyed by what goes into it, so that runners use it instead of installing it again. Every
+repository has this one beside it:
+
+```bash
+key="$(../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)"
+TOOL_OBJECT_CACHE="$RUNNER_TEMP/tool-objects" \
+    ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+```
+
+In a workflow, `actions/cache` carries the cache directory between runners:
+
+```yaml
+- id: rust-key
+  run: echo "key=$(bash ../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)" >> "$GITHUB_OUTPUT"
+- uses: actions/cache/restore@v4
+  id: rust-object
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    key: tool-object-${{ steps.rust-key.outputs.key }}
+- name: Rust
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+  run: |
+    bash ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+    echo "RUSTUP_HOME=$RUNNER_TEMP/rust/rustup" >> "$GITHUB_ENV"
+    echo "$(echo "$RUNNER_TEMP"/rust/rustup/toolchains/1.95.0-*/bin)" >> "$GITHUB_PATH"
+# Only a push to main publishes; a pull request cannot.
+- name: Publish the Rust object
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+    TOOL_OBJECT_PUBLISH: '1'
+  run: bash ../fs-linux-test-harness/scripts/tool-object.sh put ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+- uses: actions/cache/save@v4
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    key: tool-object-${{ steps.rust-key.outputs.key }}
+```
+
+- `get` takes the object from a read-only mount (`TOOL_OBJECT_MOUNTS`, default
+  `/opt/tool-objects`; no server provides one yet), else from `TOOL_OBJECT_CACHE`, else runs
+  the recipe, and says which and how many bytes it wrote. A restored object is written to
+  the runner's disk: it saves the download and the installer's work, not that write.
+- `put` publishes only with `TOOL_OBJECT_PUBLISH=1`, and never for a pull request or a ref
+  other than main. It never overwrites a key.
+- An object with no seal, another key's seal, or contents that are not the sealed ones is
+  refused, and the recipe runs.
+- A recipe is `bash <recipe> <dest>` installing into `<dest>` only; its header
+  (`# tool-object: name|version|file`) names what else the key covers.
+
 ## Relation to fs-windows-test-harness
 
 [`fs-windows-test-harness`](https://github.com/antimatter-studios/fs-windows-test-harness)
