@@ -143,7 +143,7 @@ owner_of() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1"; }
 read_only() {
     local path options odd
     path="$(perl -MCwd=realpath -e 'print realpath($ARGV[0]) // ""' "$1")"
-    [ -n "$path" ] && [ -r "$TOOL_OBJECT_MOUNTINFO" ] || { say "refused $1: cannot tell how it is mounted"; return 1; }
+    { [ -n "$path" ] && [ -r "$TOOL_OBJECT_MOUNTINFO" ]; } || { say "refused $1: cannot tell how it is mounted"; return 1; }
     # The options of the deepest mount holding it (the last one wins over what it hides).
     options="$(awk -v p="$path" '
         index(p "/", ($5 == "/" ? "" : $5) "/") == 1 && length($5) >= n { n = length($5); o = $6 }
@@ -223,7 +223,7 @@ from_cache() {
     cache_trusted "$TOOL_OBJECT_CACHE" || return 1
     sums="$(seal_says "$dir/seal" "$key")" || return 1
     # Before anything of it is unpacked.
-    [ -f "$dir/tree.tar" ] && [ "$(sha < "$dir/tree.tar")" = "${sums#* }" ] ||
+    { [ -f "$dir/tree.tar" ] && [ "$(sha < "$dir/tree.tar")" = "${sums#* }" ]; } ||
         { say "refused $dir: its archive is not the sealed one"; return 1; }
     work="$(mktemp -d "$dest.restoring.XXXXXX")" || return 1
     if ! tar -xf "$dir/tree.tar" -C "$work" 2>/dev/null; then
@@ -267,7 +267,7 @@ object_get() {
     local recipe="$1" dest="$2" name key
     key="$(object_key "$recipe")" || exit 1
     name="$(object_name "$recipe")"
-    [ ! -e "$dest" ] && [ ! -L "$dest" ] || die "$dest is already there"
+    { [ ! -e "$dest" ] && [ ! -L "$dest" ]; } || die "$dest is already there"
     mkdir -p "$(dirname "$dest")" || exit 1
     from_mounted_folder "$name" "$key" "$dest" ||
         from_mounted_image "$name" "$key" "$dest" ||
