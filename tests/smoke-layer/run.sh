@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Builds a throwaway guest layer with a real VM and boots from it: Linux with KVM. Nothing
-# of the layer leaves the work folder, and the folder is removed.
+# Builds a throwaway guest layer with a real VM and boots from it: Linux with KVM. The same
+# tests run on a fresh machine (made over the box) and on a machine made over the layer.
+# Nothing of the layer leaves the work folder, and the folder is removed.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -25,6 +26,21 @@ disk_backing() {
     qemu-img info -U "$disk" | sed -n 's/^backing file: \([^ ]*\).*/\1/p'
 }
 
+# What a consumer would run, the same on both machines: its host test, which must pass and
+# must fail on a corrupted image, and its in-guest test.
+same_tests() {
+    check "$1: the consumer's tests pass" bash "$VM" test
+    check "$1: and fail on a corrupted image" expect_failure bash "$VM" test corrupt
+    check "$1: the in-guest tests pass" bash "$VM" guest-test
+}
+# shellcheck disable=SC2329  # called through check
+expect_failure() { ! "$@"; }
+
+FLTH_LAYER_DIR='' bash "$VM" up || { echo "FAIL  a fresh guest boots"; exit 1; }
+check "fresh: nothing of a layer" in_guest 'test ! -e /etc/flth-layer-marker'
+FLTH_LAYER_DIR='' same_tests fresh
+FLTH_LAYER_DIR='' bash "$VM" destroy
+
 bash "$REPO/scripts/layer-build.sh" || { echo "FAIL  the layer builds"; exit 1; }
 layer="$(find "$FLTH_LAYER_DIR" -name layer.qcow2)"
 echo "layer: $(du -h "$layer" | cut -f1)"
@@ -33,6 +49,7 @@ bash "$VM" up || { echo "FAIL  a guest boots from the layer"; exit 1; }
 check "the machine's disk is over the layer" test "$(disk_backing)" = "$layer"
 check "the guest holds what the layer's setup installed" in_guest 'test -f /etc/flth-layer-marker && command -v mkfs.exfat >/dev/null'
 check "with a machine id and SSH host keys of its own" in_guest 'test -s /etc/machine-id && test -f /etc/ssh/ssh_host_ed25519_key'
+same_tests layer
 bash "$VM" down
 
 # Another week is another key, with no layer: the machine is made again, over the box.

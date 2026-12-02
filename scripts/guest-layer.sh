@@ -2,7 +2,7 @@
 #
 # guest-layer.sh -- a prepared guest layer: what a guest's setup installs, built once.
 #
-#   guest-layer.sh key <box> <box-version> <kernel> <disk> <setup> <packages>
+#   guest-layer.sh key <box> <box-version> <kernel> <disk> <setup>
 #   guest-layer.sh box-image <box> <box-version>
 #   guest-layer.sh build <root> <key> <box-image>
 #   guest-layer.sh use <root> <key> <box-image>       prints the layer, or says why not
@@ -12,8 +12,10 @@
 # FLTH_VM_LAYER). `use` failing is not an error for the caller: it boots from the box.
 #
 # THE KEY covers the format, the box and its version, the kernel, the disk size, the
-# architecture, the setup script, the scrub script, the package list, and the ISO week, so
-# that the distribution's security updates arrive weekly (FLTH_LAYER_WEEK names another).
+# architecture, the setup script, the harness's setup and scrub scripts, and the ISO week, so
+# that the distribution's security updates arrive weekly (FLTH_LAYER_WEEK names another). A
+# job keeps the week it first chose, in RUNNER_TEMP, so that its build and its boots agree.
+# The key does not hold what the setup downloads: that can change within the week.
 #
 # <root>/<key>/ holds layer.qcow2 and seal: format, key, the layer's SHA-256, the box
 # image's SHA-256. It is built in a temporary directory and takes its name in one rename.
@@ -39,17 +41,27 @@ QEMU_IMG="${QEMU_IMG:-qemu-img}"
 
 say() { printf 'guest-layer: %s\n' "$*" >&2; }
 
+layer_week() {
+    local kept="" week
+    if [ -n "${FLTH_LAYER_WEEK:-}" ]; then printf '%s\n' "$FLTH_LAYER_WEEK"; return; fi
+    [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ] || kept="$RUNNER_TEMP/flth-layer-week"
+    if [ -n "$kept" ] && [ -s "$kept" ]; then cat "$kept"; return; fi
+    week="$(date -u +%G-W%V)"
+    [ -z "$kept" ] || printf '%s\n' "$week" > "$kept" 2>/dev/null
+    printf '%s\n' "$week"
+}
+
 layer_key() {
-    local box="$1" version="$2" kernel="$3" disk="$4" setup="$5" packages="$6"
+    local box="$1" version="$2" kernel="$3" disk="$4" setup="$5" script
     [ -f "$setup" ] || die "no setup script: $setup"
-    [ -r "$packages" ] || die "no package list: $packages"
     {
         printf 'format %s\nbox %s\nversion %s\nkernel %s\ndisk %s\narch %s\n' \
             "$LAYER_FORMAT" "$box" "$version" "$kernel" "$disk" "${FLTH_LAYER_ARCH:-$(uname -m)}"
-        printf 'scrub %s\n' "$(sha < "$GUEST_LAYER_HERE/../vagrant/guest/layer-scrub.sh")"
-        printf 'week %s\n' "${FLTH_LAYER_WEEK:-$(date -u +%G-W%V)}"
+        for script in layer-setup layer-scrub; do
+            printf '%s %s\n' "$script" "$(sha < "$GUEST_LAYER_HERE/../vagrant/guest/$script.sh")"
+        done
+        printf 'week %s\n' "$(layer_week)"
         printf 'setup %s\n' "$(sha < "$setup")"
-        sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$packages" | LC_ALL=C sort -u | sed 's/^/package /'
     } | sha
 }
 
@@ -80,6 +92,8 @@ layer_check() {
     { [ -f "$box" ] && [ "$(sha < "$box")" = "$boxsum" ]; } || { say "refused $dir: built over another box image"; return 1; }
     backing="$("$QEMU_IMG" info "$dir/layer.qcow2" 2>/dev/null | sed -n 's/^backing file: //p' | sed 's/ (actual path: .*//')"
     [ "$backing" = "$box" ] || { say "refused $dir: its backing file is '${backing:-none}', not $box"; return 1; }
+    ! "$QEMU_IMG" info "$dir/layer.qcow2" 2>/dev/null | grep '^[[:space:]]*data file:' >/dev/null ||
+        { say "refused $dir: it names an external data file"; return 1; }
     "$QEMU_IMG" check -q "$dir/layer.qcow2" >/dev/null 2>&1 || { say "refused $dir: qemu-img check fails"; return 1; }
 }
 
@@ -100,26 +114,32 @@ layer_use() {
     printf '%s\n' "$root/$key/layer.qcow2"
 }
 
-# A folder of this job's own, whose layer goes with the job, or a push to main.
-may_build() {
-    if [ -n "${RUNNER_TEMP:-}" ] && [ -w "$1" ] && cache_trusted "$1" 2>/dev/null; then return 0; fi
-    may_publish
+# layer_root <root>: a folder a layer may be built into, checked before anything is made.
+# One that is there is left as it is; one that is not is made only where a build is allowed.
+layer_root() {
+    local root="$1"
+    case "$root" in /*) ;; *) say "the layer root must be an absolute path: $root"; return 1 ;; esac
+    if [ -e "$root" ] || [ -L "$root" ]; then
+        { [ -d "$root" ] && entry_trusted "$root"; } 2>/dev/null && return 0
+        { [ -d "$root" ] && [ ! -L "$root" ] && [ -z "$(find "$root" -prune \( -perm -020 -o -perm -002 \))" ] && may_publish; } && return 0
+        say "not building into $root: not the job's own folder, nor a push to main with a folder only it writes"
+        return 1
+    fi
+    case "$root/" in
+        "${RUNNER_TEMP:-/nonexistent}"/*) ;;
+        *) may_publish || return 1 ;;
+    esac
+    mkdir -p "$root" && chmod 755 "$root"
 }
 
 layer_build() {
     local root="$1" key="$2" box="$3" work step disk rc=0
-    case "$root" in /*) ;; *) die "the layer root must be an absolute path: $root" ;; esac
     [ -n "$key" ] || die "no key"
     [ -f "$box" ] || die "no box image: $box"
     for step in LAYER_BOOT LAYER_SETUP LAYER_SCRUB LAYER_DOWN LAYER_DISK; do
         [ -n "${!step:-}" ] || die "$step is not set"
     done
-    if [ ! -d "$root" ]; then
-        # Only a folder the rules would accept is made.
-        case "$root/" in "${RUNNER_TEMP:-/nonexistent}"/*) ;; *) may_publish || return 1 ;; esac
-        mkdir -p "$root" && chmod 755 "$root" || return 1
-    fi
-    may_build "$root" || return 1
+    layer_root "$root" || return 1
     if layer_check "$root/$key" "$key" "$box" 2>/dev/null; then say "${key:0:12}: already built"; return 0; fi
     work="$(mktemp -d "$root/.building-$key.XXXXXX")" || return 1
     chmod 755 "$work"
@@ -154,7 +174,7 @@ layer_build() {
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 case "${1:-}" in
-    key) [ "$#" = 7 ] || die "usage: key <box> <version> <kernel> <disk> <setup> <packages>"; shift; layer_key "$@" ;;
+    key) [ "$#" = 6 ] || die "usage: key <box> <version> <kernel> <disk> <setup>"; shift; layer_key "$@" ;;
     box-image) [ "$#" = 3 ] || die "usage: box-image <box> <version>"; shift; layer_box_image "$@" ;;
     build) [ "$#" = 4 ] || die "usage: build <root> <key> <box-image>"; shift; layer_build "$@" ;;
     use) [ "$#" = 4 ] || die "usage: use <root> <key> <box-image>"; shift; layer_use "$@" ;;

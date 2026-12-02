@@ -94,6 +94,25 @@ engine_state() { echo absent; }
 # shellcheck disable=SC2119  # no argument: an ordinary boot
 engine_up > "$SANDBOX/out" 2>&1
 check_contains "$(grep '^vagrant up' "$STUBDIR/log")" "layer=$layer build= " "the next machine is made over the layer"
-check_eq "$(cat "$(engine_vagrant_layer_record)")" "$(basename "$(dirname "$layer")")" "and records its key"
+sum_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+key_dir="$(dirname "$layer")"
+check_eq "$(cat "$(engine_vagrant_layer_record)")" "$(basename "$key_dir") $(sum_of "$layer")" "and records its key and the layer's own hash"
+# Another layer under the same key: the disk over the old one is not its disk.
+chmod u+w "$layer"; echo rebuilt >> "$layer"; chmod a-w "$layer"
+awk -v s="$(sum_of "$layer")" '{ $3 = s; print }' "$key_dir/seal" > "$SANDBOX/seal" && cat "$SANDBOX/seal" > "$key_dir/seal"
+engine_state() { if grep -q '^vagrant destroy' "$STUBDIR/log"; then echo absent; else echo stopped; fi; }
+: > "$STUBDIR/log"
+# shellcheck disable=SC2119  # no argument: an ordinary boot
+engine_up > "$SANDBOX/out" 2>&1
+check_contains "$(cat "$STUBDIR/log")" "vagrant destroy" "a swapped layer makes the machine again"
+
+# A folder that is already there is checked before anything is made in it, and never changed.
+mkdir -m 775 "$SANDBOX/theirs"
+mode_of() { stat -c %A "$1" 2>/dev/null || stat -f %Sp "$1"; }
+was="$(mode_of "$SANDBOX/theirs")"
+: > "$STUBDIR/log"
+FLTH_LAYER_DIR="$SANDBOX/theirs" bash "$REPO/scripts/layer-build.sh" > "$SANDBOX/out" 2>&1
+check_eq "$?" 1 "a folder others can write is refused"
+check_eq "$(mode_of "$SANDBOX/theirs")|$(find "$SANDBOX/theirs" -mindepth 1 | wc -l | tr -d ' ')|$(grep -c . "$STUBDIR/log")" "$was|0|0" "unchanged, with nothing made in it and no boot"
 
 finish layer-build

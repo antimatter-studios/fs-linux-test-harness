@@ -124,7 +124,7 @@ rm -f "$BIN/uname"
     engine_state() { cat "$STUBDIR/layer-state"; }
     engine_destroy() { echo destroy >> "$STUBDIR/layer-log"; rm -f "$(engine_vagrant_layer_record)"; }
     want=''
-    engine_vagrant_find_layer() { ENGINE_VAGRANT_LAYER_KEY="$want"; }
+    engine_vagrant_find_layer() { ENGINE_VAGRANT_LAYER_ID="$want"; }
     record="$(engine_vagrant_layer_record)"
     apply() { echo "$1" > "$STUBDIR/layer-state"; want="$2"; : > "$STUBDIR/layer-log"; engine_vagrant_apply_layer 2>/dev/null; }
     seen() { printf '%s|%s' "$(cat "$record" 2>/dev/null)" "$(cat "$STUBDIR/layer-log")"; }
@@ -142,7 +142,7 @@ rm -f "$BIN/uname"
 (
     unset FLTH_LAYER_DIR FLTH_LAYER_SETUP
     FLTH_VM_LAYER=/stale engine_vagrant_find_layer
-    check_eq "${FLTH_VM_LAYER:-}|$ENGINE_VAGRANT_LAYER_KEY" '|' "layers are off unless configured"
+    check_eq "${FLTH_VM_LAYER:-}|$ENGINE_VAGRANT_LAYER_ID" '|' "layers are off unless configured"
     CFG_vm_guest=debian-13
     check_contains "$(engine_vagrant_box_pin)" "cloud-image/debian-13 " "the box and version come from the Vagrantfile"
 )

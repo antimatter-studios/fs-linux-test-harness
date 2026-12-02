@@ -20,9 +20,17 @@ fi
 root="${LAYER_SCRUB_ROOT:-/}"
 
 # The layer is built with the box's own key left in place (config.ssh.insert_key=false).
+# A line is that key only if its type and key are Vagrant's published insecure ones
+# (github.com/hashicorp/vagrant, keys/vagrant.pub), with nothing before them: a comment
+# says nothing, and options change what a key may do.
+box_keys='ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEA6NF8iallvQVp22WDkTkyrtvp9eWW6A8YVr+kz4TjGYe7gHzIw+niNltGEFHzD8+v1I2YJ6oXevct1YeS0o9HZyN1Q9qgCgzUFtdOKLv6IedplqoPkcmF0aYet2PkEDo3MlTBckFXPITAMzF8dJSIFo9D8HfdOV0IAdx4O7PtixWKn5y2hMNG0zQPyUecp4pzC6kivAIhyfHilFR61RGL+GPXQ2MWZWFYbAGjyiYJnAmCP3NOTd0jMZEnDkbUvxhMmBYSdETk1rRgm+R4LOzFUGaHqHDLKLX+FIPKcF96hrucXzcWyLbIbEgE98OHlnVYCzRdK8jlqm8tehUc9c9WhQ=='
+box_keys="$box_keys|ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN1YdxBpNlzxDqfJyw/QKow1F+wvG9hXGoqiysfJOn5Y"
 for keys in "${root:?}"/root/.ssh/authorized_keys "${root:?}"/home/*/.ssh/authorized_keys; do
     [ -f "$keys" ] || continue
-    if awk '!/^[[:space:]]*($|#)/ && !/vagrant insecure public key/ { other = 1 } END { exit !other }' "$keys"; then
+    if ! awk -v allowed="$box_keys" '
+        BEGIN { n = split(allowed, line, "[|]"); for (i = 1; i <= n; i++) ok[line[i]] = 1 }
+        !/^[[:space:]]*($|#)/ && !(($1 " " $2) in ok) { other = 1 }
+        END { exit other }' "$keys"; then
         echo "layer-scrub: $keys trusts a key that is not the box's; no layer is made" >&2
         exit 1
     fi
@@ -37,6 +45,10 @@ rm -f "${root:?}/var/lib/dbus/machine-id" "${root:?}/var/lib/systemd/random-seed
 rm -rf "${root:?}"/var/lib/cloud/instance "${root:?}"/var/lib/cloud/instances "${root:?}"/var/lib/cloud/data
 rm -f "${root:?}"/var/log/cloud-init.log "${root:?}"/var/log/cloud-init-output.log
 rm -f "${root:?}"/etc/ssh/ssh_host_*
+rm -f "${root:?}/etc/hostid"
+# Debian's open-iscsi writes a new initiator name at start when the file asks for one.
+[ ! -f "${root:?}/etc/iscsi/initiatorname.iscsi" ] ||
+    printf 'GenerateName=yes\n' > "${root:?}/etc/iscsi/initiatorname.iscsi"
 mkdir -p "${root:?}/etc/systemd/system/multi-user.target.wants"
 cat > "${root:?}/etc/systemd/system/flth-host-keys.service" <<'UNIT'
 [Unit]

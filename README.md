@@ -1535,20 +1535,23 @@ machine starts with it installed. A machine uses one only when both of these are
 the layer for them passes every check; otherwise it is made over the box, as before.
 
 - `FLTH_LAYER_DIR`: the folder of layers.
-- `FLTH_LAYER_SETUP`: the script the layer is built from (`FLTH_LAYER_PACKAGES`: an
-  optional package list, part of the key). It runs as root in a guest of its own with no
+- `FLTH_LAYER_SETUP`: the script the layer is built from. It runs as root in a guest of its own with no
   `/repo` or `/share`. Your `[setup] script` still runs on every join, as before.
 
 `scripts/layer-build.sh`, run from the consumer, builds it: boot a new machine over the box,
-run the setup, scrub (machine id, SSH host keys, cloud-init's instance data, random seed,
+run the setup (a setup that changes a kernel makes no layer), scrub (machine id, host id,
+iSCSI initiator name, SSH host keys, cloud-init's instance data, random seed,
 apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
 hosts only, and not with a run profile. The box must already be downloaded.
 
-- **Key:** box and version, disk size, architecture, setup, scrub script, package list and
-  ISO week, so security updates arrive weekly.
+- **Key:** box and version, disk size, architecture, setup, the harness's setup and scrub
+  scripts, and the ISO week, so security updates arrive weekly. A job keeps the week it first
+  chose. **The key does not hold what the setup downloads:** packages can change within the
+  week, so two layers with one key can differ.
 - **Chain:** box, layer, machine image, disposable overlay. Nothing of the layer is copied.
-- **Changed key:** the next boot destroys the machine made over the old layer (or over a
-  layer that is gone) and makes it again.
+- **Changed layer:** the machine records the key and the layer's SHA-256. If either differs,
+  or the layer is gone, the next boot destroys the machine and makes it again.
+- A layer that names an external data file is refused.
 - **Path:** the layer names the box image by absolute path; on a host that keeps the box
   elsewhere it is refused and the box is used.
 - **Trust comes from who may write**, as for tool objects: the folder must be unwritable to

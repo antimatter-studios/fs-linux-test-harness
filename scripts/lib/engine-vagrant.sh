@@ -340,15 +340,15 @@ engine_box_failure() {
 # A PREPARED GUEST LAYER (scripts/guest-layer.sh). Off unless FLTH_LAYER_DIR and
 # FLTH_LAYER_SETUP are both set; Linux only (the macOS box boots a kernel from beside the
 # box), and not with a run profile, which prepares a disk of its own.
-ENGINE_VAGRANT_LAYER_KEY=''
+ENGINE_VAGRANT_LAYER_ID=''
 engine_vagrant_layer_record() { printf '%s/layer\n' "$FLTH_MACHINE_DIR"; }
 
-# Sets FLTH_VM_LAYER and ENGINE_VAGRANT_LAYER_KEY, or leaves both empty: no layer is not an
+# Sets FLTH_VM_LAYER and ENGINE_VAGRANT_LAYER_ID ("<key> <the layer's SHA-256>"), or leaves both empty: no layer is not an
 # error.
 engine_vagrant_find_layer() {
-    local pin box version image key layer tool="$FLTH_HARNESS/scripts/guest-layer.sh"
+    local pin box version image key layer sum tool="$FLTH_HARNESS/scripts/guest-layer.sh"
     export FLTH_VM_LAYER=''
-    ENGINE_VAGRANT_LAYER_KEY=''
+    ENGINE_VAGRANT_LAYER_ID=''
     [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
     [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
     [ "$(uname -s)" = Linux ] || return 0
@@ -356,10 +356,12 @@ engine_vagrant_find_layer() {
     box="${pin% *}"
     version="${pin#* }"
     image="$(bash "$tool" box-image "$box" "$version")" || return 0
-    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP" "${FLTH_LAYER_PACKAGES:-/dev/null}")" || return 0
+    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP")" || return 0
     layer="$(bash "$tool" use "$FLTH_LAYER_DIR" "$key" "$image")" || return 0
+    # `use` has just found the layer to be the sealed one, so the seal's hash is its hash.
+    sum="$(awk '{ print $3 }' "${layer%/*}/seal")" || return 0
     FLTH_VM_LAYER="$layer"
-    ENGINE_VAGRANT_LAYER_KEY="$key"
+    ENGINE_VAGRANT_LAYER_ID="$key $sum"
 }
 
 # "<box> <version>" the Vagrantfile pins for the configured guest on Linux.
@@ -376,18 +378,18 @@ engine_vagrant_apply_layer() {
     record="$(engine_vagrant_layer_record)"
     engine_vagrant_find_layer
     [ ! -f "$record" ] || had="$(cat "$record")"
-    [ -n "$had$ENGINE_VAGRANT_LAYER_KEY" ] || return 0
+    [ -n "$had$ENGINE_VAGRANT_LAYER_ID" ] || return 0
     state="$(engine_state)" || return
-    if [ "$state" != absent ] && [ "$had" != "$ENGINE_VAGRANT_LAYER_KEY" ]; then
+    if [ "$state" != absent ] && [ "$had" != "$ENGINE_VAGRANT_LAYER_ID" ]; then
         [ "$state" = stopped ] || { echo "vm: the guest layer changed, but the machine is not stopped (state: $state)" >&2; return 1; }
         echo "[vm] the guest layer changed: destroying the machine made over the old one" >&2
         engine_destroy || return
         state=absent
     fi
     [ "$state" = absent ] || return 0
-    if [ -n "$ENGINE_VAGRANT_LAYER_KEY" ]; then
-        printf '%s\n' "$ENGINE_VAGRANT_LAYER_KEY" > "$record"
-        echo "[vm] making the machine over the guest layer ${ENGINE_VAGRANT_LAYER_KEY:0:12}" >&2
+    if [ -n "$ENGINE_VAGRANT_LAYER_ID" ]; then
+        printf '%s\n' "$ENGINE_VAGRANT_LAYER_ID" > "$record"
+        echo "[vm] making the machine over the guest layer ${ENGINE_VAGRANT_LAYER_ID:0:12}" >&2
     else
         rm -f "$record"
     fi

@@ -2,7 +2,7 @@
 #
 # layer-build.sh -- build the guest layer for the consumer's guest, with a real VM.
 #
-#   FLTH_LAYER_DIR=<root> FLTH_LAYER_SETUP=<script> [FLTH_LAYER_PACKAGES=<list>] layer-build.sh
+#   FLTH_LAYER_DIR=<root> FLTH_LAYER_SETUP=<script> layer-build.sh
 #
 # Run from the consumer. The setup runs as root in a new guest with no /repo and no
 # /share. The building machine is its own, under <root>, and is destroyed afterwards; the
@@ -14,7 +14,10 @@ root="${FLTH_LAYER_DIR:?set FLTH_LAYER_DIR to the folder the layer goes in}"
 setup="${FLTH_LAYER_SETUP:?set FLTH_LAYER_SETUP to the script that installs what the layer holds}"
 [ "$(uname -s)" = Linux ] || { echo "layer-build: Linux hosts only" >&2; exit 1; }
 [ -f "$setup" ] || { echo "layer-build: no setup script: $setup" >&2; exit 1; }
-mkdir -p "$root" && chmod 755 "$root" || exit 1
+# Before anything is made or booted.
+# shellcheck source=scripts/guest-layer.sh
+. "$FLTH_HARNESS/scripts/guest-layer.sh"
+layer_root "$root" || exit 1
 machine="$(mktemp -d "$root/.machine.XXXXXX")" || exit 1
 export FLTH_CACHE_DIR="$machine" FLTH_VM_LAYER_BUILD=1
 
@@ -22,8 +25,6 @@ export FLTH_CACHE_DIR="$machine" FLTH_VM_LAYER_BUILD=1
 . "$FLTH_HARNESS/scripts/lib/common.sh"
 flth_load || exit 1
 engine_prepare
-# shellcheck source=scripts/guest-layer.sh
-. "$FLTH_HARNESS/scripts/guest-layer.sh"
 
 built_down=0
 cleanup() {
@@ -47,7 +48,8 @@ step_setup() {
     engine_run "set -euo pipefail
 tmp=\"\$(mktemp)\"
 printf '%s\n' '$payload' | base64 -d > \"\$tmp\"
-FLTH_PROJECT=layer bash \"\$tmp\" </dev/null >&2
+export LAYER_SETUP_FILE=\"\$tmp\"
+$(cat "$FLTH_HARNESS/vagrant/guest/layer-setup.sh")
 rm -f \"\$tmp\""
 }
 step_scrub() { engine_run "$(cat "$FLTH_HARNESS/vagrant/guest/layer-scrub.sh")"; }
@@ -75,5 +77,5 @@ image="$(layer_box_image "$box" "$version")" || {
     echo "layer-build: add the box first: vagrant box add $box --box-version $version --provider libvirt" >&2
     exit 1
 }
-key="$(layer_key "$box" "$version" box "$CFG_vm_disk" "$setup" "${FLTH_LAYER_PACKAGES:-/dev/null}")" || exit 1
+key="$(layer_key "$box" "$version" box "$CFG_vm_disk" "$setup")" || exit 1
 layer_build "$root" "$key" "$image"
