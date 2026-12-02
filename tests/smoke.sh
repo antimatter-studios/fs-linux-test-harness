@@ -86,6 +86,16 @@ case "$SMOKE_GUEST" in
         ;;
     *) echo "smoke: FLTH_SMOKE_GUEST must be debian-12 or debian-13, got '$SMOKE_GUEST'" >&2; exit 2 ;;
 esac
+# Which steps run: all of them, or one half (`core`: the shared guest's own steps and
+# the watchdog's stuck-process step; `guests`: the steps that boot a guest of their
+# own and need nothing the first half leaves). CI runs the halves as two jobs, so
+# neither is near its time limit; a run by hand runs both. Every step is in one.
+SMOKE_PART="${FLTH_SMOKE_PART:-all}"
+case "$SMOKE_PART" in
+    all | core | guests) ;;
+    *) echo "smoke: FLTH_SMOKE_PART must be all, core or guests, got '$SMOKE_PART'" >&2; exit 2 ;;
+esac
+part() { [ "$SMOKE_PART" = all ] || [ "$SMOKE_PART" = "$1" ]; }
 unset FLTH_SHARED_DEADLINE
 # A machine of the smoke run's own, beside the one this host's consumers share.
 # chores.yml's net for a smoke run that never ends names the same directory.
@@ -225,6 +235,7 @@ step "clean start"
 "$VM" destroy >/dev/null 2>&1 || true
 check_eq "$(state)" not-running "no smoke VM is running"
 
+if part core; then
 step "up: boot, setup, deadline"
 # Boot: the first, from a clean machine: the boot, the setup and the deadline.
 t0=$(date +%s)
@@ -941,6 +952,9 @@ check_eq "$?" 0 "down clears up after a guest the watchdog ended"
 stuck_vm destroy
 check_eq "$?" 0 "the guest the watchdog ended is destroyed"
 
+fi # end of part core
+
+if part guests; then
 step "watchdog: a guest that stops answering ends, and each session on it says why (#190)"
 # The oracle is QEMU's own monitor: `stop` pauses every vCPU, so the guest answers
 # nothing while its process lives on. Two sessions, each a run of its own, hold a
@@ -1125,6 +1139,7 @@ check_eq "$?" 0 "that guest is destroyed"
 
 # shellcheck source=tests/smoke-shared/guest.sh
 . "$REPO/tests/smoke-shared/guest.sh"
+fi # end of part guests
 
 trap - EXIT
 rm -rf "$CONTENDER"
