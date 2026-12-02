@@ -7,6 +7,11 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
+# A folder of this test's own, whatever the temp folder it was made in gives its children:
+# the checks under test refuse what a group can write, and a default ACL grants exactly that.
+if command -v setfacl >/dev/null 2>&1; then setfacl -b -k "${SANDBOX:?}" 2>/dev/null || true; fi
+chmod g-s "${SANDBOX:?}" && chmod 700 "${SANDBOX:?}" || exit 1
+umask 022
 
 tool="$REPO/scripts/tool-object.sh"
 unset GITHUB_EVENT_NAME GITHUB_REF TOOL_OBJECT_PUBLISH TOOL_OBJECT_MOUNT_COMMAND TOOL_OBJECT_WEEK
@@ -251,6 +256,16 @@ GITHUB_OUTPUT="$SANDBOX/out.built" get "$SANDBOX/p3" >/dev/null
 check_eq "$(cat "$SANDBOX/out.built" 2>/dev/null)" "source=built" "and so is a build, which is when to publish"
 check_eq "$(grep -c 'restore-keys: tool-object-' "$REPO/README.md")" 1 "the workflow example can save a good copy beside a bad one"
 export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
+
+# A publisher in a folder that grants its group write on everything new still makes an
+# object the next reader trusts.
+if command -v setfacl >/dev/null 2>&1 && mkdir "$SANDBOX/shared-default" &&
+    setfacl -d -m u::rwx,g::rwx,m::rwx "$SANDBOX/shared-default" 2>/dev/null; then
+    export TOOL_OBJECT_CACHE="$SANDBOX/shared-default/cache"
+    publish >/dev/null
+    check_contains "$(get "$SANDBOX/acl1")" "restored from the cache" "published under a group-writable default, and trusted"
+    export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
+fi
 
 # A failing recipe leaves nothing; an existing destination is left alone.
 printf '# tool-object: name broken\necho half > "$1/f"; exit 3\n' > "$SANDBOX/r/broken.sh"
