@@ -387,6 +387,9 @@ step "overlay: what the guest deletes goes back to the host (#105)"
 # outlives the call that makes it.
 overlay_reserve=/var/cache/flth-smoke-reserve
 overlay_leave=1024
+# What the steps above left unwritten reaches the overlay before it is first measured, so
+# that it is not counted as the reservation's.
+"$VM" run sync 2>/dev/null || bad "sync in the guest failed before the overlay was measured"
 overlay_unreserved="$(overlay_mib)"
 guest_free="$("$VM" run 'df -m --output=avail / | tail -n 1' 2>/dev/null | tr -d ' ')"
 if [ "${guest_free:-0}" -gt "$overlay_leave" ]; then
@@ -400,7 +403,10 @@ check_true '[ $((${overlay_before:-9999} - ${overlay_unreserved:-0})) -lt 64 ]' 
 check_true '[ -n "$overlay_before" ]' "QEMU's monitor measures the overlay: $overlay_before MiB" "QEMU's monitor did not give the overlay's size"
 # Bound each write's guest page cache while still writing more than free space.
 overlay_chunk=512
-overlay_limit=512
+# How much the overlay may grow and still count as given back. Real runs that wrote and
+# deleted 14 GiB left it 5 MiB larger on Debian 12 and 32 to 61 MiB on Debian 13; one that
+# kept this check's 1.5 GiB would be about 1 GiB larger at the least.
+overlay_limit=128
 guest_free="$("$VM" run 'df -m --output=avail / | tail -n 1' 2>/dev/null | tr -d ' ')"
 overlay_written=0
 overlay_after="${overlay_before:-0}"
