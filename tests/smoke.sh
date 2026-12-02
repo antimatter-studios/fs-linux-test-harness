@@ -136,6 +136,19 @@ state() { "$VM" status >/dev/null 2>&1 && echo running || echo not-running; }
 # its limit passes. A call that a dead share holds would otherwise wait for ever.
 bounded() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
 
+# What the signal steps ask of the guest, and a step of each half does (the stuck
+# watchdog step in `guests` too), so they are set before either.
+guest_runs() { bounded 120 "$VM" run "pgrep -c -x -f '$1'" 2>/dev/null | tr -d ' \n'; }
+wait_guest_runs() {
+    # wait_guest_runs <full command line> <count>: bounded, in seconds
+    local attempt=0
+    while [ "$attempt" -lt 60 ] && [ "$(guest_runs "$1")" != "$2" ]; do
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    [ "$attempt" -lt 60 ]
+}
+
 qemu_process() {
     local identity
     identity="$("$VM" config | sed -n 's/^identity=//p')"
@@ -691,20 +704,10 @@ step "signal: it stops the guest command it started, and only that (#139)"
 # shell naming one of these in its arguments can answer. `timeout` moves itself and
 # its child to a process group of their own, and is not the shell's last command,
 # so the shell does not exec it.
-guest_runs() { bounded 120 "$VM" run "pgrep -c -x -f '$1'" 2>/dev/null | tr -d ' \n'; }
 guest_call_session() {
     perl -e 'alarm shift; exec @ARGV or exit 127' 600 "$VM" session bash -c '"$1" run "$2"' \
         flth-guest-call "$VM" "$1" >> "$signal_dir/guest-call.log" 2>&1 &
     guest_call=$!
-}
-wait_guest_runs() {
-    # wait_guest_runs <full command line> <count>: bounded, in seconds
-    local attempt=0
-    while [ "$attempt" -lt 60 ] && [ "$(guest_runs "$1")" != "$2" ]; do
-        sleep 1
-        attempt=$((attempt + 1))
-    done
-    [ "$attempt" -lt 60 ]
 }
 guest_call_session 'timeout 900 sleep 1001; echo after'
 signalled_call=$guest_call
