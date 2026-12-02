@@ -17,6 +17,7 @@ failed=0
 check() {
     if "${@:2}"; then echo "ok    $1"; else echo "FAIL  $1"; failed=1; fi
 }
+# shellcheck disable=SC2329  # called through check
 in_guest() { bash "$VM" run "$1"; }
 disk_backing() {
     local disk

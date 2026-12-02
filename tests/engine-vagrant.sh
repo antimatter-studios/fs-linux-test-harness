@@ -119,6 +119,7 @@ rm -f "$BIN/uname"
 
 # --- the guest layer: the machine matches it ------------------------------
 
+# shellcheck disable=SC2030  # each case in a subshell of its own, on purpose
 (
     engine_state() { cat "$STUBDIR/layer-state"; }
     engine_destroy() { echo destroy >> "$STUBDIR/layer-log"; rm -f "$(engine_vagrant_layer_record)"; }
@@ -137,6 +138,7 @@ rm -f "$BIN/uname"
     apply unknown k4; check_eq "$?|$(seen)" '1|k3|' "an unread state destroys nothing and does not boot"
     rm -f "$record"
 )
+# shellcheck disable=SC2031
 (
     unset FLTH_LAYER_DIR FLTH_LAYER_SETUP
     FLTH_VM_LAYER=/stale engine_vagrant_find_layer

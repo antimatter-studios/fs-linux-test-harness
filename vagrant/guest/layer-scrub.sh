@@ -22,7 +22,7 @@ root="${LAYER_SCRUB_ROOT:-/}"
 # The layer is built with the box's own key left in place (config.ssh.insert_key=false).
 for keys in "${root:?}"/root/.ssh/authorized_keys "${root:?}"/home/*/.ssh/authorized_keys; do
     [ -f "$keys" ] || continue
-    if grep -v '^[[:space:]]*$' "$keys" | grep -v '^#' | grep -qv 'vagrant insecure public key'; then
+    if awk '!/^[[:space:]]*($|#)/ && !/vagrant insecure public key/ { other = 1 } END { exit !other }' "$keys"; then
         echo "layer-scrub: $keys trusts a key that is not the box's; no layer is made" >&2
         exit 1
     fi
