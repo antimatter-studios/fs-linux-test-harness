@@ -1528,6 +1528,28 @@ damaged; whoever can write an object can seal what they like. So:
   its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
   covers.
 
+## The prepared guest layer (not wired into a run yet)
+
+`scripts/guest-layer.sh` keeps what a guest's setup installs as a qcow2 over the box image, so
+that a run need not install it again. Nothing calls it yet: a run still sets its guest up itself.
+
+- `key <box> <box-version> <kernel> <setup> <packages>`: the box, kernel, architecture, setup
+  script, package list and ISO week. A new week is a new key, which takes security updates.
+- `build <root> <key> <box-image>`: from a build of main only. Boots over the box, runs the setup,
+  runs `vagrant/guest/layer-scrub.sh`, shuts down, compacts, seals. The four steps are commands
+  the caller gives (`LAYER_BOOT`, `LAYER_SETUP`, `LAYER_SCRUB`, `LAYER_DOWN`). The building boot
+  sets `FLTH_VM_LAYER_BUILD=1`, so that no new SSH key is written into the disk.
+- `use <root> <key> <box-image>`: prints the layer's path, or says why it was refused and fails.
+  The caller then boots from the box as before.
+
+`FLTH_VM_LAYER=<path>` makes the Linux and macOS providers create the machine's image over the
+layer (`image_path`): box, layer, machine image, disposable overlay. Nothing is copied.
+
+Still needed before a run can use it: the four step commands; calling `use` before `vm up`;
+recording the layer's key beside the machine and destroying the machine when it changes; and one
+real boot. The layer's backing file is the box image's absolute path, so a layer restored on
+another runner is used only if the box is at the same path.
+
 ## Relation to fs-windows-test-harness
 
 [`fs-windows-test-harness`](https://github.com/antimatter-studios/fs-windows-test-harness)
