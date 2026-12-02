@@ -212,6 +212,46 @@ check_eq "$(grep -cx '# tool-object: weekly' "$REPO/recipes/guest-packages.sh")"
 check_eq "$(grep -cE 'want=[0-9a-f]{64}' "$REPO/recipes/rust-1.95.0.sh")" 3 "rustup-init's checksum is pinned for each host"
 export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
 
+# The tool's own folder and files are checked too, not only the cache folder above them.
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache6"
+publish >/dev/null
+entry="$TOOL_OBJECT_CACHE/$base"
+untrusted() {
+    out="$(get "$SANDBOX/$1")"
+    check_contains "$out" "$2" "$1: refused"
+    check_contains "$out" "built by running the recipe" "$1: and the recipe runs"
+}
+check_contains "$(get "$SANDBOX/p0")" "restored from the cache" "a sound object restores"
+chmod o+w "$entry"; untrusted open-folder "others can write"; chmod o-w "$entry"
+chmod g+w "$entry"; untrusted group-folder "others can write"; chmod g-w "$entry"
+for file in tree.tar seal; do
+    chmod o+w "$entry/$file"; untrusted "open-$file" "others can write"; chmod o-w "$entry/$file"
+    mv "$entry/$file" "$SANDBOX/aside-$file"; ln -s "$SANDBOX/aside-$file" "$entry/$file"
+    untrusted "linked-$file" "is a link"
+    rm -f "${entry:?}/$file"; mv "$SANDBOX/aside-$file" "$entry/$file"
+done
+mv "$entry" "$SANDBOX/aside-entry"; ln -s "$SANDBOX/aside-entry" "$entry"
+untrusted linked-folder "is a link"
+rm -f "${entry:?}"; mv "$SANDBOX/aside-entry" "$entry"
+
+# The job's PATH does not choose what a recipe runs.
+mkdir "$SANDBOX/shadow" && printf '#!/bin/sh\necho shadowed\n' > "$SANDBOX/shadow/uname" && chmod +x "$SANDBOX/shadow/uname"
+printf '# tool-object: name path\nuname -s > "$1/v"\n' > "$SANDBOX/r/path.sh"
+PATH="$SANDBOX/shadow:$PATH" bash "$tool" get "$SANDBOX/r/path.sh" "$SANDBOX/e2" >/dev/null 2>&1
+check_eq "$(cat "$SANDBOX/e2/v")" "$(uname -s)" "a program early in the job's PATH is not what the recipe runs"
+
+# A damaged copy does not stay for ever: publish replaces it, and says where a get came from.
+printf 'garbage' > "$entry/tree.tar"
+check_contains "$(publish)" "published, wrote" "publish replaces a damaged copy"
+check_contains "$(get "$SANDBOX/p1")" "restored from the cache" "which restores again"
+GITHUB_OUTPUT="$SANDBOX/out.restored" get "$SANDBOX/p2" >/dev/null
+check_eq "$(cat "$SANDBOX/out.restored" 2>/dev/null)" "source=restored" "a restore is told to the workflow"
+printf 'garbage' > "$entry/tree.tar"
+GITHUB_OUTPUT="$SANDBOX/out.built" get "$SANDBOX/p3" >/dev/null
+check_eq "$(cat "$SANDBOX/out.built" 2>/dev/null)" "source=built" "and so is a build, which is when to publish"
+check_eq "$(grep -c 'restore-keys: tool-object-' "$REPO/README.md")" 1 "the workflow example can save a good copy beside a bad one"
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
+
 # A failing recipe leaves nothing; an existing destination is left alone.
 printf '# tool-object: name broken\necho half > "$1/f"; exit 3\n' > "$SANDBOX/r/broken.sh"
 bash "$tool" get "$SANDBOX/r/broken.sh" "$SANDBOX/b1" >/dev/null 2>&1

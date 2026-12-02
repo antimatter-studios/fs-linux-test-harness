@@ -15,9 +15,11 @@
 #   # tool-object: env <NAME>             a variable passed through to it, and into the key
 #   # tool-object: weekly                 what it installs changes by itself: a new key each ISO week
 #
-# A recipe runs with a clean environment: PATH, TMPDIR, the proxy and certificate settings,
-# the variables it names, and an empty HOME. No other setting of the job can change what
-# is built under a key.
+# A recipe runs with a fixed PATH, an empty HOME and, of the job's environment, only TMPDIR,
+# the proxy and certificate settings and the variables it names. The named ones are in the
+# key. The proxy and certificate settings are not: they decide whom a download is asked
+# from, so a recipe checks what it downloads against a pinned hash where it can. What the
+# host has installed on the fixed PATH is not in the key either.
 #
 # THE KEY is the SHA-256 of the format number, the recipe's content, the content of every
 # file it names, its version lines, the variables it names, the week if it is weekly, the
@@ -45,6 +47,8 @@
 set -uo pipefail
 
 TOOL_OBJECT_FORMAT=2
+# What every recipe runs with, whatever the job's PATH says. The format number covers it.
+TOOL_OBJECT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TOOL_OBJECT_MOUNTS="${TOOL_OBJECT_MOUNTS:-/opt/tool-objects}"
 TOOL_OBJECT_CACHE="${TOOL_OBJECT_CACHE:-}"
 # For the tests, which are not root and mount nothing. Whoever sets a job's environment
@@ -172,6 +176,25 @@ cache_trusted() {
     return 1
 }
 
+# entry_trusted <path>...: an object's own folder and files, each judged for itself: no
+# link, no write bit for group or others, and if this job can write it (or owns it, and so
+# could make it writable), it is the job's own under RUNNER_TEMP.
+entry_trusted() {
+    local path temp='' real
+    [ -z "${RUNNER_TEMP:-}" ] || temp="$(cd "$RUNNER_TEMP" 2>/dev/null && pwd -P)"
+    for path in "$@"; do
+        [ ! -L "$path" ] || { say "refused $path: it is a link"; return 1; }
+        [ -e "$path" ] || { say "refused $path: it is not there, its writing did not finish"; return 1; }
+        [ -z "$(find "$path" -prune \( -perm -020 -o -perm -002 \))" ] ||
+            { say "refused $path: group or others can write it"; return 1; }
+        if [ -w "$path" ] || [ "$(owner_of "$path")" = "$(id -u)" ]; then
+            real="$(cd "$(dirname "$path")" && pwd -P)/${path##*/}" || return 1
+            { [ -n "$temp" ] && [ "${real#"$temp"/}" != "$real" ] && [ "$(owner_of "$path")" = "$(id -u)" ]; } ||
+                { say "refused $path: this job can write it and it is not the job's own under RUNNER_TEMP"; return 1; }
+        fi
+    done
+}
+
 # seal_says <seal> <key>: the sealed hashes (of the tree, and of its archive), or why the
 # seal does not count.
 seal_says() {
@@ -191,6 +214,8 @@ from_mounted_folder() {
     local name="$1" key="$2" dest="$3" dir sum
     dir="$TOOL_OBJECT_MOUNTS/$key"
     [ -d "$dir" ] || return 1
+    { [ ! -L "$dir" ] && [ ! -L "$dir/seal" ] && [ ! -L "$dir/tree" ]; } ||
+        { say "refused $dir: it, its seal or its tree is a link"; return 1; }
     sum="$(seal_says "$dir/seal" "$key")" || return 1
     sum="${sum%% *}"
     [ -d "$dir/tree" ] || { say "refused $dir: no tree"; return 1; }
@@ -204,6 +229,8 @@ from_mounted_image() {
     local name="$1" key="$2" dest="$3" image sum
     image="$TOOL_OBJECT_MOUNTS/$key.image"
     [ -f "$image" ] || return 1
+    { [ ! -L "$image" ] && [ ! -L "$TOOL_OBJECT_MOUNTS/$key.seal" ]; } ||
+        { say "refused $image: it or its seal is a link"; return 1; }
     sum="$(seal_says "$TOOL_OBJECT_MOUNTS/$key.seal" "$key")" || return 1
     sum="${sum%% *}"
     read_only "$image" && read_only "$TOOL_OBJECT_MOUNTS/$key.seal" || return 1
@@ -215,22 +242,27 @@ from_mounted_image() {
     report "$name" "${key:0:12}" "mounted from $image" 0
 }
 
+# cache_unpack <dir> <key> <into>: <into>, an empty folder, gets the object at <dir> if its
+# folder and files are trusted and it is what its seal says.
+cache_unpack() {
+    local dir="$1" key="$2" into="$3" sums
+    entry_trusted "$dir" || return 1
+    sums="$(seal_says "$dir/seal" "$key")" || return 1
+    entry_trusted "$dir/seal" "$dir/tree.tar" || return 1
+    # Before anything of it is unpacked.
+    [ "$(sha < "$dir/tree.tar")" = "${sums#* }" ] || { say "refused $dir: its archive is not the sealed one"; return 1; }
+    tar -xf "$dir/tree.tar" -C "$into" 2>/dev/null || { say "refused $dir: its archive does not unpack"; return 1; }
+    [ "$(tree_hash "$into")" = "${sums%% *}" ] || { say "refused $dir: its contents are not the sealed ones"; return 1; }
+}
+
 from_cache() {
-    local name="$1" key="$2" dest="$3" dir sums work
+    local name="$1" key="$2" dest="$3" dir work
     [ -n "$TOOL_OBJECT_CACHE" ] || return 1
     dir="$TOOL_OBJECT_CACHE/$key"
-    [ -d "$dir" ] || return 1
+    { [ -e "$dir" ] || [ -L "$dir" ]; } || return 1
     cache_trusted "$TOOL_OBJECT_CACHE" || return 1
-    sums="$(seal_says "$dir/seal" "$key")" || return 1
-    # Before anything of it is unpacked.
-    { [ -f "$dir/tree.tar" ] && [ "$(sha < "$dir/tree.tar")" = "${sums#* }" ]; } ||
-        { say "refused $dir: its archive is not the sealed one"; return 1; }
     work="$(mktemp -d "$dest.restoring.XXXXXX")" || return 1
-    if ! tar -xf "$dir/tree.tar" -C "$work" 2>/dev/null; then
-        say "refused $dir: its archive does not unpack"
-    elif [ "$(tree_hash "$work")" != "${sums%% *}" ]; then
-        say "refused $dir: its contents are not the sealed ones"
-    elif mv "$work" "$dest"; then
+    if cache_unpack "$dir" "$key" "$work" && mv "$work" "$dest"; then
         report "$name" "${key:0:12}" "restored from the cache" "$(bytes_of "$dest")"
         return 0
     fi
@@ -243,11 +275,11 @@ run_recipe() {
     local recipe="$1" dest="$2" home name rc=0
     local -a keep=()
     home="$(mktemp -d)" || return 1
-    for name in PATH TMPDIR http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY SSL_CERT_FILE \
+    for name in TMPDIR http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY SSL_CERT_FILE \
         $(header "$recipe" env); do
         [ -z "${!name+set}" ] || keep+=("$name=${!name}")
     done
-    env -i HOME="$home" LANG=C "${keep[@]}" bash "$recipe" "$dest" >&2 || rc=$?
+    /usr/bin/env -i HOME="$home" LANG=C PATH="$TOOL_OBJECT_PATH" "${keep[@]+"${keep[@]}"}" bash "$recipe" "$dest" >&2 || rc=$?
     rm -rf "${home:?}"
     return "$rc"
 }
@@ -263,16 +295,22 @@ build() {
     report "$name" "${key:0:12}" "built by running the recipe" "$(bytes_of "$dest")"
 }
 
+# Where a get came from, as a step output: "built" is when the workflow should publish.
+told() { [ -z "${GITHUB_OUTPUT:-}" ] || printf 'source=%s\n' "$1" >> "$GITHUB_OUTPUT"; }
+
 object_get() {
     local recipe="$1" dest="$2" name key
     key="$(object_key "$recipe")" || exit 1
     name="$(object_name "$recipe")"
     { [ ! -e "$dest" ] && [ ! -L "$dest" ]; } || die "$dest is already there"
     mkdir -p "$(dirname "$dest")" || exit 1
-    from_mounted_folder "$name" "$key" "$dest" ||
-        from_mounted_image "$name" "$key" "$dest" ||
-        from_cache "$name" "$key" "$dest" ||
-        build "$recipe" "$name" "$key" "$dest"
+    if from_mounted_folder "$name" "$key" "$dest" || from_mounted_image "$name" "$key" "$dest"; then
+        told mounted
+    elif from_cache "$name" "$key" "$dest"; then
+        told restored
+    else
+        build "$recipe" "$name" "$key" "$dest" && told built
+    fi
 }
 
 may_publish() {
@@ -290,8 +328,20 @@ object_publish() {
     may_publish || exit 1
     [ -n "$TOOL_OBJECT_CACHE" ] || die "no TOOL_OBJECT_CACHE to publish to"
     dir="$TOOL_OBJECT_CACHE/$key"
-    if [ -f "$dir/seal" ]; then say "$name ${key:0:12}: already published, left as it is"; return 0; fi
-    mkdir -p "$TOOL_OBJECT_CACHE" || exit 1
+    mkdir -p "$TOOL_OBJECT_CACHE" && chmod go-w "$TOOL_OBJECT_CACHE" || exit 1
+    if [ -f "$dir/seal" ] || [ -L "$dir" ]; then
+        # Left as it is only if a reader would take it: a damaged copy would stay for ever.
+        made="$(mktemp -d)" || exit 1
+        if cache_unpack "$dir" "$key" "$made"; then
+            rm -rf "${made:?}"
+            say "$name ${key:0:12}: already published, left as it is"
+            return 0
+        fi
+        rm -rf "${made:?}"
+        work="$(mktemp -d "$TOOL_OBJECT_CACHE/.damaged-$key.XXXXXX")" || exit 1
+        mv "$dir" "$work/was" 2>/dev/null
+        rm -rf "${work:?}"
+    fi
     # Built here, by this process, in a directory only it knows: hashed and archived as built.
     made="$(mktemp -d)" || exit 1
     work="$(mktemp -d "$TOOL_OBJECT_CACHE/.publishing-$key.XXXXXX")" || exit 1
@@ -299,7 +349,8 @@ object_publish() {
     mkdir "$made/tree" "$made/check" && run_recipe "$recipe" "$made/tree" &&
         sum="$(tree_hash "$made/tree")" && tar -cf "$work/tree.tar" -C "$made/tree" . &&
         tar -xf "$work/tree.tar" -C "$made/check" && [ "$(tree_hash "$made/check")" = "$sum" ] &&
-        printf '%s %s %s %s\n' "$TOOL_OBJECT_FORMAT" "$key" "$sum" "$(sha < "$work/tree.tar")" > "$work/seal" || rc=1
+        printf '%s %s %s %s\n' "$TOOL_OBJECT_FORMAT" "$key" "$sum" "$(sha < "$work/tree.tar")" > "$work/seal" &&
+        chmod go-w "$work/tree.tar" "$work/seal" || rc=1
     rm -rf "${made:?}"
     [ "$rc" = 0 ] || { rm -rf "${work:?}"; die "$name: not published"; }
     # THERE IS NO CLAIM TO LEAVE BEHIND: the object is whole in its temporary directory

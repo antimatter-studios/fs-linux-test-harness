@@ -1478,8 +1478,12 @@ In a workflow, `actions/cache` carries the cache directory between runners:
   id: rust-object
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
-    key: tool-object-${{ steps.rust-key.outputs.key }}
+    # The newest save for this key. Each save has a name of its own, since GitHub never
+    # overwrites an entry: that is how a damaged copy gets replaced.
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: tool-object-${{ steps.rust-key.outputs.key }}-
 - name: Rust
+  id: rust
   env:
     TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
   run: |
@@ -1488,16 +1492,16 @@ In a workflow, `actions/cache` carries the cache directory between runners:
     echo "$(echo "$RUNNER_TEMP"/rust/rustup/toolchains/1.95.0-*/bin)" >> "$GITHUB_PATH"
 # Only a push to main publishes. `publish` builds the object itself.
 - name: Publish the Rust object
-  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
   env:
     TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
     TOOL_OBJECT_PUBLISH: '1'
   run: bash ../fs-linux-test-harness/scripts/tool-object.sh publish ../fs-linux-test-harness/recipes/rust-1.95.0.sh
 - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
-    key: tool-object-${{ steps.rust-key.outputs.key }}
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 ```
 
 **The trust comes from who may write, not from the seal.** A seal shows that an object was
@@ -1506,7 +1510,8 @@ damaged; whoever can write an object can seal what they like. So:
 - A mounted object is used only from a read-only mount (Linux), owned by root, with no
   write bit anywhere in it and nothing mounted inside.
 - A cache folder is used only if the job cannot write it, or it is under `RUNNER_TEMP`,
-  the job's own and writable by nobody else. With `actions/cache`, the writers are those
+  the job's own and writable by nobody else. The same is asked of the object's folder, its
+  seal and its archive, none of which may be a link. With `actions/cache`, the writers are those
   GitHub lets save to that cache scope: anything a push to main runs can publish.
 
 - `get` takes the object from a read-only mount (`TOOL_OBJECT_MOUNTS`, default
@@ -1519,7 +1524,7 @@ damaged; whoever can write an object can seal what they like. So:
 - An object with no seal, another key's seal, an archive or contents that are not the sealed
   ones, a setuid or setgid file, a pipe or device, or a link leading outside it is refused,
   and the recipe runs.
-- A recipe is `bash <recipe> <dest>` installing into `<dest>` only, with a clean environment;
+- A recipe is `bash <recipe> <dest>` installing into `<dest>` only, with a fixed `PATH` and a clean environment;
   its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
   covers.
 
