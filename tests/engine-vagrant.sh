@@ -62,6 +62,11 @@ cat > "$BIN/ps" <<'STUB'
 [ -f "$STUBDIR/ps-fails" ] && exit 1
 # `ps -p <pids>` for pids that have all exited prints nothing and exits 1.
 [ "${1:-}" = -p ] && [ -f "$STUBDIR/ps-p-gone" ] && exit 1
+# `ps -o stat= -p PID`: the state of the pid Vagrant's qemu.pid names.
+if [ "${1:-}" = -o ] && [ "${2:-}" = stat= ]; then
+    [ -s "$STUBDIR/ps-stat" ] || exit 1
+    cat "$STUBDIR/ps-stat"; exit 0
+fi
 cat "$STUBDIR/ps" 2>/dev/null
 STUB
 # pgrep finds the pids in $STUBDIR/pgrep, and nothing when there is none: never a
@@ -147,6 +152,26 @@ check_eq "$(state_for poweroff)" stopped "poweroff is stopped"
 check_eq "$(state_for paused)" unknown "a state it does not know is unknown"
 check_eq "$(state_for '')" unknown "a status Vagrant could not give is unknown"
 check_eq "$(state_for running)" unknown "Vagrant's 'running' with no VM process is a disagreement: unknown"
+# A QEMU KILLED ABRUPTLY THAT NOTHING HAS REAPED YET. vagrant-qemu calls a machine
+# running when kill(0) reaches the pid in its qemu.pid, and kill(0) reaches a zombie.
+# The process table, read by args, has no QEMU of ours: the VM has stopped. The
+# pid file goes, so Vagrant says `stopped` too and the next `up` boots (smoke run
+# 46746619323, "an abrupt QEMU stop", debian-13).
+export VAGRANT_HOME="$SANDBOX/vagrant-home"
+mkdir -p "$VAGRANT_DOTFILE_PATH/machines/default/qemu" "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test"
+echo vq_test > "$VAGRANT_DOTFILE_PATH/machines/default/qemu/id"
+echo 4242 > "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test/qemu.pid"
+echo 'Z' > "$STUBDIR/ps-stat"
+check_eq "$(state_for running)" stopped "Vagrant's 'running' over a QEMU that is a zombie is stopped"
+check_eq "$([ -e "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test/qemu.pid" ] && echo kept || echo removed)" removed \
+    "and the zombie's pid file is removed, so Vagrant agrees"
+echo 4242 > "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test/qemu.pid"
+echo 'S' > "$STUBDIR/ps-stat"
+check_eq "$(state_for running)" unknown "a live process under that pid that is not our QEMU is still a disagreement"
+check_eq "$([ -e "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test/qemu.pid" ] && echo kept || echo removed)" kept \
+    "and its pid file is left alone"
+rm -f "$STUBDIR/ps-stat" "$VAGRANT_HOME/tmp/vagrant-qemu/vq_test/qemu.pid"
+check_eq "$(state_for running)" unknown "with no pid file to read, the disagreement stands"
 printf '%s\n' "qemu-system-aarch64 -drive file=$ID/machines/default/qemu/x/linked-box.img" > "$STUBDIR/ps"
 : > "$STUBDIR/log"
 check_eq "$(state_for stopped)" running "a live VM process is running"
