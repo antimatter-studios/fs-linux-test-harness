@@ -127,6 +127,25 @@ echo x >> "$image"
 out="$(TOOL_OBJECT_MOUNT_COMMAND="$SANDBOX/mounter" get "$SANDBOX/i2")"
 check_contains "$out" "not the sealed image" "a changed image is not mounted"
 
+# A publisher that died half way (its temporary directory), and a name holding no seal
+# (a copy cut short): neither stands in the way of the next publisher.
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache2"
+mkdir -p "$TOOL_OBJECT_CACHE/.publishing-$base.dead" "$TOOL_OBJECT_CACHE/$base"
+echo half > "$TOOL_OBJECT_CACHE/$base/tree.tar"
+out="$(TOOL_OBJECT_PUBLISH=1 bash "$tool" put "$recipe" "$SANDBOX/d2" 2>&1)"
+check_contains "$out" "published, wrote" "a dead publisher's leavings do not block the next"
+check_eq "$(find "$TOOL_OBJECT_CACHE/$base" -mindepth 1 | LC_ALL=C sort | sed 's|.*/||' | tr '\n' ' ')" "seal tree.tar " "and the object is whole, with nothing inside it but its two files"
+check_contains "$(get "$SANDBOX/d3")" "restored from the cache" "which the next reader restores"
+
+# Two publishers at once: one wins, both succeed, the object is whole.
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache3"
+for n in 1 2 3 4; do TOOL_OBJECT_PUBLISH=1 bash "$tool" put "$recipe" "$SANDBOX/d2" > "$SANDBOX/pub.$n" 2>&1 & done
+failed=0
+for job in $(jobs -p); do wait "$job" || failed=$((failed + 1)); done
+check_eq "$failed" 0 "four publishers at once all succeed"
+check_eq "$(find "$TOOL_OBJECT_CACHE/$base" -mindepth 1 | LC_ALL=C sort | sed 's|.*/||' | tr '\n' ' ')" "seal tree.tar " "and leave one whole object"
+check_contains "$(get "$SANDBOX/d4")" "restored from the cache" "that restores"
+
 # A failing recipe leaves nothing; an existing destination is left alone.
 printf '# tool-object: name broken\necho half > "$1/f"; exit 3\n' > "$SANDBOX/r/broken.sh"
 bash "$tool" get "$SANDBOX/r/broken.sh" "$SANDBOX/b1" >/dev/null 2>&1

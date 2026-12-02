@@ -30,7 +30,8 @@
 #
 # PUBLISHING needs TOOL_OBJECT_PUBLISH=1, and is refused for a pull request or a ref other
 # than main whatever that says. The object is written under a temporary name, read back and
-# checked, then renamed; a key that is already there is never overwritten.
+# checked, then renamed; a key that is already there is never overwritten. A publisher that
+# dies leaves nothing in the way of the next.
 set -uo pipefail
 
 TOOL_OBJECT_FORMAT=1
@@ -215,18 +216,22 @@ object_put() {
         { rm -rf "$work"; die "$name: what was written does not read back as $dest"; }
     rm -rf "$work/check"
     printf '%s %s %s\n' "$TOOL_OBJECT_FORMAT" "$key" "$sum" > "$work/seal"
-    # mkdir is the one step only one publisher can win; what is there is never replaced.
-    if ! mkdir "$dir" 2>/dev/null; then
-        rm -rf "$work"
-        [ -f "$dir/seal" ] && { say "$name ${key:0:12}: another publisher was first"; return 0; }
-        die "$dir is there without a seal; it is not overwritten, remove it by hand"
+    # THERE IS NO CLAIM TO LEAVE BEHIND: the object is whole in its temporary directory
+    # before it takes the name, in one rename. A publisher that dies leaves only a
+    # temporary directory nobody reads. What is at the name without a seal is no object
+    # (a copy cut short): it is moved aside, never written into.
+    if [ -e "$dir" ] && [ ! -f "$dir/seal" ]; then
+        mv "$dir" "$(mktemp -d "$TOOL_OBJECT_CACHE/.unsealed-$key.XXXXXX")/was" 2>/dev/null
     fi
-    # The seal goes in last: until it has, readers refuse the directory.
-    if ! mv "$work/tree.tar" "$dir/tree.tar" || ! mv "$work/seal" "$dir/seal"; then
-        rm -rf "${work:?}"
-        die "$name: publishing failed"
+    if [ ! -e "$dir" ]; then
+        mv "$work" "$dir" 2>/dev/null
     fi
-    rmdir "$work"
+    # Another publisher took the name: mv then moved this one inside theirs, or not at all.
+    if [ -e "$work" ] || [ -e "$dir/${work##*/}" ]; then
+        rm -rf "${work:?}" "${dir:?}/${work##*/}"
+        [ -f "$dir/seal" ] && { say "$name ${key:0:12}: another publisher was first, left as it is"; return 0; }
+        die "$name: publishing to $dir failed"
+    fi
     report "$name" "${key:0:12}" "published" "$(bytes_of "$dir")"
 }
 
