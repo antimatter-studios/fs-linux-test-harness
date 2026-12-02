@@ -37,7 +37,9 @@ check_eq "$(printf '%s\n' "$placed" | cut -d'|' -f2 | sort | uniq -d | paste -sd
 # command), or a variable's use inside a function that guests calls, is found by name.
 # The files `guests` sources are read as part of it. What is set before `if part core`
 # is in both halves, so it is not looked at.
-orphans="$(ruby -E UTF-8:UTF-8 - "$smoke" "$REPO" <<'RUBY' 2>&1
+# The script is a here-document outside any $( ): macOS's bash 3.2 cannot read one inside.
+orphans_file="$(mktemp "${TMPDIR:-/tmp}/smoke-parts.XXXXXX")"
+ruby -E UTF-8:UTF-8 - "$smoke" "$REPO" > "$orphans_file" 2>&1 <<'RUBY'
 smoke, repo = ARGV
 lines = File.readlines(smoke, chomp: true)
 core_open = lines.index("if part core; then")
@@ -98,7 +100,8 @@ in_core.each do |name, where|
   puts "#{name} (set in core at #{where}, used in guests at #{reads[name]})"
 end
 RUBY
-)"
+orphans="$(cat "$orphans_file")"
+rm -f "$orphans_file"
 check_eq "$orphans" "" "nothing the core half sets is used by the guests half before the guests half sets it"
 
 # An unknown part is refused before anything starts.
