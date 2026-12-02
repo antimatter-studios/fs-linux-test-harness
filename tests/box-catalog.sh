@@ -240,7 +240,7 @@ check_lacks "$out" "box catalog" "and no word of a catalog"
 
 # An emulated boot is given 1200 s per attempt, so two attempts, not three.
 outage port
-out="$(FLTH_ACCELERATOR=tcg vm up 2>&1)"
+out="$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=1024 FLTH_GUEST_MEM=768 vm up 2>&1)"
 check_eq "$?" 1 "a TCG boot failure fails up"
 check_eq "$(ups)" 2 "after its two attempts"
 check_contains "$out" "would not boot after 2 attempts" "and says how many"
