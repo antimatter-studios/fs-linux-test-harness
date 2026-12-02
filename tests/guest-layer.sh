@@ -121,6 +121,10 @@ restore
 check "a root others can write is not used" 'chmod o+w "$root" && skipped "" "this job can write it"'
 chmod o-w "$root"
 check "nor a writable root that is not the job's own" '! RUNNER_TEMP= layer use "$root" "$k" "$tmp/box.img" >/dev/null 2>&1'
+for file in layer.qcow2 seal; do
+    restore; chmod o+w "$root/$k/$file"
+    check "a $file others can write" 'skipped "" "group or others"'
+done
 restore; mv "$root/$k/layer.qcow2" "$tmp/elsewhere.qcow2"; ln -s "$tmp/elsewhere.qcow2" "$root/$k/layer.qcow2"
 check "a layer that is a link" 'skipped "" "is a link"'
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/$k"

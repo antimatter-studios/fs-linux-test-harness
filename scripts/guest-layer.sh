@@ -83,11 +83,20 @@ layer_check() {
     "$QEMU_IMG" check -q "$dir/layer.qcow2" >/dev/null 2>&1 || { say "refused $dir: qemu-img check fails"; return 1; }
 }
 
+# Each file that is there is judged for itself; one that is not is layer_check's to name.
+layer_files_trusted() {
+    local file
+    for file in "$1/seal" "$1/layer.qcow2"; do
+        { [ ! -e "$file" ] && [ ! -L "$file" ]; } || entry_trusted "$file" || return 1
+    done
+}
+
 layer_use() {
     local root="$1" key="$2" box="$3"
     [ -d "$root/$key" ] || { say "no layer for ${key:0:12}: the guest sets itself up"; return 1; }
     { cache_trusted "$root" && cache_trusted "$root/$key"; } || { say "the guest sets itself up"; return 1; }
-    layer_check "$root/$key" "$key" "$box" || { say "the guest sets itself up"; return 1; }
+    { layer_files_trusted "$root/$key" && layer_check "$root/$key" "$key" "$box"; } ||
+        { say "the guest sets itself up"; return 1; }
     printf '%s\n' "$root/$key/layer.qcow2"
 }
 
@@ -121,7 +130,8 @@ layer_build() {
             "$QEMU_IMG" convert -O qcow2 -c -B "$box" -F qcow2 "$disk" "$work/layer.qcow2" &&
             "$QEMU_IMG" check -q "$work/layer.qcow2" >/dev/null &&
             chmod a-w "$work/layer.qcow2" &&
-            printf '%s %s %s %s\n' "$LAYER_FORMAT" "$key" "$(sha < "$work/layer.qcow2")" "$(sha < "$box")" > "$work/seal" || rc=1
+            printf '%s %s %s %s\n' "$LAYER_FORMAT" "$key" "$(sha < "$work/layer.qcow2")" "$(sha < "$box")" > "$work/seal" &&
+            chmod go-w "$work/seal" "$work/layer.qcow2" || rc=1
     else
         # A guest left running holds the image; ask it down before the caller removes it.
         "$LAYER_DOWN" >&2 || true
