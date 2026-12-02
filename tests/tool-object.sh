@@ -149,7 +149,7 @@ chmod -R u+w "$mounted"
 mv "$mounted" "$SANDBOX/mounted.aside"
 
 # A mounted image, with the mounting stubbed.
-image="$TOOL_OBJECT_MOUNTS/$base.squashfs"
+image="$TOOL_OBJECT_MOUNTS/$base.image"
 printf 'image\n' > "$image"
 printf '2 %s %s\n' "$base" "$(hash_of "$image")" > "$TOOL_OBJECT_MOUNTS/$base.seal"
 printf '#!/bin/sh\necho mounted > "$2/marker"\n' > "$SANDBOX/mounter" && chmod +x "$SANDBOX/mounter"

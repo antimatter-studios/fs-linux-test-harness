@@ -27,8 +27,8 @@
 # WHERE AN OBJECT COMES FROM, in this order:
 #   mounted   TOOL_OBJECT_MOUNTS/<key>/{tree,seal}: a host folder bind-mounted read-only;
 #             <dest> becomes a link to it, and nothing is written out.
-#             TOOL_OBJECT_MOUNTS/<key>.{squashfs,seal}: an image mounted on <dest> with
-#             squashfuse, or by TOOL_OBJECT_MOUNT_COMMAND <image> <dest>.
+#             TOOL_OBJECT_MOUNTS/<key>.{image,seal}: an image mounted on <dest> by
+#             TOOL_OBJECT_MOUNT_COMMAND <image> <dest>; without that command, not used.
 #   restored  TOOL_OBJECT_CACHE/<key>/{tree.tar,seal}: the archive is hashed, then unpacked.
 #   built     the recipe runs, as it would without any of this.
 #
@@ -202,21 +202,16 @@ from_mounted_folder() {
 
 from_mounted_image() {
     local name="$1" key="$2" dest="$3" image sum
-    image="$TOOL_OBJECT_MOUNTS/$key.squashfs"
+    image="$TOOL_OBJECT_MOUNTS/$key.image"
     [ -f "$image" ] || return 1
     sum="$(seal_says "$TOOL_OBJECT_MOUNTS/$key.seal" "$key")" || return 1
     sum="${sum%% *}"
     read_only "$image" && read_only "$TOOL_OBJECT_MOUNTS/$key.seal" || return 1
     [ "$(sha < "$image")" = "$sum" ] || { say "refused $image: it is not the sealed image"; return 1; }
+    [ -n "${TOOL_OBJECT_MOUNT_COMMAND:-}" ] ||
+        { say "$image is there, but TOOL_OBJECT_MOUNT_COMMAND names nothing to mount it"; return 1; }
     mkdir "$dest" || return 1
-    if [ -n "${TOOL_OBJECT_MOUNT_COMMAND:-}" ]; then
-        "$TOOL_OBJECT_MOUNT_COMMAND" "$image" "$dest"
-    elif command -v squashfuse >/dev/null 2>&1; then
-        squashfuse "$image" "$dest"
-    else
-        say "$image is there, but nothing here can mount it"
-        false
-    fi || { rmdir "$dest" 2>/dev/null; return 1; }
+    "$TOOL_OBJECT_MOUNT_COMMAND" "$image" "$dest" || { rmdir "$dest" 2>/dev/null; return 1; }
     report "$name" "${key:0:12}" "mounted from $image" 0
 }
 
