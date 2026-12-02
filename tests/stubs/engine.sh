@@ -16,6 +16,10 @@
 #                  graceful down that stopped the guest: a halt returns once
 #                  the provider's pidfile is gone, and QEMU itself exits a
 #                  little later on a loaded host
+#   destroy_lingers how many engine_state reads still see QEMU running after a
+#                  destroy that stopped the guest: the provider's destroy
+#                  returns once its pidfile is gone, and QEMU itself leaves
+#                  the process table a little later on a loaded host
 #   ps_unreadable  present: engine_alive answers 2
 #   console        what every boot, failed or not, writes to its console log
 #   vm_status      what engine_vm_status prints; absent: QEMU does not answer
@@ -135,6 +139,7 @@ engine_down() {
 engine_destroy() {
     stub_log destroy
     stub_read after_destroy absent > "$STUB/state"
+    stub_read destroy_lingers 0 > "$STUB/lingering"
     rm -rf "$STUB/disk" "$STUB/guest-lib" "$STUB/boot-persist" "$STUB/guest-cache" "$STUB/attached"
 }
 
