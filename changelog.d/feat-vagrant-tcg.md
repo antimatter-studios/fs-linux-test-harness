@@ -10,3 +10,4 @@
 ### Fixed
 
 - The CI setup bounds only the download of an apt-get install, not its unpacking: a timeout that cut dpkg off on a slow disk left it interrupted, and every retry then failed.
+- An emulated (TCG) boot is given 1200 s per attempt instead of 600, and two attempts instead of three: an aarch64 guest on a busy shared runner could not reach SSH in 600 s, and each retry started the boot over.

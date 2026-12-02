@@ -118,6 +118,7 @@ evaluate linux-gnu aarch64 1 vagrant-qemu
 check_eq "$(field ok)" true "Linux aarch64 evaluates"
 check_eq "$(field config/vm.box)" "cloud-image/debian-12" "  box cloud-image/debian-12"
 check_eq "$(field config/vm.box_architecture)" arm64 "  arm64"
+check_eq "$(field config/vm.boot_timeout)" 600 "  a hardware-accelerated boot is given 600 s"
 check_eq "$(field config/$P.machine)" "virt,accel=kvm,highmem=on" "  KVM, virt machine"
 check_eq "$(field config/$P.cpu)" host "  host CPU"
 check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR"
@@ -181,6 +182,7 @@ check_eq "$(field config/$P.memory)" 256M "  Vagrant receives the resolved guest
 check_contains "$(field config/$P.extra_qemu_args)" 'size=256M,share=on' "  the virtiofs memory backend uses the same guest memory"
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  TCG reserves the same hot-plug ports"
 check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  TCG uses a disposable overlay"
+check_eq "$(field config/vm.boot_timeout)" 1200 "  an emulated boot is given 1200 s"
 # --- TCG: FLTH_GUEST_ARCH picks the guest, and the host does not -----------------
 # The same Debian cloud box on every host, and only the emulated CPU differs. The
 # provider plugins stay the host's.

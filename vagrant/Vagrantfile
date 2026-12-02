@@ -286,9 +286,12 @@ Vagrant.configure("2") do |config|
   config.vm.box_check_update = false
   config.vm.hostname = vm_name
 
-  # A cold boot takes time. One that does not finish in it prints the
-  # guest's console (console_args, above), not just the timeout.
-  config.vm.boot_timeout = 600
+  # A cold boot takes time, and an emulated one (TCG) far more: an aarch64
+  # guest on a busy shared runner was still making its SSH host keys at 545 s.
+  # One that does not finish in it prints the guest's console (console_args,
+  # above), not just the timeout. vm.sh gives a TCG boot two attempts, not
+  # three, so a failing one still ends inside a CI job's 60 minutes.
+  config.vm.boot_timeout = tcg ? 1200 : 600
 
   # The provider forwards SSH itself, using qe.ssh_port below. Its duplicate
   # high-level network record must not run Vagrant's connection-based collision

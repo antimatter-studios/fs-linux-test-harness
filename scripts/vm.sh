@@ -51,6 +51,8 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE
 
 HOST_TOOLS="$FLTH_HARNESS/scripts/host-tools.sh"
 BOOT_ATTEMPTS=3
+# An emulated boot is given 1200 s each (the Vagrantfile), so it gets two.
+[ "${FLTH_ACCELERATOR:-}" != tcg ] || BOOT_ATTEMPTS=2
 BOOT_RETRY_WAIT=5
 # How long a box that will not arrive is waited for, in seconds (boot_engine).
 BOX_RETRY_BOUND=900
