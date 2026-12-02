@@ -214,7 +214,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   smoke-x86_64:
-    name: smoke (real VM, x86_64 KVM, ${{ matrix.suite || matrix.guest }})
+    name: smoke (real VM, x86_64 KVM, ${{ matrix.suite || format('{0} {1}', matrix.guest, matrix.part) }})
     needs: [changes, smoke-x86_64-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.hosted && 'ubuntu-24.04' || needs.smoke-x86_64-gate.outputs.runner }}
@@ -223,8 +223,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Each guest's smoke is two jobs, the halves of tests/smoke.sh
+          # (FLTH_SMOKE_PART): one job took 53 to 57 minutes of the 60 on a busy
+          # runner, and ran past them on one slower. They share nothing, so they run
+          # side by side, each about half as long; tests/smoke-parts.sh holds that
+          # every step is in a half and every guest runs both.
           - guest: debian-12
+            part: core
+          - guest: debian-12
+            part: guests
           - guest: debian-13
+            part: core
+          - guest: debian-13
+            part: guests
           - guest: debian-13
             suite: zfs-gated
             zfs: true
@@ -237,6 +248,7 @@ jobs:
       # caches.
       FLTH_SMOKE_GUEST: ${{ matrix.guest }}
       FLTH_VM_GUEST: ${{ matrix.guest }}
+      FLTH_SMOKE_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
@@ -275,7 +287,7 @@ jobs:
         if: always() && !matrix.zfs
         uses: actions/upload-artifact@v4
         with:
-          name: smoke-x86_64-${{ matrix.suite || matrix.guest }}-results
+          name: smoke-x86_64-${{ matrix.suite || format('{0}-{1}', matrix.guest, matrix.part) }}-results
           path: tests/smoke-consumer/.vm-share/results
           if-no-files-found: ignore
 

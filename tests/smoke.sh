@@ -86,6 +86,16 @@ case "$SMOKE_GUEST" in
         ;;
     *) echo "smoke: FLTH_SMOKE_GUEST must be debian-12 or debian-13, got '$SMOKE_GUEST'" >&2; exit 2 ;;
 esac
+# Which steps run: all of them, or one half (`core`: the shared guest's own steps and
+# the watchdog's stuck-process step; `guests`: the steps that boot a guest of their
+# own and need nothing the first half leaves). CI runs the halves as two jobs, so
+# neither is near its time limit; a run by hand runs both. Every step is in one.
+SMOKE_PART="${FLTH_SMOKE_PART:-all}"
+case "$SMOKE_PART" in
+    all | core | guests) ;;
+    *) echo "smoke: FLTH_SMOKE_PART must be all, core or guests, got '$SMOKE_PART'" >&2; exit 2 ;;
+esac
+part() { [ "$SMOKE_PART" = all ] || [ "$SMOKE_PART" = "$1" ]; }
 unset FLTH_SHARED_DEADLINE
 # A machine of the smoke run's own, beside the one this host's consumers share.
 # chores.yml's net for a smoke run that never ends names the same directory.
@@ -125,6 +135,19 @@ state() { "$VM" status >/dev/null 2>&1 && echo running || echo not-running; }
 # bounded <seconds> <command...>: the command, ended by SIGALRM (status 142) once
 # its limit passes. A call that a dead share holds would otherwise wait for ever.
 bounded() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+
+# What the signal steps ask of the guest, and a step of each half does (the stuck
+# watchdog step in `guests` too), so they are set before either.
+guest_runs() { bounded 120 "$VM" run "pgrep -c -x -f '$1'" 2>/dev/null | tr -d ' \n'; }
+wait_guest_runs() {
+    # wait_guest_runs <full command line> <count>: bounded, in seconds
+    local attempt=0
+    while [ "$attempt" -lt 60 ] && [ "$(guest_runs "$1")" != "$2" ]; do
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    [ "$attempt" -lt 60 ]
+}
 
 qemu_process() {
     local identity
@@ -225,6 +248,7 @@ step "clean start"
 "$VM" destroy >/dev/null 2>&1 || true
 check_eq "$(state)" not-running "no smoke VM is running"
 
+if part core; then
 step "up: boot, setup, deadline"
 # Boot: the first, from a clean machine: the boot, the setup and the deadline.
 t0=$(date +%s)
@@ -680,20 +704,10 @@ step "signal: it stops the guest command it started, and only that (#139)"
 # shell naming one of these in its arguments can answer. `timeout` moves itself and
 # its child to a process group of their own, and is not the shell's last command,
 # so the shell does not exec it.
-guest_runs() { bounded 120 "$VM" run "pgrep -c -x -f '$1'" 2>/dev/null | tr -d ' \n'; }
 guest_call_session() {
     perl -e 'alarm shift; exec @ARGV or exit 127' 600 "$VM" session bash -c '"$1" run "$2"' \
         flth-guest-call "$VM" "$1" >> "$signal_dir/guest-call.log" 2>&1 &
     guest_call=$!
-}
-wait_guest_runs() {
-    # wait_guest_runs <full command line> <count>: bounded, in seconds
-    local attempt=0
-    while [ "$attempt" -lt 60 ] && [ "$(guest_runs "$1")" != "$2" ]; do
-        sleep 1
-        attempt=$((attempt + 1))
-    done
-    [ "$attempt" -lt 60 ]
 }
 guest_call_session 'timeout 900 sleep 1001; echo after'
 signalled_call=$guest_call
@@ -941,6 +955,9 @@ check_eq "$?" 0 "down clears up after a guest the watchdog ended"
 stuck_vm destroy
 check_eq "$?" 0 "the guest the watchdog ended is destroyed"
 
+fi # end of part core
+
+if part guests; then
 step "watchdog: a guest that stops answering ends, and each session on it says why (#190)"
 # The oracle is QEMU's own monitor: `stop` pauses every vCPU, so the guest answers
 # nothing while its process lives on. Two sessions, each a run of its own, hold a
@@ -1125,6 +1142,7 @@ check_eq "$?" 0 "that guest is destroyed"
 
 # shellcheck source=tests/smoke-shared/guest.sh
 . "$REPO/tests/smoke-shared/guest.sh"
+fi # end of part guests
 
 trap - EXIT
 rm -rf "$CONTENDER"
