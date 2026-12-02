@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#
+# layer-build.sh -- build the guest layer for the consumer's guest, with a real VM.
+#
+#   FLTH_LAYER_DIR=<root> FLTH_LAYER_SETUP=<script> [FLTH_LAYER_PACKAGES=<list>] layer-build.sh
+#
+# Run from the consumer. The setup runs as root in a new guest with no /repo and no
+# /share. The building machine is its own, under <root>, and is destroyed afterwards; the
+# shared guest is not touched. scripts/guest-layer.sh says who may build.
+set -uo pipefail
+
+FLTH_HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+root="${FLTH_LAYER_DIR:?set FLTH_LAYER_DIR to the folder the layer goes in}"
+setup="${FLTH_LAYER_SETUP:?set FLTH_LAYER_SETUP to the script that installs what the layer holds}"
+[ "$(uname -s)" = Linux ] || { echo "layer-build: Linux hosts only" >&2; exit 1; }
+[ -f "$setup" ] || { echo "layer-build: no setup script: $setup" >&2; exit 1; }
+mkdir -p "$root" && chmod 755 "$root" || exit 1
+machine="$(mktemp -d "$root/.machine.XXXXXX")" || exit 1
+export FLTH_CACHE_DIR="$machine" FLTH_VM_LAYER_BUILD=1
+
+# shellcheck source=scripts/lib/common.sh
+. "$FLTH_HARNESS/scripts/lib/common.sh"
+flth_load || exit 1
+engine_prepare
+# shellcheck source=scripts/guest-layer.sh
+. "$FLTH_HARNESS/scripts/guest-layer.sh"
+
+built_down=0
+cleanup() {
+    [ "$built_down" = 1 ] || engine_down --force >/dev/null 2>&1
+    engine_destroy >/dev/null 2>&1
+    rm -rf "${machine:?}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+step_boot() { engine_up --persist; }
+step_setup() {
+    local payload
+    payload="$(base64 < "$setup")" || return
+    engine_run "set -euo pipefail
+tmp=\"\$(mktemp)\"
+printf '%s\n' '$payload' | base64 -d > \"\$tmp\"
+FLTH_PROJECT=layer bash \"\$tmp\" </dev/null >&2
+rm -f \"\$tmp\""
+}
+step_scrub() { engine_run "$(cat "$FLTH_HARNESS/vagrant/guest/layer-scrub.sh")"; }
+# Over the connection already open: the scrub removed the guest's host keys, so no new one
+# can be made.
+step_down() {
+    engine_run 'sync; systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' || return
+    engine_vagrant_confirm_poweroff || return
+    engine_down "" >&2 || return
+    built_down=1
+}
+step_disk() {
+    local disk
+    for disk in "$VAGRANT_DOTFILE_PATH"/machines/default/qemu/*/linked-box.img; do
+        [ -f "$disk" ] && printf '%s\n' "$disk" && return 0
+    done
+    return 1
+}
+export LAYER_BOOT=step_boot LAYER_SETUP=step_setup LAYER_SCRUB=step_scrub LAYER_DOWN=step_down LAYER_DISK=step_disk
+
+pin="$(engine_vagrant_box_pin)" || { echo "layer-build: no pinned box for $CFG_vm_guest" >&2; exit 1; }
+box="${pin% *}"
+version="${pin#* }"
+image="$(layer_box_image "$box" "$version")" || {
+    echo "layer-build: add the box first: vagrant box add $box --box-version $version --provider libvirt" >&2
+    exit 1
+}
+key="$(layer_key "$box" "$version" box "$CFG_vm_disk" "$setup" "${FLTH_LAYER_PACKAGES:-/dev/null}")" || exit 1
+layer_build "$root" "$key" "$image"

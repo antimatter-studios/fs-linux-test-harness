@@ -117,6 +117,34 @@ fw_for Darwin arm64
 check_eq "${FLTH_QEMU_DIR:-unset}" unset "macOS uses Homebrew QEMU's own firmware"
 rm -f "$BIN/uname"
 
+# --- the guest layer: the machine matches it ------------------------------
+
+(
+    engine_state() { cat "$STUBDIR/layer-state"; }
+    engine_destroy() { echo destroy >> "$STUBDIR/layer-log"; rm -f "$(engine_vagrant_layer_record)"; }
+    want=''
+    engine_vagrant_find_layer() { ENGINE_VAGRANT_LAYER_KEY="$want"; }
+    record="$(engine_vagrant_layer_record)"
+    apply() { echo "$1" > "$STUBDIR/layer-state"; want="$2"; : > "$STUBDIR/layer-log"; engine_vagrant_apply_layer 2>/dev/null; }
+    seen() { printf '%s|%s' "$(cat "$record" 2>/dev/null)" "$(cat "$STUBDIR/layer-log")"; }
+    rm -f "$record"
+    apply stopped ''; check_eq "$(seen)" '|' "with no layer nothing happens to a machine"
+    apply absent k1; check_eq "$(seen)" 'k1|' "a new machine records its layer's key"
+    apply stopped k1; check_eq "$(seen)" 'k1|' "the same key keeps the machine"
+    apply stopped k2; check_eq "$(seen)" 'k2|destroy' "another key destroys it and records the new one"
+    apply stopped ''; check_eq "$(seen)" '|destroy' "a layer gone destroys the machine made over it"
+    apply stopped k3; check_eq "$(seen)" 'k3|destroy' "a machine made over the box is made again over a layer"
+    apply unknown k4; check_eq "$?|$(seen)" '1|k3|' "an unread state destroys nothing and does not boot"
+    rm -f "$record"
+)
+(
+    unset FLTH_LAYER_DIR FLTH_LAYER_SETUP
+    FLTH_VM_LAYER=/stale engine_vagrant_find_layer
+    check_eq "${FLTH_VM_LAYER:-}|$ENGINE_VAGRANT_LAYER_KEY" '|' "layers are off unless configured"
+    CFG_vm_guest=debian-13
+    check_contains "$(engine_vagrant_box_pin)" "cloud-image/debian-13 " "the box and version come from the Vagrantfile"
+)
+
 # --- engine_alive ---------------------------------------------------------
 
 alive() { rc=0; engine_alive "$ID" || rc=$?; echo "$rc"; }

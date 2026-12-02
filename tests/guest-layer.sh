@@ -10,7 +10,9 @@ check() {
     checks=$((checks + 1))
     if ! eval "$2"; then failed=$((failed + 1)); echo "FAIL: $1" >&2; fi
 }
-unset GITHUB_EVENT_NAME GITHUB_REF TOOL_OBJECT_PUBLISH FLTH_GUEST LAYER_SCRUB_ROOT
+unset GITHUB_EVENT_NAME GITHUB_REF TOOL_OBJECT_PUBLISH FLTH_GUEST LAYER_SCRUB_ROOT FLTH_LAYER_DIR
+# The job's own folder.
+export RUNNER_TEMP="$tmp"
 
 # A qemu-img that records a layer's backing file in its first line.
 cat > "$tmp/qemu-img" <<'STUB'
@@ -28,23 +30,24 @@ case "$cmd" in
     check) ! grep -q corrupt "$last" ;;
 esac
 STUB
-for step in boot setup scrub down; do
+for step in boot setup scrub down disk; do
     cat > "$tmp/$step" <<STUB
 #!/usr/bin/env bash
 echo $step >> "$tmp/steps"
 [ "\${FAIL_STEP:-}" != $step ] || exit 1
-[ $step != boot ] || printf '%s\n' "\$1" > "$tmp/image"
-[ $step != setup ] || echo installed >> "\$(cat "$tmp/image")"
+[ $step != boot ] || echo "backing box" > "$tmp/machine.img"
+[ $step != setup ] || echo installed >> "$tmp/machine.img"
+[ $step != disk ] || echo "$tmp/machine.img"
 STUB
 done
-chmod +x "$tmp"/qemu-img "$tmp"/boot "$tmp"/setup "$tmp"/scrub "$tmp"/down
-export QEMU_IMG="$tmp/qemu-img" LAYER_BOOT="$tmp/boot" LAYER_SETUP="$tmp/setup" LAYER_SCRUB="$tmp/scrub" LAYER_DOWN="$tmp/down"
+chmod +x "$tmp"/qemu-img "$tmp"/boot "$tmp"/setup "$tmp"/scrub "$tmp"/down "$tmp"/disk
+export QEMU_IMG="$tmp/qemu-img" LAYER_BOOT="$tmp/boot" LAYER_SETUP="$tmp/setup" LAYER_SCRUB="$tmp/scrub" LAYER_DOWN="$tmp/down" LAYER_DISK="$tmp/disk"
 layer() { "$here/scripts/guest-layer.sh" "$@"; }
 
 # The key.
 echo 'apt-get install x' > "$tmp/setup.sh"
 printf 'mtools\ne2fsprogs\n' > "$tmp/packages"
-key() { FLTH_LAYER_WEEK="${week:-2026-W49}" layer key "${box_name:-debian-12}" "${box_version:-1}" "${kernel:-stock}" "$tmp/setup.sh" "$tmp/packages"; }
+key() { FLTH_LAYER_WEEK="${week:-2026-W49}" layer key "${box_name:-debian-12}" "${box_version:-1}" "${kernel:-stock}" "${disk:-32G}" "$tmp/setup.sh" "$tmp/packages"; }
 # shellcheck disable=SC2034  # first and scrub are read inside check's eval
 first="$(key)"
 check "a key is a SHA-256" '[ "${#first}" = 64 ]'
@@ -54,31 +57,34 @@ check "order, comments and blanks of the list change nothing" '[ "$(key)" = "$fi
 check "another box" '[ "$(box_name=debian-13 key)" != "$first" ]'
 check "another box version" '[ "$(box_version=2 key)" != "$first" ]'
 check "another kernel" '[ "$(kernel=6.18 key)" != "$first" ]'
+check "another disk size" '[ "$(disk=64G key)" != "$first" ]'
 check "another week" '[ "$(week=2026-W50 key)" != "$first" ]'
 echo openssl >> "$tmp/packages"
 check "another package" '[ "$(key)" != "$first" ]'
 printf 'mtools\ne2fsprogs\n' > "$tmp/packages"
 echo true >> "$tmp/setup.sh"
 check "another setup script" '[ "$(key)" != "$first" ]'
-check "no setup script is an error" '! layer key b 1 k "$tmp/none" "$tmp/packages" 2>/dev/null'
+check "no setup script is an error" '! layer key b 1 k 32G "$tmp/none" "$tmp/packages" 2>/dev/null'
 
-# Building: main only.
+# Building: into the job's own folder, or on a push to main.
 echo box > "$tmp/box.img"
 k="$(key)" root="$tmp/layers"
 build() { layer build "$root" "$k" "$tmp/box.img" 2>"$tmp/err"; }
-check "no build without the publish switch" '! build && [ ! -e "$root" ]'
-export TOOL_OBJECT_PUBLISH=1
-check "no build for a pull request" '! GITHUB_EVENT_NAME=pull_request build && [ ! -e "$root" ]'
-check "no build off main" '! GITHUB_REF=refs/heads/topic build && [ ! -e "$root" ]'
+for event in "" pull_request workflow_dispatch; do
+    check "outside the job's folder, no build ($event)" '! RUNNER_TEMP= TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=$event GITHUB_REF=refs/heads/main build && [ ! -e "$root" ]'
+done
+check "nor without a ref" '! RUNNER_TEMP= TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push build && [ ! -e "$root" ]'
+check "a push to main may build anywhere" 'RUNNER_TEMP= TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main build'
+chmod -R u+w "${root:?}"; rm -rf "${root:?}"
 check "nothing built yet: the guest sets itself up" '! layer use "$root" "$k" "$tmp/box.img" >"$tmp/out" 2>"$tmp/err" && [ ! -s "$tmp/out" ] && grep -q "sets itself up" "$tmp/err"'
-for step in boot setup scrub down; do
+for step in boot setup scrub down disk; do
     check "a failing $step keeps nothing" '! FAIL_STEP=$step build && [ -z "$(ls -A "$root")" ]'
 done
 : > "$tmp/steps"
 check "a failing setup still shuts the guest down" '! FAIL_STEP=setup build && grep -qx down "$tmp/steps"'
 : > "$tmp/steps"
-check "a build of main" 'GITHUB_REF=refs/heads/main build'
-check "boot, setup, scrub, shut down, in that order" '[ "$(tr "\n" " " < "$tmp/steps")" = "boot setup scrub down " ]'
+check "a pull request builds a throwaway layer in its own folder" 'GITHUB_EVENT_NAME=pull_request build'
+check "boot, setup, scrub, shut down, in that order" '[ "$(tr "\n" " " < "$tmp/steps")" = "boot setup scrub down disk " ]'
 check "the layer and its seal, nothing else" '[ "$(ls "$root/$k" | tr "\n" " ")" = "layer.qcow2 seal " ] && [ "$(ls -A "$root")" = "$k" ]'
 check "use names the layer" '[ "$(layer use "$root" "$k" "$tmp/box.img")" = "$root/$k/layer.qcow2" ]'
 : > "$tmp/steps"
@@ -111,6 +117,20 @@ awk -v s="$sum" '{ $3 = s; print }' "$tmp/good/seal" > "$root/$k/seal"
 check "qemu-img check fails" 'skipped "" "qemu-img check"'
 check "a refused layer is replaced by the next build of main" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
 
+restore
+check "a root others can write is not used" 'chmod o+w "$root" && skipped "" "this job can write it"'
+chmod o-w "$root"
+check "nor a writable root that is not the job's own" '! RUNNER_TEMP= layer use "$root" "$k" "$tmp/box.img" >/dev/null 2>&1'
+restore; mv "$root/$k/layer.qcow2" "$tmp/elsewhere.qcow2"; ln -s "$tmp/elsewhere.qcow2" "$root/$k/layer.qcow2"
+check "a layer that is a link" 'skipped "" "is a link"'
+chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/$k"
+check "an empty folder with the key's name does not block a build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
+
+mkdir -p "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt"
+echo b > "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt/box.img"
+check "the box image is found where Vagrant keeps it" '[ "$(VAGRANT_HOME="$tmp/vh" layer box-image cloud-image/debian-12 1)" = "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt/box.img" ]'
+check "a box not downloaded has none" '! VAGRANT_HOME="$tmp/vh" layer box-image cloud-image/debian-12 2 2>/dev/null'
+
 # A build that died leaves only its temporary directory, which stops nobody.
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/.building-$k.dead"
 check "after a dead build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
@@ -121,7 +141,9 @@ scrub="$here/vagrant/guest/layer-scrub.sh"
 check "the scrub refuses to run outside a guest" '! "$scrub" 2>"$tmp/err" && grep -q "nothing was touched" "$tmp/err"'
 g="$tmp/guest"
 mkdir -p "$g"/etc/ssh "$g"/home/vagrant/.ssh "$g"/var/lib/dbus "$g"/var/lib/systemd "$g"/var/lib/apt/lists \
-    "$g"/var/cache/apt/archives "$g"/var/log/journal/x "$g"/tmp "$g"/var/tmp "$g"/root
+    "$g"/var/cache/apt/archives "$g"/var/log/journal/x "$g"/tmp "$g"/var/tmp "$g"/root \
+    "$g"/var/lib/cloud/instances/i
+echo data > "$g/var/log/cloud-init.log"
 echo 'ssh-rsa AAAA vagrant insecure public key' > "$g/home/vagrant/.ssh/authorized_keys"
 echo id > "$g/etc/machine-id"
 echo log > "$g/var/log/syslog"
@@ -133,6 +155,7 @@ echo 'ssh-ed25519 BBBB someone@host' >> "$g/home/vagrant/.ssh/authorized_keys"
 check "a key that is not the box's stops it, before anything goes" '! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null && [ -s "$g/etc/machine-id" ] && [ -e "$g/tmp/t" ]'
 echo 'ssh-rsa AAAA vagrant insecure public key' > "$g/home/vagrant/.ssh/authorized_keys"
 check "the scrub" 'LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null'
+check "cloud-init instance data gone" '[ ! -e "$g/var/lib/cloud/instances" ] && [ ! -e "$g/var/log/cloud-init.log" ]'
 check "machine id emptied" '[ -f "$g/etc/machine-id" ] && [ ! -s "$g/etc/machine-id" ]'
 check "logs emptied" '[ -f "$g/var/log/syslog" ] && [ ! -s "$g/var/log/syslog" ]'
 check "identity, caches, histories and scratch gone" '[ -z "$(cd "$g" && ls var/lib/dbus/machine-id var/lib/systemd/random-seed etc/ssh/ssh_host_rsa_key var/cache/apt/archives/a.deb var/lib/apt/lists/l var/log/journal/x/j tmp/t var/tmp/t root/.bash_history home/vagrant/.bash_history 2>/dev/null)" ]'

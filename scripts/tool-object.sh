@@ -371,6 +371,9 @@ object_publish() {
     report "$name" "${key:0:12}" "published" "$(bytes_of "$dir")"
 }
 
+# Sourced (scripts/guest-layer.sh shares the checks), it only defines.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
 case "${1:-}" in
     key) [ "$#" = 2 ] || die "usage: key <recipe>"; object_key "$2" ;;
     get) [ "$#" = 3 ] || die "usage: get <recipe> <dest>"; object_get "$2" "$3" ;;

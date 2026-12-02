@@ -1528,27 +1528,36 @@ damaged; whoever can write an object can seal what they like. So:
   its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
   covers.
 
-## The prepared guest layer (not wired into a run yet)
+## The prepared guest layer (off unless one is there)
 
-`scripts/guest-layer.sh` keeps what a guest's setup installs as a qcow2 over the box image, so
-that a run need not install it again. Nothing calls it yet: a run still sets its guest up itself.
+A **layer** is a qcow2 over the box image holding what a setup script installs, so a new
+machine starts with it installed. A machine uses one only when both of these are set and
+the layer for them passes every check; otherwise it is made over the box, as before.
 
-- `key <box> <box-version> <kernel> <setup> <packages>`: the box, kernel, architecture, setup
-  script, package list and ISO week. A new week is a new key, which takes security updates.
-- `build <root> <key> <box-image>`: from a build of main only. Boots over the box, runs the setup,
-  runs `vagrant/guest/layer-scrub.sh`, shuts down, compacts, seals. The four steps are commands
-  the caller gives (`LAYER_BOOT`, `LAYER_SETUP`, `LAYER_SCRUB`, `LAYER_DOWN`). The building boot
-  sets `FLTH_VM_LAYER_BUILD=1`, so that no new SSH key is written into the disk.
-- `use <root> <key> <box-image>`: prints the layer's path, or says why it was refused and fails.
-  The caller then boots from the box as before.
+- `FLTH_LAYER_DIR`: the folder of layers.
+- `FLTH_LAYER_SETUP`: the script the layer is built from (`FLTH_LAYER_PACKAGES`: an
+  optional package list, part of the key). It runs as root in a guest of its own with no
+  `/repo` or `/share`. Your `[setup] script` still runs on every join, as before.
 
-`FLTH_VM_LAYER=<path>` makes the Linux and macOS providers create the machine's image over the
-layer (`image_path`): box, layer, machine image, disposable overlay. Nothing is copied.
+`scripts/layer-build.sh`, run from the consumer, builds it: boot a new machine over the box,
+run the setup, scrub (machine id, SSH host keys, cloud-init's instance data, random seed,
+apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
+hosts only, and not with a run profile. The box must already be downloaded.
 
-Still needed before a run can use it: the four step commands; calling `use` before `vm up`;
-recording the layer's key beside the machine and destroying the machine when it changes; and one
-real boot. The layer's backing file is the box image's absolute path, so a layer restored on
-another runner is used only if the box is at the same path.
+- **Key:** box and version, disk size, architecture, setup, scrub script, package list and
+  ISO week, so security updates arrive weekly.
+- **Chain:** box, layer, machine image, disposable overlay. Nothing of the layer is copied.
+- **Changed key:** the next boot destroys the machine made over the old layer (or over a
+  layer that is gone) and makes it again.
+- **Path:** the layer names the box image by absolute path; on a host that keeps the box
+  elsewhere it is refused and the box is used.
+- **Trust comes from who may write**, as for tool objects: the folder must be unwritable to
+  the job, or the job's own under `RUNNER_TEMP`. A build writes only to such a folder, or on
+  a push to main with `TOOL_OBJECT_PUBLISH=1`. A layer on a workstation, in a folder you can
+  write that is not under `RUNNER_TEMP`, is therefore not used.
+
+Nothing publishes or shares a layer yet. CI builds a throwaway one and boots from it
+(`tests/smoke-layer/run.sh`). Whether GPL tools may be in a published layer is undecided.
 
 ## Relation to fs-windows-test-harness
 

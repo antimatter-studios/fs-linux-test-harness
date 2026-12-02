@@ -30,7 +30,12 @@ done
 
 # Identity: each guest booted from the layer makes its own.
 : > "${root:?}/etc/machine-id"
+# The seed is saved again when its service stops at shutdown, so it is stopped first.
+[ "$live" = 0 ] || systemctl stop systemd-random-seed.service
 rm -f "${root:?}/var/lib/dbus/machine-id" "${root:?}/var/lib/systemd/random-seed"
+# cloud-init's record of the instance that built the layer, and what it was given.
+rm -rf "${root:?}"/var/lib/cloud/instance "${root:?}"/var/lib/cloud/instances "${root:?}"/var/lib/cloud/data
+rm -f "${root:?}"/var/log/cloud-init.log "${root:?}"/var/log/cloud-init-output.log
 rm -f "${root:?}"/etc/ssh/ssh_host_*
 mkdir -p "${root:?}/etc/systemd/system/multi-user.target.wants"
 cat > "${root:?}/etc/systemd/system/flth-host-keys.service" <<'UNIT'

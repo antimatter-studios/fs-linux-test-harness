@@ -337,6 +337,62 @@ engine_box_failure() {
     fi
 }
 
+# A PREPARED GUEST LAYER (scripts/guest-layer.sh). Off unless FLTH_LAYER_DIR and
+# FLTH_LAYER_SETUP are both set; Linux only (the macOS box boots a kernel from beside the
+# box), and not with a run profile, which prepares a disk of its own.
+ENGINE_VAGRANT_LAYER_KEY=''
+engine_vagrant_layer_record() { printf '%s/layer\n' "$FLTH_MACHINE_DIR"; }
+
+# Sets FLTH_VM_LAYER and ENGINE_VAGRANT_LAYER_KEY, or leaves both empty: no layer is not an
+# error.
+engine_vagrant_find_layer() {
+    local pin box version image key layer tool="$FLTH_HARNESS/scripts/guest-layer.sh"
+    export FLTH_VM_LAYER=''
+    ENGINE_VAGRANT_LAYER_KEY=''
+    [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
+    [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
+    [ "$(uname -s)" = Linux ] || return 0
+    pin="$(engine_vagrant_box_pin)" || return 0
+    box="${pin% *}"
+    version="${pin#* }"
+    image="$(bash "$tool" box-image "$box" "$version")" || return 0
+    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP" "${FLTH_LAYER_PACKAGES:-/dev/null}")" || return 0
+    layer="$(bash "$tool" use "$FLTH_LAYER_DIR" "$key" "$image")" || return 0
+    FLTH_VM_LAYER="$layer"
+    ENGINE_VAGRANT_LAYER_KEY="$key"
+}
+
+# "<box> <version>" the Vagrantfile pins for the configured guest on Linux.
+engine_vagrant_box_pin() {
+    local pin
+    pin="$(sed -n "s|^ *\"$CFG_vm_guest\" => \[\"\(cloud-image[^\"]*\)\", \"\([^\"]*\)\"\].*|\1 \2|p" "$ENGINE_VAGRANT_DIR/Vagrantfile" | sed -n 1p)"
+    [ -n "$pin" ] && printf '%s\n' "$pin"
+}
+
+# A machine's disk is made over one image for good, so a machine made over another layer
+# than the one wanted now (or over none) is destroyed and made again.
+engine_vagrant_apply_layer() {
+    local record had='' state
+    record="$(engine_vagrant_layer_record)"
+    engine_vagrant_find_layer
+    [ ! -f "$record" ] || had="$(cat "$record")"
+    [ -n "$had$ENGINE_VAGRANT_LAYER_KEY" ] || return 0
+    state="$(engine_state)" || return
+    if [ "$state" != absent ] && [ "$had" != "$ENGINE_VAGRANT_LAYER_KEY" ]; then
+        [ "$state" = stopped ] || { echo "vm: the guest layer changed, but the machine is not stopped (state: $state)" >&2; return 1; }
+        echo "[vm] the guest layer changed: destroying the machine made over the old one" >&2
+        engine_destroy || return
+        state=absent
+    fi
+    [ "$state" = absent ] || return 0
+    if [ -n "$ENGINE_VAGRANT_LAYER_KEY" ]; then
+        printf '%s\n' "$ENGINE_VAGRANT_LAYER_KEY" > "$record"
+        echo "[vm] making the machine over the guest layer ${ENGINE_VAGRANT_LAYER_KEY:0:12}" >&2
+    else
+        rm -f "$record"
+    fi
+}
+
 # shellcheck disable=SC2120
 engine_up() {
     if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
@@ -344,6 +400,7 @@ engine_up() {
         engine_vagrant_boot
         return
     fi
+    engine_vagrant_apply_layer || return
     engine_vagrant_prepare_disk_tmp || return
     engine_vagrant_boot "${1:-}"
 }
@@ -534,6 +591,7 @@ engine_destroy() {
     # The disk that authorized this key has gone; a fresh box starts with its own.
     rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key
     engine_vagrant_forget_attached
+    rm -f "$(engine_vagrant_layer_record)"
     engine_forget_kernel
 }
 
