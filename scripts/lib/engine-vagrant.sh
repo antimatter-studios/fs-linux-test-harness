@@ -117,6 +117,27 @@ engine_vagrant_retrying() {
 # absence is not conclusive of anything finer — stopped, never created,
 # or a process table that could not be read — so that question still
 # goes to Vagrant, and an answer Vagrant cannot give is `unknown`.
+# vagrant-qemu calls a machine running while kill(0) reaches the pid in its
+# qemu.pid, and kill(0) reaches a zombie: a QEMU killed abruptly that nothing has
+# reaped yet. QEMU daemonizes, so it waits on whatever reaps orphans, and on a CI
+# runner that can be a long time. When the process table has no QEMU of ours
+# and that pid is a zombie, the VM has stopped: the pid file goes (vagrant-qemu's
+# own stop removes it too), so Vagrant agrees and the next `up` boots. Succeeds
+# only then; any other answer, or none, leaves the disagreement as it is.
+engine_vagrant_clear_zombie() {
+    local id pid_file pid stat
+    id="$(cat "$VAGRANT_DOTFILE_PATH/machines/default/qemu/id" 2>/dev/null)" || return 1
+    case "$id" in '' | */* | .*) return 1 ;; esac
+    pid_file="${VAGRANT_HOME:-$HOME/.vagrant.d}/tmp/vagrant-qemu/$id/qemu.pid"
+    pid="$(cat "$pid_file" 2>/dev/null)" || return 1
+    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+    stat="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 1
+    case "$stat" in
+        Z*) rm -f "$pid_file" ;;
+        *) return 1 ;;
+    esac
+}
+
 engine_state() {
     local out state rc=0
     engine_alive "$(engine_identity)" || rc=$?
@@ -130,7 +151,16 @@ engine_state() {
         # Vagrant saying `running` while the process table, read
         # successfully, shows no such process is a disagreement, not an
         # answer.
-        running) [ "$rc" -eq 1 ] && echo unknown || echo running ;;
+        # A zombie is the one exception: see engine_vagrant_clear_zombie.
+        running)
+            if [ "$rc" -ne 1 ]; then
+                echo running
+            elif engine_vagrant_clear_zombie; then
+                echo stopped
+            else
+                echo unknown
+            fi
+            ;;
         not_created) echo absent ;;
         # Both providers say `stopped`: the macOS fork's driver, in every
         # published version (0.5.0 to 0.6.0), has only running, stopped
