@@ -175,7 +175,7 @@ class Any
     return @set[name.to_s] if @set.key?(name.to_s)
     @kids[name] ||= Any.new
   end
-  def respond_to_missing?(*) = true
+  def respond_to_missing?(*); true; end
   def provider(name)
     yield(@qemu ||= Any.new) if name == "qemu"
   end

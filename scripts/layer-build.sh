@@ -34,7 +34,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-step_boot() { engine_up --persist; }
+# A boot that fails says what the guest printed, before the machine is destroyed.
+step_boot() {
+    engine_up --persist && return 0
+    echo "layer-build: the boot failed; the end of the guest's console:" >&2
+    tail -n 120 "$(engine_console_log)" 2>/dev/null | tr -d '\r' | sed 's/^/[console] /' >&2
+    return 1
+}
 step_setup() {
     local payload
     payload="$(base64 < "$setup")" || return

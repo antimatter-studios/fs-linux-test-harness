@@ -91,6 +91,7 @@ engine_prepare
 engine_vagrant_prepare_disk_tmp() { :; }
 : > "$STUBDIR/log"
 engine_state() { echo absent; }
+# shellcheck disable=SC2119  # no argument: an ordinary boot
 engine_up > "$SANDBOX/out" 2>&1
 check_contains "$(grep '^vagrant up' "$STUBDIR/log")" "layer=$layer build= " "the next machine is made over the layer"
 check_eq "$(cat "$(engine_vagrant_layer_record)")" "$(basename "$(dirname "$layer")")" "and records its key"
