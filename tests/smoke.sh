@@ -403,11 +403,34 @@ step "overlay: what the guest deletes goes back to the host (#105)"
 # fill a small runner: more, in total, than the guest has free is written here, a
 # chunk at a time. Stops at the first chunk the overlay kept, because on a host
 # short of disk carrying on is the very failure this checks for.
+#
+# Nearly all of the guest's free space is reserved first: fallocate marks the
+# blocks used and writes none of them, so "more than the guest has free" is about
+# 1.5 GiB and not the 14 GiB of the whole disk, which every run wrote to the host.
+# /var/cache is the consumer's and on the guest's own disk, so the reservation
+# outlives the call that makes it.
+overlay_reserve=/var/cache/flth-smoke-reserve
+overlay_leave=1024
+# What the steps above left unwritten reaches the overlay before it is first measured, so
+# that it is not counted as the reservation's.
+"$VM" run sync 2>/dev/null || bad "sync in the guest failed before the overlay was measured"
+overlay_unreserved="$(overlay_mib)"
+guest_free="$("$VM" run 'df -m --output=avail / | tail -n 1' 2>/dev/null | tr -d ' ')"
+if [ "${guest_free:-0}" -gt "$overlay_leave" ]; then
+    "$VM" run "fallocate -l $((guest_free - overlay_leave))M $overlay_reserve && sync" 2>/dev/null ||
+        bad "reserving $((guest_free - overlay_leave)) MiB of the guest's disk failed"
+fi
 overlay_before="$(overlay_mib)"
+check_true '[ $((${overlay_before:-9999} - ${overlay_unreserved:-0})) -lt 64 ]' \
+    "reserving the guest's free space wrote none of it: $overlay_unreserved to $overlay_before MiB" \
+    "reserving the guest's free space grew the overlay from $overlay_unreserved to $overlay_before MiB"
 check_true '[ -n "$overlay_before" ]' "QEMU's monitor measures the overlay: $overlay_before MiB" "QEMU's monitor did not give the overlay's size"
 # Bound each write's guest page cache while still writing more than free space.
 overlay_chunk=512
-overlay_limit=512
+# How much the overlay may grow and still count as given back. Real runs that wrote and
+# deleted 14 GiB left it 5 MiB larger on Debian 12 and 32 to 61 MiB on Debian 13; one that
+# kept this check's 1.5 GiB would be about 1 GiB larger at the least.
+overlay_limit=128
 guest_free="$("$VM" run 'df -m --output=avail / | tail -n 1' 2>/dev/null | tr -d ' ')"
 overlay_written=0
 overlay_after="${overlay_before:-0}"
@@ -433,9 +456,13 @@ echo "  (wrote and deleted $overlay_written MiB, of $guest_free MiB free; the ov
 check_true '[ $((overlay_after - ${overlay_before:-0})) -lt "$overlay_limit" ]' \
     "the overlay gave back what the guest deleted" \
     "the overlay kept what the guest deleted: $overlay_before MiB grew to $overlay_after MiB after $overlay_written MiB written and deleted"
-check_true '[ "$overlay_written" -gt "${guest_free:-0}" ]' \
+check_true '[ "${guest_free:-0}" -gt 0 ] && [ "$overlay_written" -gt "$guest_free" ]' \
     "and more was written than the guest has free" \
-    "only $overlay_written MiB of the guest's $guest_free MiB free was written"
+    "only $overlay_written MiB of the guest's ${guest_free:-unknown} MiB free was written"
+check_true '[ "${guest_free:-9999}" -le $((overlay_leave + 64)) ]' \
+    "with no more than the $overlay_leave MiB left free" \
+    "${guest_free:-unknown} MiB was free, not $overlay_leave: this run wrote all of that to the host's disk"
+"$VM" run "rm -f $overlay_reserve" 2>/dev/null || bad "the reservation could not be removed"
 
 step "direct I/O: a file on either share opens with O_DIRECT (#26)"
 # Some image tools open their image with O_DIRECT (xfs_repair among them,
