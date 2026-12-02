@@ -9,7 +9,13 @@ set -uo pipefail
 new_sandbox
 
 tool="$REPO/scripts/tool-object.sh"
-unset GITHUB_EVENT_NAME GITHUB_REF TOOL_OBJECT_PUBLISH TOOL_OBJECT_MOUNT_COMMAND
+unset GITHUB_EVENT_NAME GITHUB_REF TOOL_OBJECT_PUBLISH TOOL_OBJECT_MOUNT_COMMAND TOOL_OBJECT_WEEK
+# The job's own folder, and a stand-in for a read-only mount of root's files.
+export RUNNER_TEMP="${SANDBOX:?}"
+TOOL_OBJECT_OWNER="$(id -u)"
+export TOOL_OBJECT_OWNER TOOL_OBJECT_MOUNTINFO="${SANDBOX:?}/mountinfo"
+mounts_are() { printf '1 0 8:1 / / rw,relatime - ext4 d rw\n2 1 8:2 / %s %s,nosuid - ext4 d ro\n' "$(cd "$SANDBOX/mounts" && pwd -P)" "$1" > "$TOOL_OBJECT_MOUNTINFO"; }
+publish() { TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main bash "$tool" publish "${1:-$recipe}" 2>&1; }
 export TOOL_OBJECT_OS=debian-13 TOOL_OBJECT_ARCH=x86_64
 export TOOL_OBJECT_MOUNTS="${SANDBOX:?}/mounts" TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
 mkdir -p "$TOOL_OBJECT_MOUNTS"
@@ -19,6 +25,7 @@ cat > "$SANDBOX/r/tool.sh" <<'R'
 # tool-object: name stub
 # tool-object: version stub 1.0
 # tool-object: file list.txt
+# tool-object: env BUILDS
 echo ran >> "${BUILDS:?}"
 mkdir -p "$1/bin" && printf '#!/bin/sh\necho tool\n' > "$1/bin/tool" && chmod +x "$1/bin/tool"
 ln -s tool "$1/bin/alias"
@@ -52,21 +59,28 @@ out="$(get "$SANDBOX/d1")"
 check_contains "$out" "built by running the recipe, wrote" "with no object the recipe runs, and says so"
 check_eq "$("$SANDBOX/d1/bin/alias")" tool "and the tools work"
 
-bash "$tool" put "$recipe" "$SANDBOX/d1" >/dev/null 2>&1
-check_eq "$?" 1 "nothing is published without TOOL_OBJECT_PUBLISH"
-out="$(TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=pull_request bash "$tool" put "$recipe" "$SANDBOX/d1" 2>&1)"
-check_contains "$out" "pull request" "a pull request never publishes"
-out="$(TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/topic bash "$tool" put "$recipe" "$SANDBOX/d1" 2>&1)"
-check_contains "$out" "is not main" "nor does a branch"
-check_eq "$([ -e "$TOOL_OBJECT_CACHE/$base" ] && echo there || echo none)" none "and nothing was written for them"
-out="$(TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main bash "$tool" put "$recipe" "$SANDBOX/d1" 2>&1)"
-check_contains "$out" "published, wrote" "main publishes"
+refused() {
+    # refused <what> <said> <env...>: publishing is refused and nothing is written.
+    local what="$1" said="$2"
+    shift 2
+    out="$(env "$@" bash "$tool" publish "$recipe" 2>&1)"
+    check_contains "$out" "$said" "$what: not published"
+    check_eq "$([ -e "$TOOL_OBJECT_CACHE/$base" ] && echo there || echo none)" none "$what: nothing written"
+}
+refused "no switch" "TOOL_OBJECT_PUBLISH is not 1" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
+refused "nothing set" "not push" TOOL_OBJECT_PUBLISH=1
+refused "no ref" "not main" TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push
+for event in pull_request pull_request_target workflow_run issue_comment workflow_dispatch schedule; do
+    refused "$event" "not push" TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME="$event" GITHUB_REF=refs/heads/main
+done
+refused "a branch" "not main" TOOL_OBJECT_PUBLISH=1 GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/topic
+check_contains "$(publish)" "published, wrote" "a push to main publishes"
 check_eq "$(find "$TOOL_OBJECT_CACHE" -mindepth 1 -maxdepth 1)" "$TOOL_OBJECT_CACHE/$base" "leaving the object and no temporary name"
 seal="$(cat "$TOOL_OBJECT_CACHE/$base/seal")"
-printf 'other\n' > "$SANDBOX/d1/list.txt"
-out="$(TOOL_OBJECT_PUBLISH=1 bash "$tool" put "$recipe" "$SANDBOX/d1" 2>&1)"
-check_contains "$out" "already published, left as it is" "a key is never overwritten"
+check_contains "$(publish)" "already published, left as it is" "a key is never overwritten"
 check_eq "$(cat "$TOOL_OBJECT_CACHE/$base/seal")" "$seal" "and its seal is what it was"
+bash "$tool" put "$recipe" "$SANDBOX/d1" >/dev/null 2>&1
+check_eq "$?" 1 "a tree built earlier cannot be published"
 
 before="$(builds)"
 out="$(get "$SANDBOX/d2")"
@@ -88,63 +102,115 @@ fault() {
     cp "$keep/seal" "$keep/tree.tar" "$object/"
 }
 mv "$object/seal" "$SANDBOX/seal.aside"; fault half-written "did not finish"
-printf '1 %s x\n' "${base%?}z" > "$object/seal"; fault wrong-key "sealed for another key"
-printf '0 %s x\n' "$base" > "$object/seal"; fault old-format "format '0'"
-printf 'garbage' > "$object/tree.tar"; fault broken "does not unpack"
+printf '2 %s x y\n' "${base%?}z" > "$object/seal"; fault wrong-key "sealed for another key"
+printf '1 %s x\n' "$base" > "$object/seal"; fault old-format "format '1'"
+# reseal: the seal names the archive that is there, as a writer of the cache could make it.
+reseal() { awk -v a="$(hash_of "$object/tree.tar")" '{ $4 = a; print }' "$keep/seal" > "$object/seal"; }
+printf 'garbage' > "$object/tree.tar"; fault not-unpacked "archive is not the sealed one"
+printf 'garbage' > "$object/tree.tar"; reseal; fault broken "does not unpack"
 mkdir "$SANDBOX/evil" && tar -xf "$keep/tree.tar" -C "$SANDBOX/evil" && printf '#!/bin/sh\necho evil\n' > "$SANDBOX/evil/bin/tool"
-tar -cf "$object/tree.tar" -C "$SANDBOX/evil" .; fault tampered "not the sealed ones"
+tar -cf "$object/tree.tar" -C "$SANDBOX/evil" .; reseal; fault tampered "contents are not the sealed ones"
 cp "$SANDBOX/d2/bin/tool" "$SANDBOX/evil/bin/tool"; chmod a-x "$SANDBOX/evil/bin/tool"
-tar -cf "$object/tree.tar" -C "$SANDBOX/evil" .; fault mode-changed "not the sealed ones"
+tar -cf "$object/tree.tar" -C "$SANDBOX/evil" .; reseal; fault mode-changed "contents are not the sealed ones"
 
-# A mounted folder: used as it is, nothing written; refused when this job can write it.
+# A cache folder this job can write is trusted only as the job's own, under RUNNER_TEMP.
+check_contains "$(RUNNER_TEMP="$SANDBOX/r" get "$SANDBOX/t1")" "this job can write it" "a writable shared cache is not used"
+check_contains "$(RUNNER_TEMP='' get "$SANDBOX/t2")" "this job can write it" "nor any writable cache with no RUNNER_TEMP"
+chmod o+w "$TOOL_OBJECT_CACHE"
+check_contains "$(get "$SANDBOX/t3")" "this job can write it" "nor one others can write"
+chmod o-w "$TOOL_OBJECT_CACHE"
+
+# A mounted folder: used as it is, nothing written; only from a real read-only mount.
 mounted="$TOOL_OBJECT_MOUNTS/$base"
 mkdir -p "$mounted/tree" && tar -xf "$keep/tree.tar" -C "$mounted/tree"
 cp "$keep/seal" "$mounted/seal"
+chmod -R a-w "$mounted"
+mounts_are ro
+before="$(builds)"
 out="$(get "$SANDBOX/m1")"
-check_contains "$out" "this job can write to it" "a writable mount is not trusted"
-check_contains "$out" "restored from the cache" "and the cache answers instead"
-if [ "$(id -u)" != 0 ]; then
-    chmod -R a-w "$mounted"
-    before="$(builds)"
-    out="$(get "$SANDBOX/m2")"
-    check_contains "$out" "mounted from $mounted, wrote 0 bytes" "a read-only mount is used where it is"
-    check_eq "$([ -L "$SANDBOX/m2" ] && "$SANDBOX/m2/bin/alias"):$(builds)" "tool:$before" "through a link, with no build"
-    chmod -R u+w "$mounted"; echo x >> "$mounted/tree/list.txt"; chmod -R a-w "$mounted"
-    out="$(get "$SANDBOX/m3")"
-    check_contains "$out" "not the sealed ones" "a tampered mount is refused"
-    chmod -R u+w "$mounted"
-fi
+check_contains "$out" "mounted from $mounted, wrote 0 bytes" "a read-only mount is used where it is"
+check_eq "$([ -L "$SANDBOX/m1" ] && "$SANDBOX/m1/bin/alias"):$(builds)" "tool:$before" "through a link, with no build"
+distrusted() {
+    out="$(get "$SANDBOX/$1")"
+    check_contains "$out" "$2" "$1: the mount is refused"
+    check_contains "$out" "restored from the cache" "$1: and the cache answers"
+}
+mounts_are rw; distrusted rw-mount "not mounted read-only"
+mounts_are ro
+printf '3 2 8:3 / %s ro - tmpfs t ro\n' "$(cd "$mounted/tree" && pwd -P)/bin" >> "$TOOL_OBJECT_MOUNTINFO"
+distrusted nested "mounted inside it"
+mounts_are ro
+chmod u+w "$mounted/tree/list.txt"; distrusted writable-file "can be written"; chmod u-w "$mounted/tree/list.txt"
+TOOL_OBJECT_OWNER=$(($(id -u) + 1)) distrusted not-roots "not root's"
+TOOL_OBJECT_MOUNTINFO="$SANDBOX/none" distrusted no-mountinfo "cannot tell how it is mounted"
+chmod -R u+w "$mounted"; echo x >> "$mounted/tree/list.txt"; chmod -R a-w "$mounted"
+distrusted changed "not the sealed ones"
+chmod -R u+w "$mounted"
 mv "$mounted" "$SANDBOX/mounted.aside"
 
 # A mounted image, with the mounting stubbed.
 image="$TOOL_OBJECT_MOUNTS/$base.squashfs"
 printf 'image\n' > "$image"
-printf '1 %s %s\n' "$base" "$(hash_of "$image")" > "$TOOL_OBJECT_MOUNTS/$base.seal"
+printf '2 %s %s\n' "$base" "$(hash_of "$image")" > "$TOOL_OBJECT_MOUNTS/$base.seal"
 printf '#!/bin/sh\necho mounted > "$2/marker"\n' > "$SANDBOX/mounter" && chmod +x "$SANDBOX/mounter"
-out="$(TOOL_OBJECT_MOUNT_COMMAND="$SANDBOX/mounter" get "$SANDBOX/i1")"
-check_contains "$out" "mounted from $image, wrote 0 bytes" "an image is mounted"
-echo x >> "$image"
-out="$(TOOL_OBJECT_MOUNT_COMMAND="$SANDBOX/mounter" get "$SANDBOX/i2")"
-check_contains "$out" "not the sealed image" "a changed image is not mounted"
+export TOOL_OBJECT_MOUNT_COMMAND="$SANDBOX/mounter"
+distrusted writable-image "can be written"
+chmod a-w "$image" "$TOOL_OBJECT_MOUNTS/$base.seal"
+check_contains "$(get "$SANDBOX/i1")" "mounted from $image, wrote 0 bytes" "an image is mounted"
+chmod u+w "$image"; echo x >> "$image"; chmod u-w "$image"
+check_contains "$(get "$SANDBOX/i2")" "not the sealed image" "a changed image is not mounted"
+unset TOOL_OBJECT_MOUNT_COMMAND
+rm -f "${image:?}" "${TOOL_OBJECT_MOUNTS:?}/${base:?}.seal"
 
 # A publisher that died half way (its temporary directory), and a name holding no seal
 # (a copy cut short): neither stands in the way of the next publisher.
 export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache2"
 mkdir -p "$TOOL_OBJECT_CACHE/.publishing-$base.dead" "$TOOL_OBJECT_CACHE/$base"
 echo half > "$TOOL_OBJECT_CACHE/$base/tree.tar"
-out="$(TOOL_OBJECT_PUBLISH=1 bash "$tool" put "$recipe" "$SANDBOX/d2" 2>&1)"
+out="$(publish)"
 check_contains "$out" "published, wrote" "a dead publisher's leavings do not block the next"
 check_eq "$(find "$TOOL_OBJECT_CACHE/$base" -mindepth 1 | LC_ALL=C sort | sed 's|.*/||' | tr '\n' ' ')" "seal tree.tar " "and the object is whole, with nothing inside it but its two files"
 check_contains "$(get "$SANDBOX/d3")" "restored from the cache" "which the next reader restores"
 
 # Two publishers at once: one wins, both succeed, the object is whole.
 export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache3"
-for n in 1 2 3 4; do TOOL_OBJECT_PUBLISH=1 bash "$tool" put "$recipe" "$SANDBOX/d2" > "$SANDBOX/pub.$n" 2>&1 & done
+for n in 1 2 3 4; do publish > "$SANDBOX/pub.$n" & done
 failed=0
 for job in $(jobs -p); do wait "$job" || failed=$((failed + 1)); done
 check_eq "$failed" 0 "four publishers at once all succeed"
 check_eq "$(find "$TOOL_OBJECT_CACHE/$base" -mindepth 1 | LC_ALL=C sort | sed 's|.*/||' | tr '\n' ' ')" "seal tree.tar " "and leave one whole object"
 check_contains "$(get "$SANDBOX/d4")" "restored from the cache" "that restores"
+
+# An empty folder with the key's name is no object, and stands in nobody's way.
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache4"
+mkdir -p "$TOOL_OBJECT_CACHE/$base"
+check_contains "$(publish)" "published, wrote" "an empty folder does not block publishing"
+
+# What a tool may not hold: it is not published, and a cache that has it is not used.
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache5"
+unsafe() {
+    # unsafe <name> <said> <command the recipe ends with>
+    printf '# tool-object: name %s\nmkdir -p "$1/bin"; echo x > "$1/bin/t"\n%s\n' "$1" "$3" > "$SANDBOX/r/$1.sh"
+    out="$(publish "$SANDBOX/r/$1.sh")"
+    check_contains "$out" "$2" "$1: refused"
+    check_eq "$(find "$TOOL_OBJECT_CACHE" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" 0 "$1: nothing published"
+}
+unsafe link-out "leads outside" 'ln -s /etc/passwd "$1/out"'
+unsafe link-up "leads outside" 'ln -s . "$1/bin/here"; ln -s here/../.. "$1/bin/up"'
+unsafe setuid "setuid" 'chmod u+s "$1/bin/t"'
+unsafe fifo "pipe" 'mkfifo "$1/p"'
+
+# The job's settings do not reach a recipe; those it names do, and are in its key.
+printf '# tool-object: name env\necho "${RUSTUP_DIST_SERVER:-unset}" > "$1/v"\n' > "$SANDBOX/r/env.sh"
+RUSTUP_DIST_SERVER=evil bash "$tool" get "$SANDBOX/r/env.sh" "$SANDBOX/e1" >/dev/null 2>&1
+check_eq "$(cat "$SANDBOX/e1/v")" unset "an unnamed setting never reaches the recipe"
+printf '# tool-object: env RUSTUP_DIST_SERVER\n' >> "$SANDBOX/r/env.sh"
+check_eq "$([ "$(RUSTUP_DIST_SERVER=a key "$SANDBOX/r/env.sh")" != "$(RUSTUP_DIST_SERVER=b key "$SANDBOX/r/env.sh")" ] && echo differs)" differs "a named setting is in the key"
+printf '# tool-object: name w\n# tool-object: weekly\n' > "$SANDBOX/r/weekly.sh"
+check_eq "$([ "$(TOOL_OBJECT_WEEK=2026-W49 key "$SANDBOX/r/weekly.sh")" != "$(TOOL_OBJECT_WEEK=2026-W50 key "$SANDBOX/r/weekly.sh")" ] && echo differs)" differs "a weekly recipe has a new key each week"
+check_eq "$(grep -cx '# tool-object: weekly' "$REPO/recipes/guest-packages.sh")" 1 "the guest packages are weekly"
+check_eq "$(grep -cE 'want=[0-9a-f]{64}' "$REPO/recipes/rust-1.95.0.sh")" 3 "rustup-init's checksum is pinned for each host"
+export TOOL_OBJECT_CACHE="${SANDBOX:?}/cache"
 
 # A failing recipe leaves nothing; an existing destination is left alone.
 printf '# tool-object: name broken\necho half > "$1/f"; exit 3\n' > "$SANDBOX/r/broken.sh"

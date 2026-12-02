@@ -1473,7 +1473,8 @@ In a workflow, `actions/cache` carries the cache directory between runners:
 ```yaml
 - id: rust-key
   run: echo "key=$(bash ../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)" >> "$GITHUB_OUTPUT"
-- uses: actions/cache/restore@v4
+# Pin actions to exact commits: whoever can move a tag can run code beside the objects.
+- uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
   id: rust-object
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
@@ -1485,30 +1486,42 @@ In a workflow, `actions/cache` carries the cache directory between runners:
     bash ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
     echo "RUSTUP_HOME=$RUNNER_TEMP/rust/rustup" >> "$GITHUB_ENV"
     echo "$(echo "$RUNNER_TEMP"/rust/rustup/toolchains/1.95.0-*/bin)" >> "$GITHUB_PATH"
-# Only a push to main publishes; a pull request cannot.
+# Only a push to main publishes. `publish` builds the object itself.
 - name: Publish the Rust object
   if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
   env:
     TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
     TOOL_OBJECT_PUBLISH: '1'
-  run: bash ../fs-linux-test-harness/scripts/tool-object.sh put ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
-- uses: actions/cache/save@v4
+  run: bash ../fs-linux-test-harness/scripts/tool-object.sh publish ../fs-linux-test-harness/recipes/rust-1.95.0.sh
+- uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
   if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-object.outputs.cache-hit != 'true'
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
     key: tool-object-${{ steps.rust-key.outputs.key }}
 ```
 
+**The trust comes from who may write, not from the seal.** A seal shows that an object was
+damaged; whoever can write an object can seal what they like. So:
+
+- A mounted object is used only from a read-only mount (Linux), owned by root, with no
+  write bit anywhere in it and nothing mounted inside.
+- A cache folder is used only if the job cannot write it, or it is under `RUNNER_TEMP`,
+  the job's own and writable by nobody else. With `actions/cache`, the writers are those
+  GitHub lets save to that cache scope: anything a push to main runs can publish.
+
 - `get` takes the object from a read-only mount (`TOOL_OBJECT_MOUNTS`, default
   `/opt/tool-objects`; no server provides one yet), else from `TOOL_OBJECT_CACHE`, else runs
   the recipe, and says which and how many bytes it wrote. A restored object is written to
   the runner's disk: it saves the download and the installer's work, not that write.
-- `put` publishes only with `TOOL_OBJECT_PUBLISH=1`, and never for a pull request or a ref
-  other than main. It never overwrites a key.
-- An object with no seal, another key's seal, or contents that are not the sealed ones is
-  refused, and the recipe runs.
-- A recipe is `bash <recipe> <dest>` installing into `<dest>` only; its header
-  (`# tool-object: name|version|file`) names what else the key covers.
+- `publish` builds the object and publishes what it built. It needs `TOOL_OBJECT_PUBLISH=1`
+  and a push to `refs/heads/main`; any other event, or either unset, publishes nothing. It
+  never overwrites a key.
+- An object with no seal, another key's seal, an archive or contents that are not the sealed
+  ones, a setuid or setgid file, a pipe or device, or a link leading outside it is refused,
+  and the recipe runs.
+- A recipe is `bash <recipe> <dest>` installing into `<dest>` only, with a clean environment;
+  its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
+  covers.
 
 ## Relation to fs-windows-test-harness
 
