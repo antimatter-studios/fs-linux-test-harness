@@ -32,16 +32,18 @@ check_eq "$(profile_vm one exec 'cat /etc/flth-profile-flavor; sysctl -n fs.aio-
     "the first guest keeps its own persistent preparation and system setting"
 check_eq "$(profile_vm two exec 'cat /etc/flth-profile-flavor; sysctl -n fs.aio-max-nr' 2>/dev/null | paste -sd, -)" two,131072 \
     "the second guest keeps a different preparation and system setting"
-profile_suite='set -eu; test "$(cat /etc/flth-profile-flavor)" = "$(cat /repo/name)"; echo $$ > /share/ready; n=0; while [ ! -e /share/release ] && [ "$n" -lt 180 ]; do sleep 1; n=$((n + 1)); done; test -e /share/release'
+# Keep each guest command live until the host releases it. The second release
+# comes after the first guest stops, including any slow shutdown and cleanup.
+profile_suite='set -eu; test "$(cat /etc/flth-profile-flavor)" = "$(cat /repo/name)"; echo $$ > /share/ready; until [ -e /share/release ]; do sleep 1; done'
 profile_vm one session "$VM" exec "$profile_suite" > "$CONTENDER/profile-one.log" 2>&1 &
 profile_pid_one=$!
 profile_vm two session "$VM" exec "$profile_suite" > "$CONTENDER/profile-two.log" 2>&1 &
 profile_pid_two=$!
 profile_pids="$profile_pid_one $profile_pid_two"
-profile_tries=0
-until [ -s "$CONTENDER/profile-one/.vm-share/ready" ] && [ -s "$CONTENDER/profile-two/.vm-share/ready" ] || [ "$profile_tries" -ge 120 ]; do
+until [ -s "$CONTENDER/profile-one/.vm-share/ready" ] && [ -s "$CONTENDER/profile-two/.vm-share/ready" ]; do
+    kill -0 "$profile_pid_one" 2>/dev/null || break
+    kill -0 "$profile_pid_two" 2>/dev/null || break
     sleep 1
-    profile_tries=$((profile_tries + 1))
 done
 check_true '[ -s "$CONTENDER/profile-one/.vm-share/ready" ] && [ -s "$CONTENDER/profile-two/.vm-share/ready" ] && kill -0 "$profile_pid_one" && kill -0 "$profile_pid_two"' \
     "both profile suites execute at the same time" "the two profile suites did not overlap"
