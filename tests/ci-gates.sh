@@ -41,7 +41,7 @@ EXPECTED = {
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
-  "zfs-vm-disk-trial.yml" => {},
+  "zfs-vm-disk-trial.yml" => { "trial" => "linux-x64-kvm" },
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "ci-ok" => %w[jq], "release" => %w[gh jq] } }
@@ -65,11 +65,11 @@ files.each do |wf|
   workflow = YAML.load(text)
   jobs = workflow["jobs"]
   if wf == "zfs-vm-disk-trial.yml"
-    check jobs.keys == ["trial"] && jobs.dig("trial", "runs-on") == "ubuntu-24.04",
-          "#{wf}: the trial runs only on GitHub-hosted Ubuntu"
-    check workflow[true] == { "push" => { "branches" => ["trial/zfs-vm-disk"] }, "workflow_dispatch" => nil },
-          "#{wf}: only trial-branch pushes and manual dispatch trigger the trial"
-    next
+    check workflow[true] == { "push" => { "branches" => ["trial/zfs-vm-disk"] } },
+          "#{wf}: only a push to the trial branch publishes"
+    writers = jobs.select { |_, job| (job["permissions"] || {})["packages"] == "write" }.keys
+    check workflow["permissions"] == { "contents" => "read" } && writers == ["trial"],
+          "#{wf}: only the publishing job may write packages"
   end
   order = jobs.keys
   expected = EXPECTED[wf] || {}

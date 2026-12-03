@@ -27,8 +27,8 @@ trap 'printf "Trial failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COM
 trap 'fail "interrupted by SIGINT"' INT
 trap 'fail "interrupted by SIGTERM"' TERM
 
-[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] ||
-    fail "expected a GitHub-hosted runner, got ${RUNNER_ENVIRONMENT:-unset}"
+printf 'runner_environment=%s runner_name=%s\n' "${RUNNER_ENVIRONMENT:-unset}" "${RUNNER_NAME:-unset}" >&3
+out="${ZFS_DISK_OUT:?the workflow must name the directory the sealed disk is left in}"
 arch="$(uname -m)"
 [ "$arch" = x86_64 ] || fail "expected x86_64, got $arch"
 work="$(mktemp -d "$RUNNER_TEMP/zfs-disk.XXXXXXXX")"
@@ -92,8 +92,10 @@ fi
 printf 'host_write_scope=%s devices=%s\n' "$scope" "${devices:-unavailable}" >&3
 
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils zstd
-for tool in qemu-system-x86_64 qemu-img cloud-localds zstd ruby jq; do
+sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils \
+    ruby jq openssh-client e2fsprogs fdisk python3 curl
+export PATH="$PATH:/usr/sbin:/sbin"
+for tool in qemu-system-x86_64 qemu-img cloud-localds ruby jq ssh debugfs sfdisk python3 curl; do
     command -v "$tool" >/dev/null || fail "required command missing after host setup: $tool"
 done
 qemu-system-x86_64 --version | sed -n '1p' >&3
@@ -137,6 +139,8 @@ printf '%s\n' 'Guest bytes are writes to vda since boot, sampled before shutdown
 measure current.download curl --fail --silent --show-error --location \
     --retry 3 --max-time 300 --output "$work/plain.box" "$box_url"
 sha256sum "$work/plain.box" >&3
+printf '%s  %s\n' "${BOX_SHA256:?}" "$work/plain.box" | sha256sum --check --quiet ||
+    fail "the downloaded box is not the pinned one"
 mkdir "$work/box"
 measure current.extract tar -xf "$work/plain.box" -C "$work/box"
 plain_disk="$work/box/box.img"
@@ -255,9 +259,31 @@ fi
 cloud-init clean --logs --seed
 rm -f /etc/cloud/cloud.cfg.d/99_vagrant.cfg
 systemctl stop systemd-random-seed.service
+# Overwrite secrets in place first. A discard frees only whole disk clusters,
+# so removing a small file alone could leave its bytes on the disk.
+for secret in /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys* \
+    /var/lib/systemd/random-seed /var/lib/systemd/credential.secret /var/lib/dkms/mok.key; do
+    [ ! -f "$secret" ] || shred -n 0 -z "$secret"
+done
+sync
+rm -f /var/lib/dkms/mok.key /var/lib/dkms/mok.pub /var/lib/systemd/credential.secret
 rm -f /var/lib/systemd/random-seed /var/lib/dbus/machine-id /etc/hostid
 : > /etc/machine-id
 rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys*
+rm -f /root/.*_history /home/*/.*_history
+# Keep the rest of this boot's log in memory, so shutdown writes none to disk.
+mkdir -p /run/systemd/journald.conf.d
+printf '[Journal]\nStorage=volatile\n' > /run/systemd/journald.conf.d/zz-seal.conf
+systemctl restart systemd-journald
+for unit in rsyslog.service unattended-upgrades.service wtmpdb-update-boot.service; do
+    systemctl stop "$unit" 2>/dev/null || true
+done
+# Runtime masks last only until this poweroff.
+systemctl mask --runtime wtmpdb-update-boot.service systemd-update-utmp.service \
+    systemd-random-seed.service >/dev/null 2>&1 || true
+rm -rf /var/log/journal/* /var/lib/cloud/instances /var/lib/cloud/instance /var/lib/cloud/data
+find /var/log -type f -exec truncate -s 0 {} +
+rm -rf /var/lib/wtmpdb/*
 rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin /var/lib/apt/lists/* \
     /var/lib/dkms/zfs/*/build /tmp/* /var/tmp/* /var/lib/fs-linux-test-harness/boot-tmp/*
 sync
@@ -278,19 +304,77 @@ measure current.copy_boot_files copy_boot_files
 report_host_writes current.prep_to_sync "$prep_start" "$prep_before"
 report_guest_writes current.prep_to_sync
 build_id="$(guest cat /etc/machine-id)"
+# Licence material: every installed package with its source version, and the
+# licence texts of the two parts this disk adds to the plain box.
+mkdir -p "$out"
+ssh_guest bash -s <<'GUEST' |
+LC_ALL=C.UTF-8 dpkg-query -W -f='${db:Status-Status}\t${binary:Package}\t${Architecture}\t${Version}\t${source:Package}\t${source:Version}\n'
+GUEST
+    awk -F '\t' '$1 == "installed"' | cut -f2- > "$out/PACKAGES.tsv"
+[ "$(wc -l < "$out/PACKAGES.tsv")" -gt 200 ] || fail "the package list is too short"
+guest cat /usr/share/doc/zfs-dkms/copyright </dev/null > "$out/LICENSE.openzfs.txt"
+guest cat "/usr/share/doc/linux-image-$release/copyright" </dev/null > "$out/LICENSE.linux.txt"
+guest cat /usr/share/common-licenses/GPL-2 </dev/null > "$out/LICENSE.GPL-2.txt"
+grep -q 'COMMON DEVELOPMENT AND DISTRIBUTION LICENSE' "$out/LICENSE.openzfs.txt" ||
+    grep -qi 'CDDL' "$out/LICENSE.openzfs.txt" || fail "the OpenZFS licence text is missing"
+zfs_source="$(awk -F '\t' '$1 == "zfs-dkms" {print $4 "/" $5}' "$out/PACKAGES.tsv")"
+linux_source="$(awk -F '\t' -v p="linux-headers-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
+image_source="$(awk -F '\t' -v p="linux-image-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
+[ -n "$zfs_source" ] && [ -n "$linux_source" ] && [ -n "$image_source" ] || fail "a source version is missing from the package list"
+box_stamp="${box_version%%.*}"
+cat > "$out/SOURCES.md" <<SOURCES
+# Sources and licences of this disk
+
+This Debian 13 amd64 test VM disk is the Vagrant box cloud-image/debian-13
+$box_version (SHA-256 $BOX_SHA256), which the cloud-image project packaged
+from official Debian cloud images, with a kernel and OpenZFS from Debian added
+and the OpenZFS kernel module built from Debian's source by DKMS.
+
+| Part | Licence | Exact source |
+| --- | --- | --- |
+| Linux kernel image | GPL-2 (LICENSE.linux.txt, LICENSE.GPL-2.txt) | https://snapshot.debian.org/package/$image_source/ |
+| Linux kernel headers | GPL-2 (LICENSE.linux.txt, LICENSE.GPL-2.txt) | https://snapshot.debian.org/package/$linux_source/ |
+| OpenZFS tools and module | CDDL-1.0 and others (LICENSE.openzfs.txt) | https://snapshot.debian.org/package/$zfs_source/ |
+
+The kernel and OpenZFS packages came from
+https://snapshot.debian.org/archive/debian/20260915T000000Z/ (main contrib).
+The module is built by the zfs-dkms package's own source, also on this disk
+under /usr/src, with the recipe run-profiles/prepare-zfs.sh in
+https://github.com/antimatter-studios/fs-linux-test-harness.
+
+Debian's source and build configuration for the base image are in the Debian
+Cloud images project: https://salsa.debian.org/cloud-team/debian-cloud-images
+The box packaging: https://github.com/alchemy-solutions/vagrant-cloud-images
+Base image date: $box_stamp.
+
+PACKAGES.tsv lists every installed package: binary package, architecture,
+binary version, source package, source version. Find a package's source at
+https://snapshot.debian.org/package/<source-package>/<source-version>/ and
+download its .dsc file and every file that lists. Use the exact version,
+including any epoch such as 1:. Each package's own licence is on the disk in
+/usr/share/doc/<package>/copyright.
+SOURCES
 measure image.seal_and_poweroff seal_and_poweroff
 
-measure image.compact qemu-img convert -f qcow2 -O qcow2 "$work/build.qcow2" "$work/zfs.qcow2"
+measure image.compact qemu-img convert -f qcow2 -O qcow2 -c -o compression_type=zstd "$work/build.qcow2" "$work/zfs.qcow2"
 info="$(qemu-img info --output=json "$work/zfs.qcow2")"
 jq -e '.format == "qcow2" and (has("backing-filename") | not)' <<<"$info" >/dev/null ||
     fail "compaction did not produce standalone qcow2: $info"
 raw_bytes="$(jq -er '."virtual-size"' <<<"$info")"
 qcow2_bytes="$(stat -c %s "$work/zfs.qcow2")"
 printf 'image raw_bytes=%s qcow2_bytes=%s\n' "$raw_bytes" "$qcow2_bytes" >&3
-compressed_size() { zstd -q -3 -c "$work/zfs.qcow2" | wc -c; }
-start=$SECONDS
-zstd_bytes="$(compressed_size)"
-printf 'image.zstd zstd_bytes=%s seconds=%s\n' "$zstd_bytes" "$((SECONDS - start))" >&3
+measure image.raw_for_inspection qemu-img convert -f qcow2 -O raw "$work/zfs.qcow2" "$work/zfs.raw"
+inspect() {
+    local blob
+    blob="$(awk '{print $3}' "$work/build.known-hosts")"
+    python3 -I .github/zfs-vm-disk-inspect.py "$work/zfs.raw" "$build_id" \
+        "$(awk '{print $2}' "$work/build.key.pub")" "$blob" > "$work/scrub.txt"
+}
+inspect_status=0
+inspect || inspect_status=$?
+cat "$work/scrub.txt" >&3
+[ "$inspect_status" = 0 ] || fail "the sealed disk is not scrubbed"
+rm -f "$work/zfs.raw"
 sha256sum "$work/zfs.qcow2" > "$work/base.sha256"
 
 phase=verify
@@ -346,3 +430,20 @@ stop_verified_guest() {
 measure image.snapshot_poweroff stop_verified_guest
 sha256sum --check "$work/base.sha256"
 printf '%s\n' 'PASS: pinned kernel, ZFS module and tools, file-backed pool on the guest root filesystem, fresh SSH keys and machine identity, unchanged base SHA-256.' >&3
+
+# The exact bytes every check above ran on are what the next step publishes.
+python3 -I - "$work/zfs.qcow2" "$out" <<'CHUNKS'
+import hashlib, json, os, sys
+disk, out = sys.argv[1:]
+size, whole, chunks = 1 << 20, hashlib.sha256(), []
+with open(disk, "rb") as f:
+    while data := f.read(size):
+        whole.update(data)
+        chunks.append(hashlib.sha256(data).hexdigest())
+with open(os.path.join(out, "chunks.json"), "w") as f:
+    json.dump({"algorithm": "sha256", "chunk_bytes": size, "disk_bytes": os.path.getsize(disk),
+               "disk_sha256": whole.hexdigest(), "chunks": chunks}, f, indent=0)
+CHUNKS
+printf 'image.published_bytes sha256=%s\n' "$(jq -r .disk_sha256 "$out/chunks.json")" >&3
+cp "$work/scrub.txt" "$out/SCRUB.txt"
+mv "$work/zfs.qcow2" "$out/disk.qcow2"
