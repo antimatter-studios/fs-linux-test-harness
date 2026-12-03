@@ -57,7 +57,8 @@
 #                 virtiofsd stops answering fails, naming the tree and the
 #                 daemon (#289)
 #   kernel        a consumer whose setup installs a kernel is refused, naming
-#                 both kernels: the shared guest does not restart for it (#157)
+#                 both kernels: the shared guest does not restart for it (#157).
+#                 This and the run profiles boot Debian 12, so only its run has them
 #   test          a passing suite passes and the guest stays up; a CORRUPTED
 #                 one FAILS with a non-zero exit
 #   down/destroy  confirmed; no forwarder watcher is started for the guest,
@@ -1134,6 +1135,10 @@ tree_vm destroy
 check_eq "$?" 0 "the guest whose virtiofsd stopped answering is destroyed"
 rm -rf "$tree_root/tmp/flth-tree"
 
+# The kernel and run-profile steps boot Debian 12 whichever guest this run is for: the
+# kernel consumer pins no guest and the profiles pin debian-12. So the Debian 12 run
+# has them, and a run for another guest would only repeat them.
+if [ "$SMOKE_GUEST" = debian-12 ]; then
 step "kernel: a setup that installs a kernel is refused on the shared guest (#157)"
 # The shared guest does not restart for one consumer's setup, so its tests would run
 # on the guest's kernel while the join reported success. The oracle is the guest's
@@ -1146,8 +1151,7 @@ rc=$?
 echo "  (the boot and the setup took $(( $(date +%s) - t0 ))s)"
 check_true '[ "$rc" -ne 0 ]' "the join of a consumer whose setup installs a kernel fails (exit $rc)" "it joined as if its kernel ran"
 # Asked of that guest over its own SSH config, which the refusal does not stand in
-# front of. Not as the smoke consumer: this consumer pins no guest, so it joins the
-# default one, which is not the smoke consumer's on a debian-13 run.
+# front of.
 running_kernel="$(ssh -F "$(kernel_vm config | sed -n 's/^machine=//p')/ssh-config" \
     -o ControlPath=none -T default 'uname -r' 2>/dev/null </dev/null)"
 check_true '[ -n "$running_kernel" ]' "the guest answers uname -r" "the guest did not answer uname -r"
@@ -1166,6 +1170,7 @@ check_eq "$?" 0 "that guest is destroyed"
 
 # shellcheck source=tests/smoke-profiles/concurrent.sh
 . "$REPO/tests/smoke-profiles/concurrent.sh"
+fi # end of debian-12 only
 
 # shellcheck source=tests/smoke-shared/guest.sh
 . "$REPO/tests/smoke-shared/guest.sh"
