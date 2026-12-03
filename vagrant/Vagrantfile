@@ -314,6 +314,8 @@ Vagrant.configure("2") do |config|
   if disposable
     config.vm.provision "online-discard", type: "shell", run: "always",
                         path: "guest/online-discard.sh"
+    config.vm.provision "late-writeback", type: "shell", run: "always",
+                        path: "guest/late-writeback.sh"
   end
 
   if host == :macos_arm64
