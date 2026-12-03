@@ -886,8 +886,8 @@ step "short deadline: the guest takes logins until it powers off on time (#150)"
 # than five minutes away, sshd decides a login with it there, and logind's record
 # says when the poweroff is. The status of `up` is the setup's first login. A new
 # connection bypasses the harness's shared
-# one, which sshd has already let in. How long the guest stays up is timed from the
-# last call, whose start is the last re-arm: the rate limit is past by then.
+# one, which sshd has already let in. The guest clock bounds when logind can
+# have armed the timer, and the console confirms the guest actually powers off.
 # Boot: the deadline is set at boot, so a five-minute one needs a guest of its own.
 deadline_vm destroy >/dev/null 2>&1 || true
 deadline_vm up
@@ -918,22 +918,33 @@ deadline_vm run "echo \$(( \$(date +%s) - 30 )) > $rearm_stamp" >/dev/null 2>&1
 check_eq "$(poweroff_due)" "$due_moved" "and a call 30s after one leaves the poweroff where it was"
 due_before="$(poweroff_due)"
 sleep 65
-due_after="$(poweroff_due)"
-last_call=$(date +%s)
+read -r due_after due_rearmed due_observed <<< "$(deadline_vm run "
+    due=\$(sed -n 's/^USEC=//p' /run/systemd/shutdown/scheduled)
+    printf '%s %s %s\n' \"\$due\" \"\$(cat $rearm_stamp)\" \"\$(date +%s)\"
+" 2>/dev/null)"
 check_true '[ -n "$due_before" ] && [ -n "$due_after" ] && [ "$due_after" -gt "$due_before" ]' \
     "a call after the rate limit moves the poweroff in logind's record ($due_before to $due_after)" \
     "a call after the rate limit did not move the poweroff in logind's record ($due_before to $due_after)"
-idle=0
-while [ "$idle" -lt 480 ] && deadline_vm status >/dev/null 2>&1; do
-    sleep 5
-    idle=$(( $(date +%s) - last_call ))
-done
-check_true '! deadline_vm status >/dev/null 2>&1' "the guest stops by itself with nothing asking anything of it" "the guest was still up ${idle}s after its last call"
-check_true '[ "$idle" -ge 280 ] && [ "$idle" -le 420 ]' \
-    "it stops on time: ${idle}s after its last call, for a deadline of 300s" \
-    "it stopped ${idle}s after its last call, for a deadline of 300s"
-deadline_console="$(deadline_vm config | sed -n 's/^machine=//p')/console.log"
-check_contains "$(tail -n 40 "$deadline_console" 2>/dev/null)" "Power down" "and its console records a power-off"
+# The stamp is written before requesting the shutdown and the clock is read
+# after logind records it. Account for the whole seconds in both readings.
+if [[ "$due_after $due_rearmed $due_observed" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] &&
+    (( due_after >= (due_rearmed + 300) * 1000000 )) &&
+    (( due_after < (due_observed + 301) * 1000000 )); then
+    ok "logind schedules poweroff five minutes after the last re-arm"
+    deadline_console="$(deadline_vm config | sed -n 's/^machine=//p')/console.log"
+    # Poll for confirmed stop. Host scheduling can delay when it is observed.
+    # The smoke task's overall timeout handles a guest that never stops.
+    while :; do
+        case "$(deadline_vm status 2>&1)" in
+            *"not running (stopped)"* | *"not running (absent)"*) break ;;
+        esac
+        sleep 5
+    done
+    check_contains "$(tail -n 40 "$deadline_console" 2>/dev/null)" "Power down" \
+        "the guest stops on its own and records a power-off on its console"
+else
+    bad "logind did not schedule poweroff five minutes after the last re-arm (USEC=$due_after, guest clock=$due_rearmed to $due_observed)"
+fi
 deadline_vm down
 check_eq "$?" 0 "down clears up after a guest that powered itself off"
 deadline_vm destroy
