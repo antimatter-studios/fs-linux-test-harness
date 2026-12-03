@@ -669,25 +669,22 @@ names it in a [run profile](#run-profiles), which prepares and boots that
 kernel before any suite joins; that is the supported way to test on a kernel
 the box does not ship.
 
-**A boot that fails shows the guest's console.** The provider sends the
+**A failed boot keeps the guest's console.** The provider sends the
 guest's serial console, where its kernel and init write, to a socket
 nothing reads, so a boot that never answers SSH used to end with
 Vagrant's "Timed out while waiting for the machine to boot" and nothing
 else. QEMU now also logs that console to
 `machines/<project>/console.log`, afresh on every boot, on every host.
-When a boot attempt fails, `up` prints its last 60 lines to stderr
-before it retries or gives up, each labelled, so a CI log tells a kernel
-panic from a root that never mounted from a network that never came up.
-For a guest whose kernel could not mount its root, it reads:
+When a boot attempt fails, `up` saves its full console in the consumer's
+`tmp/logs/` directory, where CI can collect it. Each retry prints the
+attempt number, exit status, and saved log path on one line:
 
 ```text
-[vm] the guest's console, the last 60 lines of <FLTH_CACHE_DIR>/machines/<project>/console.log:
-[console] [    2.481193] Kernel panic - not syncing: VFS: Unable to mount root fs on unknown-block(0,0)
-[console] ...
-[vm] boot failed, retrying in 5s (attempt 1 of 3)...
+[vm] boot failed (attempt 1 of 3, exit 1), retrying in 5s; console: <consumer>/tmp/logs/vm-boot-attempt-1.abc123.log
 ```
 
-The file stays after a boot, failed or not, until the next one starts.
+If the last attempt also fails, `up` prints the last 60 lines of its
+console to stderr, each marked `[console]`.
 
 **A box that cannot be fetched is not a failed boot.** No VM started, so
 there is no console to read and the three attempts above do not apply.

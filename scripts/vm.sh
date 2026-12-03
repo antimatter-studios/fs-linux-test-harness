@@ -623,6 +623,20 @@ show_console() {
     tail -n "$lines" "$log" | tr -d '\r' | sed 's/^/[console] /' >&2
 }
 
+# A retry replaces the live console. Keep a complete copy in the consumer's
+# CI log directory, using a distinct name even across multiple boots.
+save_boot_console() {
+    local console="$1" attempt="$2" dir="$FLTH_ROOT/tmp/logs" archive
+    mkdir -p "$dir" || return
+    archive="$(mktemp "$dir/vm-boot-attempt-$attempt.XXXXXX")" || return
+    if cp "$console" "$archive" && mv "$archive" "$archive.log"; then
+        printf '%s\n' "$archive.log"
+    else
+        rm -f "$archive"
+        return 1
+    fi
+}
+
 # A LOST CONNECTION SAYS WHAT STOPPED THE GUEST (#105). ssh's own failures are
 # status 255, Vagrant's settings carry `LogLevel FATAL` so ssh prints nothing about
 # them, and the teardown that follows frees whatever could have told why. A guest
@@ -750,6 +764,7 @@ guest_call_held() {
 # naming the numbers.
 boot_engine() {
     local attempt=1 box_spent=0 box_wait="$BOX_RETRY_FIRST_WAIT" failure started up_rc
+    local console archive console_note
     while :; do
         if ! host_memory_check; then
             confirmed_stopped || true
@@ -780,13 +795,22 @@ boot_engine() {
             [ "$box_wait" -le "$BOX_RETRY_MAX_WAIT" ] || box_wait="$BOX_RETRY_MAX_WAIT"
             continue
         fi
+        console="$(engine_console_log)"
+        if [ ! -s "$console" ]; then
+            console_note="no console output"
+        elif archive="$(save_boot_console "$console" "$attempt")"; then
+            console_note="console: $archive"
+        else
+            console_note="could not archive console: $console"
+        fi
+        [ "$attempt" -lt "$BOOT_ATTEMPTS" ] ||
         show_console || true
         if [ "$attempt" -ge "$BOOT_ATTEMPTS" ]; then
             echo "vm: the VM would not boot after $BOOT_ATTEMPTS attempts." >&2
             confirmed_stopped || true
             exit 1
         fi
-        echo "[vm] boot failed, retrying in ${BOOT_RETRY_WAIT}s (attempt $attempt of $BOOT_ATTEMPTS)..." >&2
+        echo "[vm] boot failed (attempt $attempt of $BOOT_ATTEMPTS, exit $up_rc), retrying in ${BOOT_RETRY_WAIT}s; $console_note" >&2
         sleep "$BOOT_RETRY_WAIT" || return
         # A half-started machine holds what the next attempt needs.
         engine_down --force >/dev/null 2>&1 || true
