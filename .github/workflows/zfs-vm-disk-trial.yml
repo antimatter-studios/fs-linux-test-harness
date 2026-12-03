@@ -33,7 +33,10 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: write
+      packages: read
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      manifest_sha256: ${{ steps.build.outputs.manifest_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,20 +52,21 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         run: bash .github/zfs-vm-disk-publish.sh key "$RUNNER_TEMP/zfs-disk"
       - name: Check host, build, seal, inspect and smoke-test one disk
+        id: build
         if: steps.key.outputs.exists == 'false'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
           ZFS_DISK_OUT: ${{ runner.temp }}/zfs-disk
         run: bash .github/zfs-vm-disk-trial.sh
-      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+      - name: Hand off the verified layers
         if: steps.key.outputs.exists == 'false'
+        uses: actions/upload-artifact@v4
         with:
-          version: 1.2.3
-      - name: Publish the checked disk and read it back
-        if: steps.key.outputs.exists == 'false'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: bash .github/zfs-vm-disk-publish.sh push "$RUNNER_TEMP/zfs-disk"
+          name: zfs-vm-disk-verified
+          path: ${{ runner.temp }}/zfs-disk/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Save measurements
         if: always()
         uses: actions/upload-artifact@v4
@@ -70,8 +74,57 @@ jobs:
           name: zfs-vm-disk-report
           path: |
             ${{ runner.temp }}/zfs-vm-disk-report.txt
-            ${{ runner.temp }}/zfs-vm-disk-published.txt
             ${{ runner.temp }}/zfs-disk/SOURCES.md
             ${{ runner.temp }}/zfs-disk/PACKAGES.tsv
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish-gate:
+    needs: trial
+    if: needs.trial.outputs.manifest_sha256 != ''
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  publish:
+    needs: [trial, publish-gate]
+    if: needs.trial.outputs.manifest_sha256 != ''
+    runs-on: ${{ needs.publish-gate.outputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install inspection and registry tools on our runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils jq curl python3
+      - uses: actions/download-artifact@v4
+        with:
+          name: zfs-vm-disk-verified
+          path: ${{ runner.temp }}/zfs-disk-verified
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: 1.2.3
+      - name: Verify the handoff, publish it and read it back
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          DISK_KEY: ${{ needs.trial.outputs.key }}
+          LAYER_MANIFEST_SHA256: ${{ needs.trial.outputs.manifest_sha256 }}
+        run: bash .github/zfs-vm-disk-publish.sh push "$RUNNER_TEMP/zfs-disk-verified" "$DISK_KEY" "$LAYER_MANIFEST_SHA256"
+      - name: Save publication measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-vm-disk-publication
+          path: ${{ runner.temp }}/zfs-vm-disk-published.txt
           if-no-files-found: ignore
           retention-days: 7

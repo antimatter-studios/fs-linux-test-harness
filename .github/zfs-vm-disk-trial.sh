@@ -1,6 +1,21 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+inspect_disk() {
+    local scrub_report="$1" status=0
+    shift
+    python3 -I .github/zfs-vm-disk-inspect.py "$@" > "$scrub_report" || status=$?
+    cat "$scrub_report" || return
+    return "$status"
+}
+
+# The fixture suite exercises the same exit-status gate without a VM.
+if [ "${1:-}" = --inspect ]; then
+    shift
+    inspect_disk "$@"
+    exit
+fi
+
 report="${RUNNER_TEMP:?GitHub Actions must provide RUNNER_TEMP}/zfs-vm-disk-report.txt"
 work=
 pid=
@@ -93,11 +108,12 @@ printf 'host_write_scope=%s devices=%s\n' "$scope" "${devices:-unavailable}" >&3
 
 sudo apt-get update -qq
 sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils \
-    ruby jq openssh-client e2fsprogs fdisk python3 curl
+    ruby jq openssh-client e2fsprogs fdisk python3 curl util-linux
 export PATH="$PATH:/usr/sbin:/sbin"
-for tool in qemu-system-x86_64 qemu-img cloud-localds ruby jq ssh debugfs sfdisk python3 curl; do
+for tool in qemu-system-x86_64 qemu-img cloud-localds ruby jq ssh debugfs mke2fs e2fsck sfdisk fallocate python3 curl; do
     command -v "$tool" >/dev/null || fail "required command missing after host setup: $tool"
 done
+python3 -I .github/test-zfs-vm-disk.py
 qemu-system-x86_64 --version | sed -n '1p' >&3
 qemu-img --version | sed -n '1p' >&3
 
@@ -134,7 +150,7 @@ release="$(awk '$1 == "release" {print $2}' <<<"$profile")"
 [ -n "$release" ] || fail "missing x86_64 kernel release in run-profiles/zfs.toml"
 printf 'input_box=%s kernel=%s\n' "$box_url" "$release" >&3
 sha256sum run-profiles/prepare-zfs.sh >&3
-printf '%s\n' 'Guest bytes are writes to vda since boot, sampled before shutdown. Preparation ends at sync; its clean shutdown is measured with image sealing.' >&3
+printf '%s\n' 'Guest bytes are writes to vda. The seal sample excludes shutdown, which is included in host writes.' >&3
 
 measure current.download curl --fail --silent --show-error --location \
     --retry 3 --max-time 300 --output "$work/plain.box" "$box_url"
@@ -148,7 +164,8 @@ plain_disk="$work/box/box.img"
 box_bytes="$(stat -c %s "$work/plain.box")"
 plain_bytes="$(stat -c %s "$plain_disk")"
 printf 'current.input box_bytes=%s qcow2_bytes=%s\n' "$box_bytes" "$plain_bytes" >&3
-measure current.overlay qemu-img create -f qcow2 -F qcow2 -b "$plain_disk" "$work/build.qcow2" 10G
+# Match the ext4 block size so virtio discards can unmap even a single block.
+measure current.overlay qemu-img create -f qcow2 -o cluster_size=4096 -F qcow2 -b "$plain_disk" "$work/build.qcow2" 10G
 
 ssh_guest() {
     ssh -T -p 2222 -i "$work/$phase.key" -o BatchMode=yes -o IdentitiesOnly=yes \
@@ -156,11 +173,16 @@ ssh_guest() {
         -o "UserKnownHostsFile=$work/$phase.known-hosts" flth-trial@127.0.0.1 "$@"
 }
 guest() { ssh_guest sudo -n "$@"; }
-report_guest_writes() {
+guest_written() {
     local sectors
     sectors="$(ssh_guest "awk '{print \$7}' /sys/block/vda/stat")"
     [[ "$sectors" =~ ^[0-9]+$ ]] || fail "$phase guest vda sectors written was not a number: $sectors"
-    printf '%s guest_write_bytes=%s\n' "$1" "$((sectors * 512))" >&3
+    printf '%s\n' "$((sectors * 512))"
+}
+report_guest_writes() {
+    local bytes
+    bytes="$(guest_written)"
+    printf '%s guest_write_bytes=%s\n' "$1" "$bytes" >&3
 }
 
 await_cloud_init() {
@@ -184,6 +206,10 @@ await_cloud_init() {
 
 boot() {
     local disk="$1" snapshot="$2" attempt public_key
+    local -a destination=()
+    if [ "$phase" = build ]; then
+        destination=(-drive "file=$work/zfs.raw,if=virtio,format=raw,cache=writeback,discard=unmap")
+    fi
     ssh-keygen -q -t ed25519 -N '' -f "$work/$phase.key"
     public_key="$(cat "$work/$phase.key.pub")"
     cat > "$work/user-data" <<CLOUD
@@ -200,12 +226,16 @@ ssh_authorized_keys:
   - $public_key
 ssh_deletekeys: true
 ssh_genkeytypes: [ed25519]
+ssh_quiet_keygen: true
+ssh:
+  emit_keys_to_console: false
 CLOUD
     printf 'instance-id: flth-%s\nlocal-hostname: flth-trial\n' "$phase" > "$work/meta-data"
     cloud-localds "$work/$phase.seed" "$work/user-data" "$work/meta-data"
     qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 2G -smp 1 \
         -display none -monitor none -serial "file:$work/$phase.serial" \
         -drive "file=$disk,if=virtio,format=qcow2,cache=writeback,discard=unmap,snapshot=$snapshot" \
+        "${destination[@]}" \
         -drive "file=$work/$phase.seed,media=cdrom,format=raw,readonly=on" \
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 </dev/null &
     pid=$!
@@ -244,9 +274,12 @@ copy_boot_files() {
 }
 
 seal_and_poweroff() {
-    guest bash -s -- "$release" <<'GUEST'
+    local before result after copied extra
+    before="$(guest_written)"
+    result="$(guest bash -s -- "$release" <<'GUEST'
 set -Eeuo pipefail
 trap 'printf "Guest seal failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
+exec 3>&1 1>&2
 release="$1"
 printf 'GRUB_TOP_LEVEL="/boot/vmlinuz-%s"\nGRUB_DEFAULT=0\n' "$release" > /etc/default/grub.d/zz-flth-trial.cfg
 update-grub
@@ -256,21 +289,6 @@ if [[ "$first_kernel" != */vmlinuz-"$release" ]]; then
     exit 1
 fi
 
-cloud-init clean --logs --seed
-rm -f /etc/cloud/cloud.cfg.d/99_vagrant.cfg
-systemctl stop systemd-random-seed.service
-# Overwrite secrets in place first. A discard frees only whole disk clusters,
-# so removing a small file alone could leave its bytes on the disk.
-for secret in /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys* \
-    /var/lib/systemd/random-seed /var/lib/systemd/credential.secret /var/lib/dkms/mok.key; do
-    [ ! -f "$secret" ] || shred -n 0 -z "$secret"
-done
-sync
-rm -f /var/lib/dkms/mok.key /var/lib/dkms/mok.pub /var/lib/systemd/credential.secret
-rm -f /var/lib/systemd/random-seed /var/lib/dbus/machine-id /etc/hostid
-: > /etc/machine-id
-rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys*
-rm -f /root/.*_history /home/*/.*_history
 # Keep the rest of this boot's log in memory, so shutdown writes none to disk.
 mkdir -p /run/systemd/journald.conf.d
 printf '[Journal]\nStorage=volatile\n' > /run/systemd/journald.conf.d/zz-seal.conf
@@ -278,23 +296,82 @@ systemctl restart systemd-journald
 for unit in rsyslog.service unattended-upgrades.service wtmpdb-update-boot.service; do
     systemctl stop "$unit" 2>/dev/null || true
 done
+systemctl stop systemd-random-seed.service
 # Runtime masks last only until this poweroff.
 systemctl mask --runtime wtmpdb-update-boot.service systemd-update-utmp.service \
     systemd-random-seed.service >/dev/null 2>&1 || true
-rm -rf /var/log/journal/* /var/lib/cloud/instances /var/lib/cloud/instance /var/lib/cloud/data
+cloud-init clean --logs --seed
+rm -f /etc/cloud/cloud.cfg.d/99_vagrant.cfg
+rm -f /var/lib/dkms/mok.key /var/lib/dkms/mok.pub /var/lib/systemd/credential.secret
+rm -f /var/lib/systemd/random-seed /var/lib/dbus/machine-id /etc/hostid
+: > /etc/machine-id
+rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_keys*
+rm -f /root/.*_history /home/*/.*_history
+rm -rf /var/log/journal/* /var/lib/cloud
 find /var/log -type f -exec truncate -s 0 {} +
+find /var/lib/dkms -type d -name log -prune -exec rm -rf {} +
+swapoff -a
+rm -f /swap /swapfile /swapfile.[0-9]* /swap.img /var/swapfile /var/swap.img
+rm -rf /var/crash/* /var/lib/systemd/coredump/* /var/lib/apport/coredump/*
+rm -f /core /core.[0-9]* /vmcore /vmcore.*
 rm -rf /var/lib/wtmpdb/*
 rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin /var/lib/apt/lists/* \
     /var/lib/dkms/zfs/*/build /tmp/* /var/tmp/* /var/lib/fs-linux-test-harness/boot-tmp/*
 sync
-fstrim /
+
+# Copy live files to an initially sparse disk. Keeping filesystem/partition
+# identities and partition numbers preserves the existing GRUB menu and fstab.
+target="$(mktemp -d /run/flth-root.XXXXXXXX)"
+trap 'mountpoint -q "$target" && umount -R "$target"' EXIT
+test "$(findmnt -rn -o SOURCE -T /boot)" = /dev/vda1
+test "$(findmnt -rn -o SOURCE -T /boot/efi)" = /dev/vda15
+partid() { blkid -s PARTUUID -o value "/dev/vda$1"; }
+disk_id="$(lsblk -dnro PTUUID /dev/vda)"
+root_partid="$(partid 1)"
+bios_partid="$(partid 14)"
+efi_partid="$(partid 15)"
+root_sectors=$((($(blockdev --getsz /dev/vdb) - 33 - 262144) / 8 * 8))
+sfdisk /dev/vdb <<PARTITIONS
+label: gpt
+label-id: $disk_id
+first-lba: 2048
+/dev/vdb1 : start=262144, size=$root_sectors, type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, uuid=$root_partid
+/dev/vdb14 : start=2048, size=6144, type=21686148-6449-6E6F-744E-656564454649, uuid=$bios_partid
+/dev/vdb15 : start=8192, size=253952, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=$efi_partid
+PARTITIONS
+udevadm settle
+root_id="$(blkid -s UUID -o value /dev/vda1)"
+root_label="$(lsblk -nro LABEL /dev/vda1)"
+efi_id="$(blkid -s UUID -o value /dev/vda15)"
+efi_label="$(lsblk -nro LABEL /dev/vda15)"
+mkfs.ext4 -q -b 4096 -L "$root_label" -U "$root_id" /dev/vdb1
+mkfs.vfat -F 32 -n "${efi_label:-EFI}" -i "${efi_id//-/}" /dev/vdb15
+mount /dev/vdb1 "$target"
+tar --one-file-system --numeric-owner --xattrs --xattrs-include='*' --acls --sparse -C / -cpf - . |
+    tar --numeric-owner --xattrs --xattrs-include='*' --acls -C "$target" -xpf -
+mount /dev/vdb15 "$target/boot/efi"
+cp -R /boot/efi/. "$target/boot/efi/"
+grub-install --recheck --target=i386-pc --boot-directory="$target/boot" /dev/vdb
 sync
+fstrim --verbose "$target"
+umount -R "$target"
+trap - EXIT
+fresh_sha="$(sha256sum /dev/vdb | cut -d ' ' -f1)"
+printf '%s %s %s\n' "$(awk '{print $7}' /sys/block/vda/stat)" \
+    "$(awk '{print $7}' /sys/block/vdb/stat)" "$fresh_sha" >&3
 systemd-run --quiet --on-active=3s /usr/bin/systemctl poweroff
 GUEST
+)"
+    read -r after copied fresh_sha extra <<<"$result"
+    [[ "$after" =~ ^[0-9]+$ && "$copied" =~ ^[0-9]+$ && "$fresh_sha" =~ ^[a-f0-9]{64}$ && -z "$extra" ]] ||
+        fail "guest seal did not report disk writes and the fresh disk digest"
+    printf 'image.seal_before_shutdown guest_write_bytes=%s\n' "$((after * 512 - before))" >&3
+    printf 'image.fresh_disk guest_write_bytes=%s\n' "$((copied * 512))" >&3
     await_poweroff
 }
 
 phase=build
+truncate -s 10G "$work/zfs.raw"
 prep_start=$SECONDS
 prep_before="$(host_written)"
 measure current.boot boot "$work/build.qcow2" off
@@ -304,23 +381,31 @@ measure current.copy_boot_files copy_boot_files
 report_host_writes current.prep_to_sync "$prep_start" "$prep_before"
 report_guest_writes current.prep_to_sync
 build_id="$(guest cat /etc/machine-id)"
-# Licence material: every installed package with its source version, and the
-# licence texts of the two parts this disk adds to the plain box.
 mkdir -p "$out"
-ssh_guest bash -s <<'GUEST' |
-LC_ALL=C.UTF-8 dpkg-query -W -f='${db:Status-Status}\t${binary:Package}\t${Architecture}\t${Version}\t${source:Package}\t${source:Version}\n'
-GUEST
-    awk -F '\t' '$1 == "installed"' | cut -f2- > "$out/PACKAGES.tsv"
-[ "$(wc -l < "$out/PACKAGES.tsv")" -gt 200 ] || fail "the package list is too short"
-guest cat /usr/share/doc/zfs-dkms/copyright </dev/null > "$out/LICENSE.openzfs.txt"
-guest cat "/usr/share/doc/linux-image-$release/copyright" </dev/null > "$out/LICENSE.linux.txt"
-guest cat /usr/share/common-licenses/GPL-2 </dev/null > "$out/LICENSE.GPL-2.txt"
-grep -q 'COMMON DEVELOPMENT AND DISTRIBUTION LICENSE' "$out/LICENSE.openzfs.txt" ||
-    grep -qi 'CDDL' "$out/LICENSE.openzfs.txt" || fail "the OpenZFS licence text is missing"
+measure image.seal_and_poweroff seal_and_poweroff
+seal_raw() {
+    local before after
+    before="$(stat -c %b "$work/zfs.raw")"
+    python3 -I .github/zfs-vm-disk-inspect.py --seal "$work/zfs.raw" --fresh-sha256 "$fresh_sha" > "$work/seal.txt"
+    cat "$work/seal.txt" >&3
+    after="$(stat -c %b "$work/zfs.raw")"
+    printf 'image.offline_discard raw_allocated_bytes_before=%s raw_allocated_bytes_after=%s\n' \
+        "$((before * 512))" "$((after * 512))" >&3
+}
+measure image.offline_discard seal_raw
+outside_sha="$(sed -n 's/^seal outside_sha256=//p' "$work/seal.txt")"
+sealed_sha="$(sed -n 's/^seal sealed_sha256=//p' "$work/seal.txt")"
+builder_key="$(awk '{print $2}' "$work/build.key.pub")"
+inspect_disk "$work/scrub.txt" "$work/zfs.raw" "$build_id" "$builder_key" \
+    --known-hosts "$work/build.known-hosts" --outside-sha256 "$outside_sha" \
+    --sealed-sha256 "$sealed_sha" --metadata-dir "$out" --kernel-release "$release" >&3 ||
+    fail "the sealed disk is not scrubbed"
 zfs_source="$(awk -F '\t' '$1 == "zfs-dkms" {print $4 "/" $5}' "$out/PACKAGES.tsv")"
 linux_source="$(awk -F '\t' -v p="linux-headers-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
 image_source="$(awk -F '\t' -v p="linux-image-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
-[ -n "$zfs_source" ] && [ -n "$linux_source" ] && [ -n "$image_source" ] || fail "a source version is missing from the package list"
+if [[ -z "$zfs_source" || -z "$linux_source" || -z "$image_source" ]]; then
+    fail "a source version is missing from the package list"
+fi
 box_stamp="${box_version%%.*}"
 cat > "$out/SOURCES.md" <<SOURCES
 # Sources and licences of this disk
@@ -354,26 +439,15 @@ download its .dsc file and every file that lists. Use the exact version,
 including any epoch such as 1:. Each package's own licence is on the disk in
 /usr/share/doc/<package>/copyright.
 SOURCES
-measure image.seal_and_poweroff seal_and_poweroff
-
-measure image.compact qemu-img convert -f qcow2 -O qcow2 -c -o compression_type=zstd "$work/build.qcow2" "$work/zfs.qcow2"
+measure image.compact qemu-img convert -f raw -O qcow2 -S 4k -c -o compression_type=zstd "$work/zfs.raw" "$work/zfs.qcow2"
 info="$(qemu-img info --output=json "$work/zfs.qcow2")"
-jq -e '.format == "qcow2" and (has("backing-filename") | not)' <<<"$info" >/dev/null ||
-    fail "compaction did not produce standalone qcow2: $info"
-raw_bytes="$(jq -er '."virtual-size"' <<<"$info")"
+raw_bytes="$(stat -c %s "$work/zfs.raw")"
+jq -e --argjson bytes "$raw_bytes" \
+    '.format == "qcow2" and ."virtual-size" == $bytes and (has("backing-filename") | not)' <<<"$info" >/dev/null ||
+    fail "compaction did not produce a standalone qcow2 of the inspected size: $info"
 qcow2_bytes="$(stat -c %s "$work/zfs.qcow2")"
 printf 'image raw_bytes=%s qcow2_bytes=%s\n' "$raw_bytes" "$qcow2_bytes" >&3
-measure image.raw_for_inspection qemu-img convert -f qcow2 -O raw "$work/zfs.qcow2" "$work/zfs.raw"
-inspect() {
-    local blob
-    blob="$(awk '{print $3}' "$work/build.known-hosts")"
-    python3 -I .github/zfs-vm-disk-inspect.py "$work/zfs.raw" "$build_id" \
-        "$(awk '{print $2}' "$work/build.key.pub")" "$blob" > "$work/scrub.txt"
-}
-inspect_status=0
-inspect || inspect_status=$?
-cat "$work/scrub.txt" >&3
-[ "$inspect_status" = 0 ] || fail "the sealed disk is not scrubbed"
+measure image.compare qemu-img compare -f raw -F qcow2 "$work/zfs.raw" "$work/zfs.qcow2"
 rm -f "$work/zfs.raw"
 sha256sum "$work/zfs.qcow2" > "$work/base.sha256"
 
@@ -381,11 +455,12 @@ phase=verify
 measure image.snapshot_boot boot "$work/zfs.qcow2" on
 report_guest_writes image.snapshot_boot
 verify_guest() {
-    local prep_key verify_key actual_key scratch
-    prep_key="$(awk '{print $2, $3}' "$work/build.known-hosts")"
+    local verify_key reused actual_key scratch
     verify_key="$(awk '{print $2, $3}' "$work/verify.known-hosts")"
     [ -n "$verify_key" ] || fail "snapshot boot did not record an SSH host key"
-    [ "$prep_key" != "$verify_key" ] || fail "snapshot boot reused the builder SSH host key"
+    reused="$(awk 'NR == FNR { seen[$3] = 1; next } $3 in seen { reused = 1 } END { print reused + 0 }' \
+        "$work/build.known-hosts" "$work/verify.known-hosts")"
+    [ "$reused" = 0 ] || fail "snapshot boot reused a builder SSH host key"
     actual_key="$(ssh_guest "awk 'NF {print \$1, \$2}' ~/.ssh/authorized_keys")"
     [ "$actual_key" = "$(awk '{print $1, $2}' "$work/verify.key.pub")" ] ||
         fail "snapshot guest authorized_keys did not contain exactly the verification key"
@@ -431,19 +506,10 @@ measure image.snapshot_poweroff stop_verified_guest
 sha256sum --check "$work/base.sha256"
 printf '%s\n' 'PASS: pinned kernel, ZFS module and tools, file-backed pool on the guest root filesystem, fresh SSH keys and machine identity, unchanged base SHA-256.' >&3
 
-# The exact bytes every check above ran on are what the next step publishes.
-python3 -I - "$work/zfs.qcow2" "$out" <<'CHUNKS'
-import hashlib, json, os, sys
-disk, out = sys.argv[1:]
-size, whole, chunks = 1 << 20, hashlib.sha256(), []
-with open(disk, "rb") as f:
-    while data := f.read(size):
-        whole.update(data)
-        chunks.append(hashlib.sha256(data).hexdigest())
-with open(os.path.join(out, "chunks.json"), "w") as f:
-    json.dump({"algorithm": "sha256", "chunk_bytes": size, "disk_bytes": os.path.getsize(disk),
-               "disk_sha256": whole.hexdigest(), "chunks": chunks}, f, indent=0)
-CHUNKS
-printf 'image.published_bytes sha256=%s\n' "$(jq -r .disk_sha256 "$out/chunks.json")" >&3
+# Hand off only the verified disk and its exact, checked layer inventory.
+verified_sha="$(cut -d ' ' -f1 "$work/base.sha256")"
 cp "$work/scrub.txt" "$out/SCRUB.txt"
 mv "$work/zfs.qcow2" "$out/disk.qcow2"
+manifest_sha="$(python3 -I .github/zfs-vm-disk-bundle.py create "$out" "$verified_sha")"
+printf 'image.published_bytes sha256=%s\n' "$verified_sha" >&3
+printf 'manifest_sha256=%s\n' "$manifest_sha" >> "${GITHUB_OUTPUT:?}"

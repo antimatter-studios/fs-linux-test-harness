@@ -41,7 +41,7 @@ EXPECTED = {
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
-  "zfs-vm-disk-trial.yml" => { "trial" => "linux-x64-kvm" },
+  "zfs-vm-disk-trial.yml" => { "trial" => "linux-x64-kvm", "publish" => "linux-x64" },
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "ci-ok" => %w[jq], "release" => %w[gh jq] } }
@@ -68,8 +68,15 @@ files.each do |wf|
     check workflow[true] == { "push" => { "branches" => ["trial/zfs-vm-disk"] } },
           "#{wf}: only a push to the trial branch publishes"
     writers = jobs.select { |_, job| (job["permissions"] || {})["packages"] == "write" }.keys
-    check workflow["permissions"] == { "contents" => "read" } && writers == ["trial"],
+    check workflow["permissions"] == { "contents" => "read" } && writers == ["publish"],
           "#{wf}: only the publishing job may write packages"
+    check jobs.dig("trial", "permissions") == { "contents" => "read", "packages" => "read" },
+          "#{wf}: lookup and build have a read-only token"
+    publisher_steps = jobs.dig("publish", "steps") || []
+    check publisher_steps.any? { |s| s["uses"].to_s.start_with?("actions/download-artifact@") &&
+            s.dig("with", "name") == "zfs-vm-disk-verified" } &&
+          publisher_steps.none? { |s| s["run"].to_s.match?(/zfs-vm-disk-trial\.sh|prepare-zfs\.sh/) },
+          "#{wf}: the write job consumes the verified handoff and runs no build"
   end
   order = jobs.keys
   expected = EXPECTED[wf] || {}
