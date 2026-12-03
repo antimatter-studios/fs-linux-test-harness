@@ -159,9 +159,29 @@ report_guest_writes() {
     printf '%s guest_write_bytes=%s\n' "$1" "$((sectors * 512))" >&3
 }
 
+await_cloud_init() {
+    local result status=0
+    result="$(guest timeout 180 cloud-init status --wait --format json </dev/null)" || status=$?
+    case "$status" in
+        0 | 2) ;;
+        *)
+            printf '%s\n' "$result" >&3
+            fail "$phase cloud-init status failed (exit $status)"
+            ;;
+    esac
+    # Exit 2 means cloud-init completed with recoverable errors. Check that it
+    # actually finished and keep its diagnostic in the report for both boots.
+    printf '%s cloud-init exit=%s\n' "$phase" "$status" >&3
+    jq -c '{status, extended_status, errors, recoverable_errors}' <<<"$result" >&3 ||
+        fail "$phase cloud-init returned invalid status JSON"
+    jq -e '.status == "done" and .errors == []' <<<"$result" >/dev/null ||
+        fail "$phase cloud-init did not finish successfully"
+}
+
 boot() {
-    local disk="$1" snapshot="$2" attempt
+    local disk="$1" snapshot="$2" attempt public_key
     ssh-keygen -q -t ed25519 -N '' -f "$work/$phase.key"
+    public_key="$(cat "$work/$phase.key.pub")"
     cat > "$work/user-data" <<CLOUD
 #cloud-config
 users:
@@ -169,9 +189,11 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
     ssh_authorized_keys:
-      - $(cat "$work/$phase.key.pub")
+      - $public_key
 ssh_pwauth: false
-ssh_authorized_keys: []
+# Replace the box's inherited Vagrant key with the key for this boot.
+ssh_authorized_keys:
+  - $public_key
 ssh_deletekeys: true
 ssh_genkeytypes: [ed25519]
 CLOUD
@@ -186,7 +208,7 @@ CLOUD
     for ((attempt=0; attempt<150; attempt++)); do
         kill -0 "$pid" 2>/dev/null || fail "QEMU exited while booting $phase (pid $pid)"
         if ssh_guest true </dev/null 2>/dev/null; then
-            guest timeout 180 cloud-init status --wait </dev/null
+            await_cloud_init
             return
         fi
         sleep 2
