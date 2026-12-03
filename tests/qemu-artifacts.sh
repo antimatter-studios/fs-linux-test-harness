@@ -121,14 +121,29 @@ rm "$ARTIFACT_TEST/ps-fails"
 printf 'init\n' > "$ARTIFACT_TEST/processes"
 cat > "$ARTIFACT_TEST/bin/lsof" <<'STUB'
 #!/usr/bin/env bash
-echo 'cannot inspect open files' >&2
+for arg; do
+    [ "$arg" != -w ] || exit 1
+done
+echo "lsof: WARNING: can't stat() overlay file system /private/container/mount" >&2
 exit 1
 STUB
 chmod +x "$ARTIFACT_TEST/bin/lsof"
+engine_vagrant halt >/dev/null 2>"$SANDBOX/err"
+check_eq "$([ -e "$memory" ] && echo present || echo gone)" gone "unreadable mounts do not prevent reclaiming unused memory"
+
+# Ask the real lsof to inspect a missing path as well, so it reports an error
+# even with warnings disabled. The memory file itself is still there to protect.
+: > "$memory"
+cat > "$ARTIFACT_TEST/bin/lsof" <<'STUB'
+#!/usr/bin/env bash
+PATH="${PATH#"$ARTIFACT_TEST/bin:"}"
+exec lsof "$@" "$ARTIFACT_TEST/missing"
+STUB
 : > "$ARTIFACT_ANSWERS"
 engine_vagrant halt >/dev/null 2>"$SANDBOX/err"
 check_eq "$([ -e "$memory" ] && echo present || echo gone)" present "an open-file inspection error keeps the memory"
-check_contains "$(cat "$ARTIFACT_ANSWERS")" "cannot inspect open files" "the record keeps lsof's own error"
+check_contains "$(cat "$ARTIFACT_ANSWERS")" "status error on $ARTIFACT_TEST/missing" "the record keeps lsof's own error"
+check_contains "$(cat "$SANDBOX/err")" "QEMU artifacts kept: cannot inspect ${memory##*/}: lsof: status error" "cleanup reports the real lsof error"
 rm "$ARTIFACT_TEST/bin/lsof"
 engine_vagrant up >/dev/null 2>"$SANDBOX/err"
 check_eq "$([ -e "$memory" ] && echo present || echo gone)" gone "a later start retries cleanup after inspection recovers"
