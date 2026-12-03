@@ -118,6 +118,8 @@ evaluate linux-gnu aarch64 1 vagrant-qemu
 check_eq "$(field ok)" true "Linux aarch64 evaluates"
 check_eq "$(field config/vm.box)" "cloud-image/debian-12" "  box cloud-image/debian-12"
 check_eq "$(field config/vm.box_architecture)" arm64 "  arm64"
+check_eq "$(field config/vm.box_url)" "$REPO/vagrant/boxes/debian-12.json" \
+    "  Debian 12 uses the checked-in release catalog"
 check_eq "$(field config/$P.machine)" "virt,accel=kvm,highmem=on" "  KVM, virt machine"
 check_eq "$(field config/$P.cpu)" host "  host CPU"
 check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR"
@@ -173,6 +175,8 @@ check_eq "$(field config/vm.box)|$(field config/vm.box_version)" "cloud-image/de
 FLTH_VM_GUEST=debian-13 evaluate linux-gnu x86_64 1 vagrant-qemu
 check_eq "$(field config/vm.box)|$(field config/vm.box_version)" "cloud-image/debian-13|20260914.2601.0" \
     "a debian-13 guest boots the pinned Debian 13 box"
+check_eq "$(field config/vm.box_url)" "$REPO/vagrant/boxes/debian-13.json" \
+    "  Debian 13 uses the checked-in release catalog"
 FLTH_VM_GUEST=debian-13 evaluate linux-gnu aarch64 1 vagrant-qemu
 check_eq "$(field config/vm.box)|$(field config/vm.box_architecture)" "cloud-image/debian-13|arm64" \
     "  on an aarch64 host too"

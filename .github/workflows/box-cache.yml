@@ -64,10 +64,7 @@ jobs:
           key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: Fetch the pinned box
         if: steps.restore.outputs.cache-hit != 'true'
-        run: |
-          ver="$(sed -n "s/.*\"$FLTH_VM_GUEST\" => \[\"cloud-image\/$FLTH_VM_GUEST\", \"\([^\"]*\)\"\].*/\1/p" vagrant/Vagrantfile)"
-          [ -n "$ver" ] || { echo "no pinned box for $FLTH_VM_GUEST in vagrant/Vagrantfile" >&2; exit 1; }
-          vagrant box add "cloud-image/$FLTH_VM_GUEST" --box-version "$ver" --provider libvirt
+        run: scripts/ci-setup-linux.sh --add-box
       - name: Save the box cache
         if: steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4

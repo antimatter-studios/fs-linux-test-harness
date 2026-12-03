@@ -1,0 +1,26 @@
+{
+  "name": "cloud-image/debian-13",
+  "versions": [
+    {
+      "version": "20260914.2601.0",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://github.com/antimatter-studios/fs-linux-test-harness/releases/download/debian-vm-disks-20260914/debian-13-20260914.2601.0-libvirt-amd64.box",
+          "checksum_type": "sha256",
+          "checksum": "117e9bfd4cd330437379c5c2862c47a82cee11fd8a93150c7d9b6c6093a81ac0"
+        },
+        {
+          "name": "libvirt",
+          "architecture": "arm64",
+          "default_architecture": false,
+          "url": "https://github.com/antimatter-studios/fs-linux-test-harness/releases/download/debian-vm-disks-20260914/debian-13-20260914.2601.0-libvirt-arm64.box",
+          "checksum_type": "sha256",
+          "checksum": "354cec9cc582736a6091155e314c81a048ea9108af52ac4f7731c34ad4152d1a"
+        }
+      ]
+    }
+  ]
+}
