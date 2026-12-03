@@ -178,7 +178,7 @@ def fault_checks(layer, blocks):
 
 def run(phase):
     layer = os.environ["LAYER"]
-    blocks = os.environ["BLOCKS"].split(",")
+    blocks = Path(".github/workflows/registry-disk-trial.sha256").read_text().splitlines()
     path = f"/v2/{REPO}/blobs/{layer}"
     mirror = os.environ["MIRROR"] + path
     if phase == "cold":
