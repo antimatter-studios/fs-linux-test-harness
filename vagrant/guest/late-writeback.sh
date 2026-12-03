@@ -5,7 +5,7 @@
 # disposable boot.
 #
 # Linux writes a changed page out after 30 s, and commits its root filesystem
-# every 5 s (ext4) or 30 s (btrfs). Both serve a machine that may lose power and
+# every few seconds. Both serve a machine that may lose power and
 # wants its files back. A disposable guest's disk is thrown away with it, so a
 # scratch image a test writes and deletes seconds later is written to the host's
 # drive for nothing. With this, most of it is deleted before it is written.
