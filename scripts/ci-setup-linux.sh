@@ -188,13 +188,24 @@ done <<< "$ubuntu_sources"
 # (lib/apt.sh): a stalled mirror once held this group for 26 minutes,
 # printing nothing (#77). The attempt after a stall uses another Ubuntu
 # mirror, since a stall can outlast every fresh attempt on one (#200).
-flth_apt "the package index" update -qq
+#
+# A runner image that already has them reads no index: it is 23 s and a
+# hundred megabytes of a job for an install with nothing to do.
+qemu_installed() {
+    local package
+    for package in qemu-system-x86 qemu-utils; do
+        [ "$(dpkg-query -W -f '${db:Status-Abbrev}' "$package" 2>/dev/null)" = "ii " ] || return 1
+    done
+}
 # virtiofsd, which serves each run's tree to the guest (#222), is not the
 # distribution's: Ubuntu packages 1.10.0, which panics in setxattr on an
 # extended attribute name that is not UTF-8 (#274). The install-virtiofsd
 # action installs upstream's 1.14.0 before this runs, and the host check at the
 # end refuses anything older.
-flth_apt "QEMU" install -y -qq qemu-system-x86 qemu-utils
+if ! qemu_installed; then
+    flth_apt "the package index" update -qq
+    flth_apt "QEMU" install -y -qq qemu-system-x86 qemu-utils
+fi
 qemu-system-x86_64 --version | sed -n 1p   # not head: SIGPIPE under pipefail
 endgroup
 

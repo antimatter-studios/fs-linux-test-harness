@@ -66,6 +66,7 @@ printf '#!/usr/bin/env bash\nexec env "$@"\n' > "$SANDBOX/bin/sudo"
 printf '#!/usr/bin/env bash\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n' > "$SANDBOX/bin/uname"
 printf '#!/usr/bin/env bash\ncat >/dev/null\n' > "$SANDBOX/bin/gpg"
 printf '#!/usr/bin/env bash\necho amd64\n' > "$SANDBOX/bin/dpkg"
+printf '#!/usr/bin/env bash\n[ -n "${QEMU_INSTALLED:-}" ] || exit 1\nprintf "ii "\n' > "$SANDBOX/bin/dpkg-query"
 printf '#!/usr/bin/env bash\necho noble\n' > "$SANDBOX/bin/lsb_release"
 for cmd in curl qemu-system-x86_64; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/$cmd"
@@ -94,6 +95,13 @@ for host in archive.ubuntu.com apt.releases.hashicorp.com; do
     check_contains "$out" "Failed to fetch https://$host" "the failure identifies $host"
     check_lacks "$calls" "packages.microsoft.com" "setup never contacts the unrelated package source"
 done
+
+export QEMU_INSTALLED=1
+run_setup ""
+check_eq "$rc" 0 "a runner that already has QEMU is set up"
+check_eq "$calls" "update: apt.releases.hashicorp.com
+install: archive.ubuntu.com apt.releases.hashicorp.com" "without reading Ubuntu's package index, for which there is nothing to install"
+unset QEMU_INSTALLED
 
 rm "$APT_FIXTURE/sources.list.d/ubuntu.sources"
 run_setup ""
