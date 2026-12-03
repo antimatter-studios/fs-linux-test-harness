@@ -173,6 +173,25 @@ echo "command=\"x\" $boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
 check "the box's key with options before it" '! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null'
 echo "ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEA6NF8iallvQVp22WDkTkyrtvp9eWW6A8YVr+kz4TjGYe7gHzIw+niNltGEFHzD8+v1I2YJ6oXevct1YeS0o9HZyN1Q9qgCgzUFtdOKLv6IedplqoPkcmF0aYet2PkEDo3MlTBckFXPITAMzF8dJSIFo9D8HfdOV0IAdx4O7PtixWKn5y2hMNG0zQPyUecp4pzC6kivAIhyfHilFR61RGL+GPXQ2MWZWFYbAGjyiYJnAmCP3NOTd0jMZEnDkbUvxhMmBYSdETk1rRgm+R4LOzFUGaHqHDLKLX+FIPKcF96hrucXzcWyLbIbEgE98OHlnVYCzRdK8jlqm8tehUc9c9WhQ== another comment" > "$g/home/vagrant/.ssh/authorized_keys"
 echo "$boxkey" >> "$g/home/vagrant/.ssh/authorized_keys"
+# cloud-init's own line for root: the box's key, behind a command that refuses the login.
+refuses="no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command=\"echo 'Please login as the user \\\"debian\\\" rather than the user \\\"root\\\".';echo;sleep 10;exit 142\""
+rootkeys="$g/root/.ssh/authorized_keys"
+mkdir -p "$g/root/.ssh"
+refused() { ! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null && [ -e "$g/tmp/t" ]; }
+echo "$refuses ssh-ed25519 BBBB someone@host" > "$rootkeys"
+check "another key behind root's refusal" refused
+echo "${refuses/exit 142/exec sh} $boxkey" > "$rootkeys"
+check "the box's key behind another command" refused
+echo "${refuses/debian/\$(sh)} $boxkey" > "$rootkeys"
+check "the box's key behind a refusal that runs something" refused
+{ echo "$refuses $boxkey"; echo 'ssh-ed25519 BBBB someone@host'; } > "$rootkeys"
+check "another key after root's refusal" refused
+echo "$refuses $boxkey" > "$rootkeys"
+cp "$rootkeys" "$tmp/userkeys"; cp "$g/home/vagrant/.ssh/authorized_keys" "$tmp/vagrantkeys"
+cp "$tmp/userkeys" "$g/home/vagrant/.ssh/authorized_keys"
+check "root's refusal in a user's file" refused
+cp "$tmp/vagrantkeys" "$g/home/vagrant/.ssh/authorized_keys"
+# The whole scrub below runs with root's file as the box makes it.
 mkdir -p "$g/etc/iscsi"; echo hostid > "$g/etc/hostid"; echo 'InitiatorName=iqn.1993-08.org.debian:01:abc' > "$g/etc/iscsi/initiatorname.iscsi"
 check "the scrub" 'LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null'
 check "cloud-init instance data gone" '[ ! -e "$g/var/lib/cloud/instances" ] && [ ! -e "$g/var/log/cloud-init.log" ]'
