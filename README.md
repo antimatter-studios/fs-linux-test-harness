@@ -657,6 +657,13 @@ after a `sync` and 11 MiB three seconds later, having written and deleted 14336
 MiB by then. What a suite keeps is still on the host's disk, and a host with too little for it
 pauses the guest; `vm.sh` then says so (below).
 
+**What the guest writes waits in memory.** A disposable disk is thrown away, so
+the guest does not hurry to write to it (`vagrant/guest/late-writeback.sh`): a
+changed page is written out after 10 minutes instead of 30 s, its root commits
+every 10 minutes, and writing starts early when 30% of the available memory is
+changed pages. A file deleted before that never reaches the host's drive. `fsync`,
+`sync`, `O_SYNC` and `O_DIRECT` write at once, as before.
+
 Each consumer's setup script runs when it joins a boot, on that boot, and
 goes with it: after the guest stops, each consumer's setup runs again when
 it next joins. Install what every run needs in the setup script; put what

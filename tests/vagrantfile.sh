@@ -141,11 +141,14 @@ check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" \
     "  a disposable boot writes to an overlay QEMU discards, never to the machine's disk"
 check_contains "$(field config/vm.provision)" '"path":"guest/online-discard.sh"' \
     "  what the guest deletes goes back to the host: the drive takes its discards and the root sends them"
+check_contains "$(field config/vm.provision)" '"path":"guest/late-writeback.sh"' \
+    "  what the guest writes waits in memory, as its disk is thrown away"
 FLTH_VM_DISPOSABLE=0 evaluate linux-gnu aarch64 1 vagrant-qemu
 check_eq "$(field config/$P.extra_drive_args)" null "  a provisioning boot writes the disk itself"
 check_contains "$(field config/vm.provision)" '"path":"guest/disk-tmp.sh","args":["prepare"]' \
     "  and prepares disk-backed /tmp on the base disk"
 check_lacks "$(field config/vm.provision)" "online-discard" "  and its root sends no discards to a drive that ignores them"
+check_lacks "$(field config/vm.provision)" "late-writeback" "  and writes out as usual, as its disk is kept"
 
 evaluate linux-gnu aarch64 0 vagrant-qemu
 check_contains "$(field error)" "KVM is required" "Linux without usable /dev/kvm is refused, not emulated"
