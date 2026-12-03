@@ -90,16 +90,17 @@ rm -f "$FLTH_TEST_STUB/after_failed_up"
 
 # A boot that never answers SSH times out saying only that, so the
 # guest's console is the one account of why: a kernel panic, a root that
-# never mounted, a network that never came up (#61). Every failed attempt
-# shows its tail, labelled, on stderr where a CI log keeps it.
+# never mounted, a network that never came up (#61). The last attempt
+# shows its tail, labelled, on stderr.
 seq -f 'console line %g' 1 100 > "$FLTH_TEST_STUB/console"
 stub_state absent; echo 3 > "$FLTH_TEST_STUB/up_failures"; stub_reset_calls
 out="$(vm up 2>&1)"
+check_eq "$?" 1 "exhausting retries with a console still exits 1"
 check_contains "$out" "[console] console line 100" "a failed boot prints the guest's console, each line labelled"
 check_contains "$out" "[console] console line 41" "  its last 60 lines"
 check_lacks "$out" "console line 40" "  and no more"
 check_contains "$out" "$FLTH_TEST_STUB/console.log" "  naming the file it came from"
-check_eq "$(grep -c '^\[console\] console line 100$' <<<"$out")" 3 "  after every failed attempt, the last one included"
+check_eq "$(grep -c '^\[console\]' <<<"$out")" 60 "  once, for the last attempt"
 
 rm -f "$FLTH_TEST_STUB/console"
 stub_state absent; echo 1 > "$FLTH_TEST_STUB/up_failures"
