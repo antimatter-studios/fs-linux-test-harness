@@ -989,7 +989,7 @@ boots; build and test jobs apply to each call.
 | --- | ---: | ---: | ---: | ---: |
 | `high` | 8G | 8 | 8 | 8 |
 | `medium` | 4G | 2 | 2 | 2 |
-| `low` | 2G | 2 | 1 | 1 |
+| `low` | 1536M | 2 | 1 | 1 |
 
 A profile does not limit how many runs' trees the guest holds:
 `FLTH_SHARED_SLOTS` is 32 on every profile. A worktree's standing run keeps
@@ -1002,8 +1002,9 @@ little, so the guest keeps room for them.
 `low` stays the default on GitHub Actions, and a consumer does not enlarge the
 guest with `FLTH_SHARED_MEMORY` or `FLTH_SHARED_CPUS` to make its suite pass: a
 CI job's memory, guest included, is the runner's to limit, and a bigger guest
-moves the kill from the guest's kernel to the runner. A suite killed in a 2G
-guest is holding too much at once, and the fix is in the suite:
+moves the kill from the guest's kernel to the runner. The low guest limits
+the RAM QEMU can populate to 1536 MiB, including the guest's page cache and
+slab. If a suite runs out of memory, check what it holds at once:
 
 - **Run fewer things at once.** Leave `FLTH_TEST_JOBS` at the profile's 1, or
   set `[vm] test_jobs`, and give the job a longer timeout. It caps tests, not
@@ -1014,7 +1015,17 @@ guest is holding too much at once, and the fix is in the suite:
   into memory, or several at once, needs the sum of their sizes plus every
   mutated copy. Read the ranges a case needs, open one image at a time, and
   damage a sparse copy on disk (`/tmp` and `TMPDIR` in a run are on the
-  guest's disk) instead of a buffer.
+  guest's disk) instead of a buffer. For read-only ranges on virtiofs, read
+  the original in place when the tool supports it. A full guest-local copy
+  adds another file whose data can sit in cache.
+- **Use direct I/O where it matches the case.** For a guest-local image, an
+  aligned direct read avoids filling the guest's file cache. A buffered
+  loop device can cache both the backing image and the files mounted from
+  it. Use `losetup --direct-io=on` when the backing file supports it and
+  check `/sys/class/block/loopN/loop/dio` for the actual mode. On virtiofs,
+  bypassing the guest cache can still leave a host cache copy. Keep each
+  durability test's own flush, crash, or remount sequence when changing
+  its I/O path or dropping clean cache.
 - **Keep scratch on disk.** Build targets and caches belong under `/var/cache`
   or the run's `TMPDIR`, both disk-backed; `/dev/shm`, `/run` and any tmpfs
   mount are guest memory.

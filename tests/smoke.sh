@@ -104,9 +104,8 @@ export FLTH_CACHE_DIR="${FLTH_SMOKE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/f
 # The low profile, with the default 32 slots: a standing run and two sessions,
 # and later two standing runs and two suites, all fit (#264).
 export FLTH_RESOURCE_PROFILE=low FLTH_BUILD_JOBS=1
-unset FLTH_SHARED_SLOTS
-# Two profile guests run together below; leave room for both and their host.
-export FLTH_SHARED_MEMORY=1G FLTH_SHARED_CPUS=2 FLTH_SHARED_DISK=16G
+unset FLTH_SHARED_SLOTS FLTH_SHARED_MEMORY
+export FLTH_SHARED_CPUS=2 FLTH_SHARED_DISK=16G
 # Looks often enough to be seen here, with the limits as a consumer gets them.
 export FLTH_WATCHDOG_INTERVAL=5
 
@@ -258,6 +257,9 @@ check_eq "$rc" 0 "vm.sh up succeeds"
 boot_or_stop "$rc"
 echo "  (boot + setup took $(( $(date +%s) - t0 ))s)"
 check_eq "$(state)" running "the VM is running"
+guest_ram_kib="$("$VM" run "awk '/^MemTotal:/ {print \$2}' /proc/meminfo" 2>/dev/null)"
+check_true '[[ "$guest_ram_kib" =~ ^[0-9]+$ ]] && ((guest_ram_kib >= 1310720 && guest_ram_kib <= 1572864))' \
+    "the kernel sees the low profile's 1536 MiB less its reserved pages" "MemTotal reported '${guest_ram_kib:-nothing}' KiB"
 boot_tmp_type="$("$VM" run 'findmnt -N 1 -n -o FSTYPE -T /tmp' 2>/dev/null)"
 check_true '[ -n "$boot_tmp_type" ] && [ "$boot_tmp_type" != tmpfs ] && [ "$boot_tmp_type" != ramfs ]' \
     "the guest's boot namespace has disk-backed /tmp" "findmnt reported '${boot_tmp_type:-nothing}'"
@@ -996,6 +998,8 @@ check_eq "$?" 0 "the guest the watchdog ended is destroyed"
 fi # end of part core
 
 if part guests; then
+# Two profile guests run together below. Give each 1 GiB to leave room for the host.
+export FLTH_SHARED_MEMORY=1G
 step "watchdog: a guest that stops answering ends, and each session on it says why (#190)"
 # The oracle is QEMU's own monitor: `stop` pauses every vCPU, so the guest answers
 # nothing while its process lives on. Two sessions, each a run of its own, hold a

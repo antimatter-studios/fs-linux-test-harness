@@ -49,7 +49,7 @@ check_eq "$?" 0 "a suite that opted in boots"
 check_eq "$(cat "$FLTH_TEST_STUB/state")" running "the guest is up"
 check_eq "$([ -d "$MACHINE" ] && echo one)" one "on the one machine every consumer that opted in shares"
 check_eq "$([ -e "$FLTH_CACHE_DIR/machines/shared-one" ] && echo own)" "" "and not on a machine of its own"
-check_contains "$(two config)" "vm.memory=2G" "the shared machine's memory is its own, not a consumer's"
+check_contains "$(two config)" "vm.memory=1536M" "the shared machine's memory is its own, not a consumer's"
 check_contains "$(FLTH_SHARED_MEMORY=12G two config)" "vm.memory=12G" "and a host can change it"
 
 suite; A=$SUITE; suites="$suites $A"
