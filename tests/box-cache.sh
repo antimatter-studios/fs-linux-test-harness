@@ -28,6 +28,7 @@ fi
 check_contains "$wf" "branches: [main]" "the save runs on pushes to main"
 check_contains "$wf" "schedule:" "the save also runs on a schedule, so the entry is read before eviction"
 check_contains "$wf" "uses: actions/cache/restore@v4" "the save first looks for the entry it would write"
+check_contains "$wf" "lookup-only: true" "a cache hit does not download the box"
 check_contains "$wf" "uses: actions/cache/save@v4" "the save writes the entry with actions/cache/save"
 check_contains "$wf" "if: steps.restore.outputs.cache-hit != 'true'" "the save fetches and writes only on a miss"
 check_contains "$wf" "github.ref == 'refs/heads/main'" "the save writes only from main"

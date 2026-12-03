@@ -56,10 +56,11 @@ jobs:
       - name: KVM, QEMU and Vagrant
         id: vm-host
         run: scripts/ci-setup-linux.sh
-      - name: Restore the box cache
+      - name: Look up the box cache
         id: restore
         uses: actions/cache/restore@v4
         with:
+          lookup-only: true
           path: ~/.vagrant.d/boxes
           key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: Fetch the pinned box
