@@ -122,6 +122,13 @@ memory_backend =
 hotplug_args = ["-object", memory_backend, "-numa", "node,memdev=flth_mem"] + port_args +
                ["-qmp", "unix:#{qmp},server=on,wait=off"]
 
+# QEMU can punch holes in the Linux shared memfd without changing the
+# guest's RAM size. Its shared file discard uses Linux fallocate, which
+# the macOS build lacks, so only Linux guests report their free pages.
+if host != :macos_arm64
+  hotplug_args += ["-device", "virtio-balloon-pci,free-page-reporting=on"]
+end
+
 # THE GUEST'S SERIAL CONSOLE, KEPT IN A FILE (#61). The provider sends
 # it to a Unix socket nobody reads (`-chardev socket,id=ser0` and
 # `-serial chardev:ser0`, in the stock provider and the macOS fork alike),
