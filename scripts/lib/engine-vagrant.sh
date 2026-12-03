@@ -73,6 +73,10 @@ engine_vagrant_host_is_arm() {
 engine_vagrant() {
     (
         cd "$ENGINE_VAGRANT_DIR" || exit 1
+        export FLTH_VM_PUBLISHED_BASE=""
+        if [ -n "${FLTH_MACHINE_DIR:-}" ] && [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+            IFS= read -r FLTH_VM_PUBLISHED_BASE < "$FLTH_MACHINE_DIR/published-base" || exit 1
+        fi
         case "${1:-}" in
             up | halt | destroy)
                 # shellcheck disable=SC2153
@@ -335,6 +339,11 @@ engine_box_failure() {
 
 # shellcheck disable=SC2120
 engine_up() {
+    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+        [ "${1:-}" != --persist ] || return 1
+        engine_vagrant_boot
+        return
+    fi
     engine_vagrant_prepare_disk_tmp || return
     engine_vagrant_boot "${1:-}"
 }
@@ -416,6 +425,12 @@ engine_vagrant_boot() {
     export FLTH_VM_SSH_PORT="$port"
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
+    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+        local seed="$FLTH_MACHINE_DIR/nocloud-seed"
+        rm -rf "$seed" && mkdir -m 700 "$seed" || return 1
+        ssh-keygen -q -t ed25519 -N '' -C flth-boot -f "$seed/ssh-key" || return 1
+        python3 -I "$FLTH_HARNESS/scripts/nocloud-seed.py" "$seed" "$FLTH_VM_NAME" || return 1
+    fi
     # A new guest has no device attached, whatever an earlier one left on record.
     engine_vagrant_forget_attached
     # QEMU starts the log afresh, but a boot that fails before QEMU starts
@@ -502,6 +517,8 @@ engine_destroy() {
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
     engine_vagrant_retrying destroy -f >&2 || return
+    rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" &&
+        rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return
     # The disk that authorized this key has gone; a fresh box starts with its own.
     rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key

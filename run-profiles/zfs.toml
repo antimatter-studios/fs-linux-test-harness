@@ -6,3 +6,8 @@ setup_sha256 = "97203f6de716ae011b54f523e597b87469069dc81827769c7238a6402d083465
 
 [x86_64]
 release = "6.12.107+deb13-amd64"
+
+[aarch64]
+release = "6.12.107+deb13-arm64"
+setup = "prepare-zfs-arm64.sh"
+setup_sha256 = "ca03271a0fc520a0c5dcedac1599a75548c968385bc7dd6e2f82437993955b80"

@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Exercise the published disk path with an anonymous, file-backed OCI registry.
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+new_sandbox
+require_tool python3 "install Python 3" || finish zfs-disk
+
+harness="$SANDBOX/harness"
+export REGISTRY="$SANDBOX/registry"
+mkdir -p "$harness/vagrant/boxes" "$harness/vagrant/guest" "$harness/run-profiles" "$SANDBOX/bin" "$REGISTRY"
+ln -s "$REPO/scripts" "$harness/scripts"
+pin="$harness/run-profiles/zfs-disk.json"
+fingerprint="$(ruby "$REPO/scripts/run-profile.rb" resolve "$REPO/run-profiles/zfs.toml" x86_64 |
+    awk '$1 == "fingerprint" {print $2}')"
+arm="$(ruby "$REPO/scripts/run-profile.rb" resolve "$REPO/run-profiles/zfs.toml" aarch64)"
+check_contains "$arm" '6.12.107+deb13-arm64' "the bundled arm64 profile resolves its compilation recipe"
+
+python3 - "$REGISTRY" "$harness" "$fingerprint" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+registry = Path(sys.argv[1])
+harness = Path(sys.argv[2])
+disk = b"x" * (1 << 20) + b"second chunk"
+(registry / "disk").write_bytes(disk)
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+vagrant = harness / "vagrant"
+version = "20220101.1.0"
+box_sha = sha(b"fixture box")
+script = b"true\n"
+(vagrant / "Vagrantfile").write_text(f'"debian-13" => ["cloud-image/debian-13", "{version}"],\n')
+(vagrant / "boxes/debian-13.json").write_text(json.dumps({
+    "name": "cloud-image/debian-13",
+    "versions": [{"version": version, "providers": [{
+        "name": "libvirt", "architecture": "amd64", "checksum_type": "sha256", "checksum": box_sha,
+    }]}],
+}))
+for name in ("apt-ready.sh", "disk-tmp.sh"):
+    (vagrant / "guest" / name).write_bytes(script)
+(harness / "run-profiles/zfs-disk.json").write_text(json.dumps({
+    "repository": "antimatter-studios/fs-linux-test-harness-zfs-disk",
+    "guest": "debian-13", "architecture": "x86_64", "virtual_size_gib": 10,
+    "profile_fingerprint": sys.argv[3], "box_version": version, "box_sha256": box_sha,
+    "disk_tmp_sha256": sha(script), "apt_ready_sha256": sha(script),
+}))
+
+def layer(name, kind, data, hash_override=None):
+    digest = "sha256:" + (hash_override or sha(data))
+    (registry / digest).write_bytes(data)
+    return {
+        "annotations": {"org.opencontainers.image.title": name},
+        "mediaType": "application/vnd.antimatter-studios." + kind,
+        "digest": digest,
+        "size": len(data),
+    }
+
+for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
+    chunks = json.dumps({
+        "algorithm": "sha256",
+        "chunk_bytes": 1 << 20,
+        "disk_bytes": len(disk),
+        "disk_sha256": disk_sha,
+        "chunks": [sha(disk[:1 << 20]), sha(disk[1 << 20:])],
+    }).encode()
+    manifest = json.dumps({
+        "schemaVersion": 2,
+        "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
+        "layers": [
+            layer("disk.qcow2", "qcow2", disk, disk_sha),
+            layer("chunks.json", "chunk-map.v1+json", chunks),
+        ],
+    }).encode()
+    digest = "sha256:" + sha(manifest)
+    (registry / digest).write_bytes(manifest)
+    (registry / name).write_text(digest)
+PY
+
+cat > "$SANDBOX/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+url="${!#}"
+case "$url" in
+    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-zfs-disk:pull)
+        printf 'token\n' >> "$REGISTRY/requests"
+        [[ "$*" != *Authorization:* ]]
+        [ "${ZFS_REGISTRY_FAIL:-}" != token ] || exit 22
+        echo '{"token":"fixture-token"}'
+        ;;
+    https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-zfs-disk/*)
+        printf '%s\n' "${url#*/fs-linux-test-harness-zfs-disk/}" >> "$REGISTRY/requests"
+        [[ "$*" == *"Authorization: Bearer fixture-token"* ]]
+        case "${ZFS_REGISTRY_FAIL:-}:${url%/*}" in
+            manifest:*/manifests) echo 'corrupt manifest'; exit 0 ;;
+        esac
+        cat "$REGISTRY/${url##*/}"
+        ;;
+    *) echo "unexpected request $url" >&2; exit 99 ;;
+esac
+STUB
+cat > "$SANDBOX/bin/qemu-img" <<'STUB'
+#!/bin/sh
+echo '{"format":"qcow2","virtual-size":10737418240}'
+STUB
+chmod +x "$SANDBOX/bin/"*
+export PATH="$SANDBOX/bin:$PATH"
+
+set_pin() {
+    ruby -rjson -e 'path, digest = ARGV; pin = JSON.parse(File.read(path)); pin["manifest_digest"] = digest; File.write(path, JSON.generate(pin))' "$pin" "$1"
+}
+fetch() {
+    python3 -I "$REPO/scripts/published-disk.py" "$pin" "$1" debian-13 x86_64 "${2:-$fingerprint}" "${3:-10G}"
+}
+
+set_pin UNPUBLISHED
+check_eq "$(fetch "$SANDBOX/cold")" "" "an unpublished pin leaves compilation available"
+normal="$(cat "$REGISTRY/normal")"
+set_pin "$normal"
+check_eq "$(fetch "$SANDBOX/cold" changed)" "" "changed kernel or preparation bytes bypass the registry"
+check_eq "$(fetch "$SANDBOX/cold" "$fingerprint" 8G)" "" "a disk smaller than the published layout uses compilation"
+box="$harness/vagrant/boxes/debian-13.json"
+cp "$box" "$SANDBOX/original-box"
+ruby -pi -e 'sub(/"checksum": "[0-9a-f]+"/, %q("checksum": "changed"))' "$box"
+check_eq "$(fetch "$SANDBOX/cold")" "" "a changed amd64 box pin bypasses the registry"
+cp "$SANDBOX/original-box" "$box"
+check_eq "$([ -f "$REGISTRY/requests" ] && echo contacted)" "" "ineligible inputs make zero registry requests"
+
+fetch "$SANDBOX/cold" > "$SANDBOX/first" & first=$!
+fetch "$SANDBOX/cold" > "$SANDBOX/second" & second=$!
+wait "$first"; check_eq "$?" 0 "the first cold pull verifies successfully"
+wait "$second"; check_eq "$?" 0 "a second process can use the same verified cache"
+disk="$SANDBOX/cold/published-disks/${normal#sha256:}/disk.qcow2"
+check_eq "$(cat "$SANDBOX/first")|$(cat "$SANDBOX/second")" "$disk|$disk" "both callers see the digest-keyed disk"
+check_eq "$(wc -l < "$REGISTRY/requests" | tr -d ' ')" 4 "two cold callers share one token, manifest, map and disk transfer"
+check_eq "$(cmp "$disk" "$REGISTRY/disk"; echo $?)" 0 "the cached disk has the exact publisher bytes"
+check_eq "$(fetch "$SANDBOX/cold" "$fingerprint" 64G)" "$disk" "larger disk settings reuse the same published base"
+
+failure() {
+    local out rc=0
+    out="$(fetch "$SANDBOX/bad" 2>&1)" || rc=$?
+    check_eq "$rc" 1 "$1 fails the boot"
+    check_contains "$out" "$2" "the failure names $1"
+    check_lacks "$out" "fixture-token" "the error omits registry authorization"
+    check_eq "$(find "$SANDBOX/bad" -name disk.qcow2 -o -name '*.partial')" "" "a failed pull leaves no disk or staging copy"
+}
+ZFS_REGISTRY_FAIL=token failure "the anonymous registry request" "curl failed (exit 22)"
+ZFS_REGISTRY_FAIL=manifest failure "the wrong manifest digest" "OCI manifest digest mismatch"
+set_pin "$(cat "$REGISTRY/wrong-whole")"
+failure "a wrong whole-disk digest with correct chunks" "whole disk digest mismatch"
+set_pin "$normal"
+disk_blob="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["layers"][0]["digest"]' "$REGISTRY/$normal")"
+printf 'short' > "$REGISTRY/$disk_blob"
+failure "a truncated disk transfer" "ended at chunk 0"
+cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
+printf 'X' | dd of="$REGISTRY/$disk_blob" bs=1 seek=1048576 conv=notrunc 2>/dev/null
+failure "a corrupt second chunk" "disk chunk 1 digest mismatch"
+
+# Drive the boot handoff with the real profile and engine functions, stopping
+# at the Vagrant boundary. Each boot attempt stamps its own key and seed.
+. "$REPO/scripts/lib/common.sh"
+FLTH_HARNESS="$harness"
+FLTH_CACHE_DIR="$SANDBOX/cold"
+FLTH_MACHINE_DIR="$SANDBOX/machine"
+FLTH_PROFILE_NAME=zfs FLTH_PROFILE_ARCH=x86_64 FLTH_PROFILE_ID="$fingerprint"
+CFG_vm_guest=debian-13 CFG_vm_disk=10G CFG_vm_ssh_port=50200
+export FLTH_VM_NAME=flth-test
+mkdir -p "$FLTH_MACHINE_DIR"
+engine_state() { echo stopped; }
+engine_destroy() { rm -f "$FLTH_MACHINE_DIR/published-base"; }
+confirmed_stopped() { :; }
+unfinished_boot_marker() { echo "$FLTH_MACHINE_DIR/unfinished"; }
+engine_vagrant_tmpdir() { echo "$SANDBOX"; }
+engine_vagrant_ssh_port() { echo "$1"; }
+engine_ssh_close() { :; }
+engine_vagrant_forget_attached() { :; }
+engine_ssh_config() { :; }
+engine_vagrant_up() { printf '%s|%s\n' "$FLTH_VM_DISPOSABLE" "$FLTH_VM_BOOT_KERNEL"; }
+engine_vagrant_prepare_disk_tmp() { bad "published boot must not prepare disk scratch on the base"; return 1; }
+boot_engine() { echo "compile boot $*"; return 1; }
+
+out="$(profile_prepare 2>&1)"
+check_eq "$?" 0 "the matching profile prepares without starting a compile boot"
+check_contains "$out" "using the verified published disk" "the profile reports which boot path it selected"
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$disk" "the selected disk reaches the engine"
+check_eq "$(engine_up)" '1|' "the engine boots disposable and without exported compile artifacts"
+cp "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key.pub" "$SANDBOX/key-first"
+cp "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" "$SANDBOX/seed-first"
+check_eq "$(engine_up)" '1|' "the engine can boot disposable again"
+cmp -s "$SANDBOX/key-first" "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key.pub"
+check_eq "$?" 1 "a new boot generates a distinct SSH key"
+cmp -s "$SANDBOX/seed-first" "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso"
+check_eq "$?" 1 "a new boot writes a fresh NoCloud seed"
+out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
+check_contains "$out" "compile boot --persist" "arm64 goes through the compile boot"
+check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "switching to compile clears the published boot record"
+
+chmod u+w "$disk"
+printf 'X' | dd of="$disk" bs=1 conv=notrunc 2>/dev/null
+out="$(fetch "$SANDBOX/cold" 2>&1)"
+check_eq "$?" 1 "a changed cached disk fails closed"
+check_contains "$out" "disk chunk 0 digest mismatch" "cache integrity is checked before reuse"
+out="$(profile_prepare 2>&1)"
+check_eq "$?" 1 "a bad cached digest fails profile preparation"
+check_lacks "$out" "compile boot" "the profile does not compile after an integrity error"
+finish zfs-disk
