@@ -155,6 +155,9 @@ push)
         -X PUT -H "Authorization: Bearer $token" -H "Content-Type: $media_type" \
         -H 'If-None-Match: *' --data-binary "@$scratch/manifest.json" "$registry/manifests/$key")"
     [ "$status" = 201 ] || { echo "tag creation failed (HTTP $status)" >&2; exit 1; }
+    lookup_key
+    [ "$tag_digest" = "$digest" ] ||
+        { echo "published tag $key does not resolve to the verified digest $digest" >&2; exit 1; }
     {
         echo "published $image:$key"
         echo "manifest $digest"

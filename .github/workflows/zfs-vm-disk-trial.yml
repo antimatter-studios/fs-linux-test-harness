@@ -102,8 +102,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install inspection and registry tools on our runner
-        if: runner.environment == 'self-hosted'
+      - name: Install inspection and registry tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-utils jq curl python3

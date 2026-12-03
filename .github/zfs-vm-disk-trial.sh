@@ -281,6 +281,47 @@ set -Eeuo pipefail
 trap 'printf "Guest seal failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 exec 3>&1 1>&2
 release="$1"
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+copy_root() (
+    # A non-recursive, private bind exposes the root filesystem under its
+    # mountpoints. Tar never stats the live procfs, sysfs, tmpfs or devtmpfs.
+    source_root="$(mktemp -d /run/flth-source.XXXXXXXX)"
+    frozen=0
+    trap '
+        status=$?
+        if [ "$frozen" = 1 ]; then
+            fsfreeze --unfreeze "$source_root" || status=1
+        fi
+        if mountpoint -q "$source_root"; then
+            umount "$source_root" || status=1
+        fi
+        rmdir "$source_root" || status=1
+        exit "$status"
+    ' EXIT
+    # Bash resets caught signal handlers on entry to a subshell.
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    mount --bind / "$source_root"
+    mount --make-private "$source_root"
+    # disk-tmp.sh may have covered the original /tmp with a bind mount.
+    # Empty the directories from the same view that tar will read.
+    find "$source_root/tmp" "$source_root/var/tmp" \
+        "$source_root/var/lib/fs-linux-test-harness/boot-tmp" -mindepth 1 -delete
+    mount -o remount,bind,ro "$source_root"
+
+    # A read-only bind prevents atime writes by tar. Freeze the underlying
+    # filesystem as well so other processes cannot change /var during the
+    # copy. The extracting tar writes to the separate /dev/vdb filesystem.
+    frozen=1
+    fsfreeze --freeze "$source_root"
+    tar --one-file-system --numeric-owner --xattrs --xattrs-include='*' --acls --sparse -C "$source_root" -cpf - . |
+        tar --numeric-owner --xattrs --xattrs-include='*' --acls -C "$1" -xpf -
+)
+
 printf 'GRUB_TOP_LEVEL="/boot/vmlinuz-%s"\nGRUB_DEFAULT=0\n' "$release" > /etc/default/grub.d/zz-flth-trial.cfg
 update-grub
 first_kernel="$(awk '$1 == "linux" {print $2; exit}' /boot/grub/grub.cfg)"
@@ -316,13 +357,21 @@ rm -rf /var/crash/* /var/lib/systemd/coredump/* /var/lib/apport/coredump/*
 rm -f /core /core.[0-9]* /vmcore /vmcore.*
 rm -rf /var/lib/wtmpdb/*
 rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin /var/lib/apt/lists/* \
-    /var/lib/dkms/zfs/*/build /tmp/* /var/tmp/* /var/lib/fs-linux-test-harness/boot-tmp/*
+    /var/lib/dkms/zfs/*/build
 sync
 
 # Copy live files to an initially sparse disk. Keeping filesystem/partition
 # identities and partition numbers preserves the existing GRUB menu and fstab.
 target="$(mktemp -d /run/flth-root.XXXXXXXX)"
-trap 'mountpoint -q "$target" && umount -R "$target"' EXIT
+cleanup_target() {
+    local status=$?
+    if mountpoint -q "$target"; then
+        umount -R "$target" || status=1
+    fi
+    rmdir "$target" || status=1
+    exit "$status"
+}
+trap cleanup_target EXIT
 test "$(findmnt -rn -o SOURCE -T /boot)" = /dev/vda1
 test "$(findmnt -rn -o SOURCE -T /boot/efi)" = /dev/vda15
 partid() { blkid -s PARTUUID -o value "/dev/vda$1"; }
@@ -347,14 +396,14 @@ efi_label="$(lsblk -nro LABEL /dev/vda15)"
 mkfs.ext4 -q -b 4096 -L "$root_label" -U "$root_id" /dev/vdb1
 mkfs.vfat -F 32 -n "${efi_label:-EFI}" -i "${efi_id//-/}" /dev/vdb15
 mount /dev/vdb1 "$target"
-tar --one-file-system --numeric-owner --xattrs --xattrs-include='*' --acls --sparse -C / -cpf - . |
-    tar --numeric-owner --xattrs --xattrs-include='*' --acls -C "$target" -xpf -
+copy_root "$target"
 mount /dev/vdb15 "$target/boot/efi"
 cp -R /boot/efi/. "$target/boot/efi/"
 grub-install --recheck --target=i386-pc --boot-directory="$target/boot" /dev/vdb
 sync
 fstrim --verbose "$target"
 umount -R "$target"
+rmdir "$target"
 trap - EXIT
 fresh_sha="$(sha256sum /dev/vdb | cut -d ' ' -f1)"
 printf '%s %s %s\n' "$(awk '{print $7}' /sys/block/vda/stat)" \

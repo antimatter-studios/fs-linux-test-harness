@@ -28,6 +28,68 @@ def run(*args, **kwargs):
     ).stdout
 
 
+class RootCopyTest(unittest.TestCase):
+    def test_root_copy_thaws_and_unmounts_on_success_and_tar_failure(self):
+        trial = (HERE / "zfs-vm-disk-trial.sh").read_text()
+        start = trial.index("copy_root() (\n")
+        end = trial.index("\n)\n", start) + len("\n)\n")
+        command = trial[start:end] + r"""
+mktemp() { command mktemp -d "$FIXTURE/source.XXXXXXXX"; }
+mount() {
+    printf 'mount %s\n' "$*" >> "$FIXTURE/events"
+    if [ "$1" = --bind ]; then
+        mkdir -p "$3"/{sys,tmp,var/tmp,var/lib/fs-linux-test-harness/boot-tmp}
+        touch "$3/tmp/.underlying" "$3/var/tmp/.scratch"
+        echo root-data > "$3/fixture"
+    fi
+}
+mountpoint() { test -f "$2/fixture"; }
+umount() {
+    printf 'unmount\n' >> "$FIXTURE/events"
+    find "$1" -mindepth 1 -delete
+}
+fsfreeze() { printf '%s\n' "$1" >> "$FIXTURE/events"; }
+tar() {
+    test "$(tail -n 1 "$FIXTURE/events")" = --freeze
+    command tar "$@"
+    case "$*:$TAR_FAILURE" in
+        *" -cpf "*:archive) return 1 ;;
+        *" -xpf "*:extract) return 2 ;;
+    esac
+}
+copy_root "$FIXTURE/destination"
+"""
+        for failure, status in (("", 0), ("archive", 1), ("extract", 2)):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / "destination"
+                target.mkdir()
+                copied = subprocess.run(
+                    ["bash", "-e", "-o", "pipefail", "-c", command],
+                    env=dict(ENV, FIXTURE=tmp, TAR_FAILURE=failure),
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(copied.returncode, status, copied.stderr)
+                events = (root / "events").read_text().splitlines()
+                self.assertEqual(len(events), 6)
+                for event, prefix in zip(
+                    events[:3],
+                    (
+                        "mount --bind / ",
+                        "mount --make-private ",
+                        "mount -o remount,bind,ro ",
+                    ),
+                    strict=True,
+                ):
+                    self.assertTrue(event.startswith(prefix), events)
+                self.assertEqual(events[3:], ["--freeze", "--unfreeze", "unmount"])
+                self.assertEqual(list(root.glob("source.*")), [])
+                self.assertEqual((target / "fixture").read_text(), "root-data\n")
+                for path in ("sys", "tmp", "var/tmp"):
+                    self.assertEqual(list((target / path).iterdir()), [])
+
+
 class ScrubTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -683,7 +745,11 @@ elif "/manifests/" in url and "/manifests/sha256:" not in url:
         sys.exit(28)
     code = {"auth": "403", "server": "503"}.get(mode, "404")
     response = Path(args[args.index("-o") + 1])
-    if mode.startswith("existing") or (mode == "raced" and (root / "staged").exists()):
+    if (root / "final").exists() and mode == "wrong-tag":
+        response.write_bytes(b"{}")
+        code = "200"
+    elif ((root / "final").exists() or mode.startswith("existing")
+          or (mode == "raced" and (root / "staged").exists())):
         response.write_bytes((root / "manifest").read_bytes())
         code = "200"
     else:
@@ -748,6 +814,13 @@ else:
         result = self.publish("success")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.final.exists())
+
+    def test_promotion_must_resolve_to_the_verified_digest(self):
+        result = self.publish("wrong-tag")
+        self.assertTrue(self.final.exists())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"does not resolve to the verified digest", result.stderr)
+        self.assertFalse((self.root / "zfs-vm-disk-published.txt").exists())
 
     def test_existing_tag_appearing_before_promotion_is_verified_and_kept(self):
         result = self.publish("raced")
