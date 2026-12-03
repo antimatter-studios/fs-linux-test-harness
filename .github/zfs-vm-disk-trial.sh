@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
-report="${RUNNER_TEMP:?}/zfs-vm-disk-report.txt"
-work="$(mktemp -d "$RUNNER_TEMP/zfs-disk.XXXXXXXX")"
-export TMPDIR="$work"
+report="${RUNNER_TEMP:?GitHub Actions must provide RUNNER_TEMP}/zfs-vm-disk-report.txt"
+work=
 pid=
 exec 3> >(tee "$report")
 report_pid=$!
@@ -13,46 +12,125 @@ cleanup() {
         kill "$pid" 2>/dev/null || true
         wait "$pid" || true
     fi
-    if [ "$status" != 0 ]; then
+    if [ "$status" != 0 ] && [ -n "$work" ]; then
         for log in "$work"/*.serial; do
             [ ! -f "$log" ] || tail -n 80 "$log" >&2
         done
-        printf 'Trial failed (exit %s). See the step log.\n' "$status" >&3
     fi
-    rm -rf "$work"
+    [ -z "$work" ] || rm -rf "$work"
     exec 3>&-
     wait "$report_pid"
 }
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+fail() { printf 'Trial failed: %s\n' "$*" >&3; exit 1; }
+trap 'printf "Trial failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&3' ERR
+trap 'fail "interrupted by SIGINT"' INT
+trap 'fail "interrupted by SIGTERM"' TERM
 
-device="$(findmnt -n -o MAJ:MIN -T "$work")"
-host_stat="/sys/dev/block/$device/stat"
-test -r "$host_stat"
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] ||
+    fail "expected a GitHub-hosted runner, got ${RUNNER_ENVIRONMENT:-unset}"
+arch="$(uname -m)"
+[ "$arch" = x86_64 ] || fail "expected x86_64, got $arch"
+work="$(mktemp -d "$RUNNER_TEMP/zfs-disk.XXXXXXXX")"
+export TMPDIR="$work"
 
-# Linux reports 512-byte sectors in field 7. Host numbers cover the backing
-# block device and include unrelated runner writes. sync -f drains writeback.
-host_written() { awk '{printf "%.0f\n", $7 * 512}' "$host_stat"; }
+box_version="$(sed -n 's/.*"debian-13" => \["cloud-image\/debian-13", "\([^"]*\)"\].*/\1/p' vagrant/Vagrantfile)"
+[ -n "$box_version" ] || fail "missing the Debian 13 box pin in vagrant/Vagrantfile"
+box_url="https://vagrantcloud.com/cloud-image/boxes/debian-13/versions/$box_version/providers/qemu/amd64/vagrant.box"
+cache="${VAGRANT_HOME:-$HOME/.vagrant.d}/boxes/cloud-image-VAGRANTSLASH-debian-13/$box_version/amd64/qemu/box.img"
+
+# Capture the actual runner before apt changes it. This trial measures a cold
+# download and extraction, even if a local Vagrant box happens to be present.
+df -B1 --output=source,fstype,size,used,avail,target "$work" >&3
+for tool in qemu-system-x86_64 qemu-img vagrant; do
+    if command -v "$tool" >/dev/null; then
+        "$tool" --version | sed -n '1p' >&3
+    else
+        printf 'host_preinstalled %s=missing\n' "$tool" >&3
+    fi
+done
+if [ -r "$cache" ]; then
+    printf 'host_box_cache bytes=%s path=%s\n' "$(stat -c %s "$cache")" "$cache" >&3
+else
+    printf 'host_box_cache missing=%s\n' "$cache" >&3
+fi
+
+[ -c /dev/kvm ] || fail "missing character device /dev/kvm"
+stat -c 'host_kvm_before %A %U:%G %n' /dev/kvm >&3
+if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    sudo chown "$(id -u)" /dev/kvm
+fi
+: <> /dev/kvm || fail "could not open /dev/kvm for reading and writing"
+stat -c 'host_kvm_opened %A %U:%G %n' /dev/kvm >&3
+
+# findmnt can return a filesystem's virtual device number (for example
+# Btrfs). Try its source device before falling back to whole-runner counters.
+device=
+mount_source=
+if mount_info="$(findmnt -rno SOURCE,FSTYPE,MAJ:MIN -T "$work")"; then
+    read -r mount_source fstype device <<<"$mount_info"
+    mount_source="${mount_source%%\[*}"
+    printf 'host_mount source=%s fstype=%s mount_device=%s\n' "$mount_source" "$fstype" "$device" >&3
+else
+    printf 'host_mount findmnt could not resolve %s\n' "$work" >&3
+fi
+has_diskstats() {
+    awk -v device="$1" '$1 ":" $2 == device {found=1} END {exit !found}' /proc/diskstats
+}
+if ! has_diskstats "$device" && [ -b "$mount_source" ]; then
+    if ! device="$(lsblk -dnro MAJ:MIN "$mount_source")"; then
+        printf 'host_mount lsblk could not resolve %s\n' "$mount_source" >&3
+    fi
+fi
+if has_diskstats "$device"; then
+    devices="$device"
+    scope=mount-source
+else
+    devices="$(lsblk -dnro MAJ:MIN,TYPE | awk '$2 == "disk" {print $1}' | paste -sd ' ' -)"
+    scope=runner-disks
+fi
+printf 'host_write_scope=%s devices=%s\n' "$scope" "${devices:-unavailable}" >&3
+
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils zstd
+for tool in qemu-system-x86_64 qemu-img cloud-localds zstd ruby jq; do
+    command -v "$tool" >/dev/null || fail "required command missing after host setup: $tool"
+done
+qemu-system-x86_64 --version | sed -n '1p' >&3
+qemu-img --version | sed -n '1p' >&3
+
+# Linux reports 512-byte sectors in field 10 of /proc/diskstats. Include the
+# counter scope in the report because unrelated runner writes are counted.
+host_written() {
+    awk -v devices="$devices" '
+        index(" " devices " ", " " $1 ":" $2 " ") {sectors += $10; found=1}
+        END {if (found) printf "%.0f\n", sectors * 512; else print "unavailable"}
+    ' /proc/diskstats
+}
+report_host_writes() {
+    local label="$1" start="$2" before="$3" after bytes=unavailable
+    after="$(host_written)"
+    if [[ "$before" != unavailable && "$after" != unavailable ]]; then
+        bytes=$((after - before))
+    fi
+    printf '%s seconds=%s host_write_bytes=%s\n' "$label" "$((SECONDS - start))" "$bytes" >&3
+}
 measure() {
     local label="$1" start before
     shift
+    printf 'Starting %s\n' "$label"
     sync -f "$work"
     before="$(host_written)"
     start=$SECONDS
     "$@"
     sync -f "$work"
-    printf '%s seconds=%s host_write_bytes=%s\n' \
-        "$label" "$((SECONDS - start))" "$(("$(host_written)" - before))" >&3
+    report_host_writes "$label" "$start" "$before"
 }
 
-box_version="$(sed -n 's/.*"debian-13" => \["cloud-image\/debian-13", "\([^"]*\)"\].*/\1/p' vagrant/Vagrantfile)"
-test -n "$box_version"
-box_url="https://vagrantcloud.com/cloud-image/boxes/debian-13/versions/$box_version/providers/qemu/amd64/vagrant.box"
 profile="$(ruby scripts/run-profile.rb resolve run-profiles/zfs.toml x86_64)"
 release="$(awk '$1 == "release" {print $2}' <<<"$profile")"
-test -n "$release"
-printf 'input_box=%s kernel=%s host_device=%s\n' "$box_url" "$release" "$device" >&3
+[ -n "$release" ] || fail "missing x86_64 kernel release in run-profiles/zfs.toml"
+printf 'input_box=%s kernel=%s\n' "$box_url" "$release" >&3
 sha256sum run-profiles/prepare-zfs.sh >&3
 printf '%s\n' 'Guest bytes are writes to vda since boot, sampled before shutdown. Preparation ends at sync; its clean shutdown is measured with image sealing.' >&3
 
@@ -62,8 +140,10 @@ sha256sum "$work/plain.box" >&3
 mkdir "$work/box"
 measure current.extract tar -xf "$work/plain.box" -C "$work/box"
 plain_disk="$work/box/box.img"
-printf 'current.input box_bytes=%s qcow2_bytes=%s\n' \
-    "$(stat -c %s "$work/plain.box")" "$(stat -c %s "$plain_disk")" >&3
+[ -s "$plain_disk" ] || fail "extracted amd64 QEMU box is missing box.img"
+box_bytes="$(stat -c %s "$work/plain.box")"
+plain_bytes="$(stat -c %s "$plain_disk")"
+printf 'current.input box_bytes=%s qcow2_bytes=%s\n' "$box_bytes" "$plain_bytes" >&3
 measure current.overlay qemu-img create -f qcow2 -F qcow2 -b "$plain_disk" "$work/build.qcow2" 10G
 
 ssh_guest() {
@@ -75,7 +155,7 @@ guest() { ssh_guest sudo -n "$@"; }
 report_guest_writes() {
     local sectors
     sectors="$(ssh_guest "awk '{print \$7}' /sys/block/vda/stat")"
-    [[ "$sectors" =~ ^[0-9]+$ ]]
+    [[ "$sectors" =~ ^[0-9]+$ ]] || fail "$phase guest vda sectors written was not a number: $sectors"
     printf '%s guest_write_bytes=%s\n' "$1" "$((sectors * 512))" >&3
 }
 
@@ -104,19 +184,19 @@ CLOUD
         -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22 </dev/null &
     pid=$!
     for ((attempt=0; attempt<150; attempt++)); do
-        kill -0 "$pid" || return 1
+        kill -0 "$pid" 2>/dev/null || fail "QEMU exited while booting $phase (pid $pid)"
         if ssh_guest true </dev/null 2>/dev/null; then
             guest timeout 180 cloud-init status --wait </dev/null
             return
         fi
         sleep 2
     done
-    echo "$phase VM did not accept SSH" >&2
-    return 1
+    ssh_guest true </dev/null || true
+    fail "$phase VM did not accept SSH on 127.0.0.1:2222"
 }
 
 await_poweroff() {
-    timeout 90 tail --pid="$pid" -f /dev/null
+    timeout 90 tail --pid="$pid" -f /dev/null || fail "$phase QEMU did not exit within 90 seconds of guest poweroff"
     wait "$pid"
     pid=
 }
@@ -132,19 +212,23 @@ copy_boot_files() {
     guest cat "/boot/vmlinuz-$release" > "$work/vmlinuz"
     guest cat "/boot/initrd.img-$release" > "$work/initrd"
     guest cat /proc/cmdline | ruby scripts/run-profile.rb cmdline > "$work/cmdline"
-    test -s "$work/vmlinuz"
-    test -s "$work/initrd"
+    [ -s "$work/vmlinuz" ] || fail "empty boot copy of /boot/vmlinuz-$release"
+    [ -s "$work/initrd" ] || fail "empty boot copy of /boot/initrd.img-$release"
     guest sync
 }
 
 seal_and_poweroff() {
     guest bash -s -- "$release" <<'GUEST'
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "Guest seal failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 release="$1"
 printf 'GRUB_TOP_LEVEL="/boot/vmlinuz-%s"\nGRUB_DEFAULT=0\n' "$release" > /etc/default/grub.d/zz-flth-trial.cfg
 update-grub
 first_kernel="$(awk '$1 == "linux" {print $2; exit}' /boot/grub/grub.cfg)"
-[[ "$first_kernel" == */vmlinuz-"$release" ]]
+if [[ "$first_kernel" != */vmlinuz-"$release" ]]; then
+    echo "GRUB defaults to ${first_kernel:-no kernel}, expected vmlinuz-$release" >&2
+    exit 1
+fi
 
 cloud-init clean --logs --seed
 rm -f /etc/cloud/cloud.cfg.d/99_vagrant.cfg
@@ -169,17 +253,18 @@ measure current.boot boot "$work/build.qcow2" off
 report_guest_writes current.boot
 measure current.prepare prepare
 measure current.copy_boot_files copy_boot_files
-printf 'current.prep_to_sync seconds=%s host_write_bytes=%s\n' \
-    "$((SECONDS - prep_start))" "$(("$(host_written)" - prep_before))" >&3
+report_host_writes current.prep_to_sync "$prep_start" "$prep_before"
 report_guest_writes current.prep_to_sync
 build_id="$(guest cat /etc/machine-id)"
 measure image.seal_and_poweroff seal_and_poweroff
 
 measure image.compact qemu-img convert -f qcow2 -O qcow2 "$work/build.qcow2" "$work/zfs.qcow2"
 info="$(qemu-img info --output=json "$work/zfs.qcow2")"
-jq -e '.format == "qcow2" and (has("backing-filename") | not)' <<<"$info" >/dev/null
-printf 'image raw_bytes=%s qcow2_bytes=%s\n' \
-    "$(jq -er '."virtual-size"' <<<"$info")" "$(stat -c %s "$work/zfs.qcow2")" >&3
+jq -e '.format == "qcow2" and (has("backing-filename") | not)' <<<"$info" >/dev/null ||
+    fail "compaction did not produce standalone qcow2: $info"
+raw_bytes="$(jq -er '."virtual-size"' <<<"$info")"
+qcow2_bytes="$(stat -c %s "$work/zfs.qcow2")"
+printf 'image raw_bytes=%s qcow2_bytes=%s\n' "$raw_bytes" "$qcow2_bytes" >&3
 compressed_size() { zstd -q -3 -c "$work/zfs.qcow2" | wc -c; }
 start=$SECONDS
 zstd_bytes="$(compressed_size)"
@@ -193,14 +278,21 @@ verify_guest() {
     local prep_key verify_key actual_key
     prep_key="$(awk '{print $2, $3}' "$work/build.known-hosts")"
     verify_key="$(awk '{print $2, $3}' "$work/verify.known-hosts")"
-    test -n "$verify_key"
-    test "$prep_key" != "$verify_key"
+    [ -n "$verify_key" ] || fail "snapshot boot did not record an SSH host key"
+    [ "$prep_key" != "$verify_key" ] || fail "snapshot boot reused the builder SSH host key"
     actual_key="$(ssh_guest "awk 'NF {print \$1, \$2}' ~/.ssh/authorized_keys")"
-    test "$actual_key" = "$(awk '{print $1, $2}' "$work/verify.key.pub")"
+    [ "$actual_key" = "$(awk '{print $1, $2}' "$work/verify.key.pub")" ] ||
+        fail "snapshot guest authorized_keys did not contain exactly the verification key"
     guest bash -s -- "$release" "$build_id" <<'GUEST'
-set -euo pipefail
-[ "$(uname -r)" = "$1" ]
-[ -s /etc/machine-id ] && [ "$(cat /etc/machine-id)" != "$2" ]
+set -Eeuo pipefail
+trap 'printf "Guest verification failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
+running="$(uname -r)"
+if [ "$running" != "$1" ]; then
+    echo "Guest booted $running; expected $1" >&2
+    exit 1
+fi
+test -s /etc/machine-id
+test "$(cat /etc/machine-id)" != "$2"
 modprobe zfs
 test -c /dev/zfs
 test "$(cat /sys/module/zfs/parameters/zfs_arc_max)" = 268435456
@@ -209,8 +301,8 @@ for package in zfs-dkms zfsutils-linux; do
 done
 versions="$(zfs version)"
 printf '%s\n' "$versions"
-grep -q '^zfs-2\.3\.9\>' <<<"$versions"
-grep -q '^zfs-kmod-2\.3\.9\>' <<<"$versions"
+grep -Eq '^zfs-2\.3\.9(-|$)' <<<"$versions"
+grep -Eq '^zfs-kmod-2\.3\.9(-|$)' <<<"$versions"
 test -e "/sys/dev/block/$(findmnt -n -o MAJ:MIN -T /tmp)"
 GUEST
     guest bash -s -- verify < vagrant/guest/disk-tmp.sh
