@@ -15,7 +15,9 @@ def artifacts_named?(processes, paths)
 end
 
 def artifact_open?(path)
-  output, error, status = Open3.capture3('lsof', '-nP', '-Fpn', '--', path)
+  # Inaccessible mounts elsewhere on the host can emit warnings even for a
+  # usable result. With -w, errors inspecting the requested path still surface.
+  output, error, status = Open3.capture3('lsof', '-w', '-nP', '-Fpn', '--', path)
   return true unless output.empty?
   return false if status.exitstatus == 1 && error.empty?
 
