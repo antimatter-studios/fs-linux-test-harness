@@ -1,5 +1,5 @@
 {
-  "manifest_digest": "UNPUBLISHED",
+  "manifest_digest": "sha256:3dc7d43800508fdf39624c7ef1691e799093ce2caae73512324d76d919a8cca3",
   "repository": "antimatter-studios/fs-linux-test-harness-zfs-disk",
   "guest": "debian-13",
   "architecture": "x86_64",
