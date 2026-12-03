@@ -112,7 +112,7 @@ flth_resource_profile_load() {
         low)
             FLTH_BUILD_JOBS_DEFAULT=1
             FLTH_TEST_JOBS_DEFAULT=1
-            FLTH_SHARED_MEMORY_DEFAULT=2G
+            FLTH_SHARED_MEMORY_DEFAULT=1536M
             FLTH_SHARED_CPUS_DEFAULT=2
             ;;
         *)
