@@ -109,6 +109,16 @@ The error message is shown below:
 The requested URL returned error: 504
 TEXT
                 ;;
+            checksum)
+                cat >&2 <<'TEXT'
+The checksum of the downloaded box did not match the expected
+value. Please verify that you have the proper URL setup and that
+you're downloading the proper file.
+
+Expected: e1efd70f85742ea3d7f94844ce512a6a9662fabda2df0047a966fa97384de02e
+Received: 26096765daa33894755762ad45206fcc4f6e8aa748f2f97cbf8229b123db7034
+TEXT
+                ;;
             port) echo "Could not set up host forwarding rule 'tcp::50122-:22'" >&2 ;;
         esac
         exit 1
@@ -253,5 +263,16 @@ check_eq "$?" 1 "a real failure after a catalog that recovered fails up"
 check_eq "$(ups)" 4 "the wait for the box costs none of the boot's attempts"
 check_eq "$(waits)" "30 5 5" "and a boot failure that follows is not read as the earlier outage"
 check_contains "$out" "would not boot after 3 attempts" "and is reported as itself"
+
+outage checksum
+out="$(vm up 2>&1)"
+check_eq "$?" 1 "a corrupt box fails up"
+check_eq "$(ups)" 1 "one checksum mismatch stops before another download"
+check_eq "$(waits)" "" "the checksum failure does not wait"
+check_eq "$(forced_downs)" 0 "the checksum failure does not force down a VM"
+check_contains "$out" "Expected: e1efd70f85742ea3d7f94844ce512a6a9662fabda2df0047a966fa97384de02e" "the expected hash is shown"
+check_contains "$out" "Received: 26096765daa33894755762ad45206fcc4f6e8aa748f2f97cbf8229b123db7034" "the received hash is shown"
+check_contains "$out" "No VM was started" "the checksum failure never reached a VM"
+check_lacks "$out" "boot failed" "a corrupt box is not a failed guest boot"
 
 finish box-catalog

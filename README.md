@@ -570,6 +570,8 @@ falling back.
 Linux Debian 12 and 13 boxes come from the [Debian VM disks release](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914).
 Vagrant verifies their SHA-256 checksums against the catalog checked into `vagrant/boxes/`.
 The box name, version and architecture still identify the cached copy.
+The [package source instructions](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914#user-content-debian-package-sources)
+show how to list the exact source versions in each disk and get them from Debian Snapshot.
 
 **Apple Silicon smoke runs have been recorded.** The latest, on
 2026-11-20 (#162, #164), ran `tests/smoke.sh` from `main` at e0458d2 with
@@ -704,8 +706,9 @@ naming the download or catalog and what it answered:
 vm: the box could not be fetched: the box download answered HTTP 503, and was still failing after 900s. No VM was started.
 ```
 
-Any other 4xx is an answer waiting will not change, and takes the ordinary
-boot retries.
+A checksum mismatch stops immediately and prints the expected and received
+hashes. Any other 4xx is an answer waiting will not change, and takes the
+ordinary boot retries.
 
 ### The engine interface
 

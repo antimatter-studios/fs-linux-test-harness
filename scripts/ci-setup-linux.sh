@@ -97,16 +97,35 @@ box_cache_key() {
     printf 'vagrant-box-cloud-image-%s-%s-amd64\n' "$guest" "$version"
 }
 
+add_box() {
+    local guest version output rc=0
+    guest="$(ci_guest)"
+    version="$(box_version "$guest")" || return
+    output="$(VAGRANT_NO_COLOR=1 vagrant box add --box-version "$version" --provider libvirt \
+        --architecture amd64 "$HARNESS/vagrant/boxes/$guest.json" 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        printf '%s\n' "$output"
+        return 0
+    fi
+
+    # Vagrant checks name, version, provider and architecture before fetching.
+    # This error also covers another process installing the same box first.
+    if grep -Fq "The box you're attempting to add already exists." <<<"$output"; then
+        printf 'The pinned %s box %s (libvirt, amd64) is already installed.\n' "$guest" "$version"
+        return 0
+    fi
+    printf '%s\n' "$output" >&2
+    return "$rc"
+}
+
 case "${1:-}" in
     --box-cache-key)
         box_cache_key
         exit
         ;;
     --add-box)
-        guest="$(ci_guest)"
-        version="$(box_version "$guest")"
-        exec vagrant box add --box-version "$version" --provider libvirt --architecture amd64 \
-            "$HARNESS/vagrant/boxes/$guest.json"
+        add_box
+        exit
         ;;
 esac
 

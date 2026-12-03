@@ -66,6 +66,25 @@ new_sandbox
 mkdir -p "$SANDBOX/bin"
 cat > "$SANDBOX/bin/vagrant" <<'STUB'
 #!/usr/bin/env bash
+case "${PREFETCH_RESULT:-}" in
+    installed)
+        if [ "$FLTH_VM_GUEST" = debian-12 ]; then
+            cat >&2 <<'DETAIL'
+The box you're attempting to add already exists. Remove it before
+adding it again or add it with the `--force` flag.
+
+Name: cloud-image/debian-12
+Provider: libvirt
+Version: 20260909.2596.0
+DETAIL
+            exit 1
+        fi
+        ;;
+    unavailable)
+        echo 'The requested URL returned error: 503' >&2
+        exit 1
+        ;;
+esac
 printf '%s\n' "$@"
 STUB
 chmod +x "$SANDBOX/bin/vagrant"
@@ -99,5 +118,20 @@ for guest in debian-12 debian-13; do
       puts architectures.sort.join(",")
     ' "$catalog" "$guest" "$version" 2>/dev/null)" amd64,arm64 "$guest catalog pins both Linux release assets with SHA-256"
 done
+
+out="$(
+    set -e
+    cd "$SANDBOX"
+    export PREFETCH_RESULT=installed
+    for guest in debian-12 debian-13; do
+        PATH="$SANDBOX/bin:$PATH" FLTH_VM_GUEST="$guest" "$REPO/scripts/ci-setup-linux.sh" --add-box
+    done
+)" 2>"$SANDBOX/prefetch-error"
+check_eq "$?" 0 "the probe can prefetch when the first exact box is already installed"
+check_contains "$out" "$REPO/vagrant/boxes/debian-13.json" "the probe still prefetches its second box"
+out="$(cd "$SANDBOX" && PATH="$SANDBOX/bin:$PATH" PREFETCH_RESULT=unavailable \
+    FLTH_VM_GUEST=debian-12 "$REPO/scripts/ci-setup-linux.sh" --add-box 2>&1)"
+check_eq "$?" 1 "a real download failure still fails prefetch"
+check_contains "$out" "The requested URL returned error: 503" "Vagrant's failure is reported"
 
 finish box-cache
