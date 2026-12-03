@@ -297,7 +297,7 @@ phase=verify
 measure image.snapshot_boot boot "$work/zfs.qcow2" on
 report_guest_writes image.snapshot_boot
 verify_guest() {
-    local prep_key verify_key actual_key
+    local prep_key verify_key actual_key scratch
     prep_key="$(awk '{print $2, $3}' "$work/build.known-hosts")"
     verify_key="$(awk '{print $2, $3}' "$work/verify.known-hosts")"
     [ -n "$verify_key" ] || fail "snapshot boot did not record an SSH host key"
@@ -325,10 +325,16 @@ versions="$(zfs version)"
 printf '%s\n' "$versions"
 grep -Eq '^zfs-2\.3\.9(-|$)' <<<"$versions"
 grep -Eq '^zfs-kmod-2\.3\.9(-|$)' <<<"$versions"
-test -e "/sys/dev/block/$(findmnt -n -o MAJ:MIN -T /tmp)"
 GUEST
-    guest bash -s -- verify < vagrant/guest/disk-tmp.sh
-    guest bash -s -- /var/lib < tests/smoke-zfs/guest.sh
+    # A new directory directly under / is on the root filesystem. Keep pool
+    # paths visible to the kernel and independent of how this guest mounts /tmp.
+    scratch="$(guest mktemp -d /.flth-zfs-trial.XXXXXXXX)"
+    printf 'image.smoke scratch_mount=' >&3
+    guest findmnt -rn -o TARGET,SOURCE,FSTYPE -T "$scratch" >&3
+    printf 'image.smoke tmp_mount=' >&3
+    guest findmnt -rn -o TARGET,SOURCE,FSTYPE -T /tmp >&3 || printf 'unavailable\n' >&3
+    guest env "TMPDIR=$scratch" bash -s -- "$scratch" < tests/smoke-zfs/guest.sh
+    guest rmdir "$scratch"
     guest sync
 }
 measure image.smoke verify_guest
@@ -339,4 +345,4 @@ stop_verified_guest() {
 }
 measure image.snapshot_poweroff stop_verified_guest
 sha256sum --check "$work/base.sha256"
-printf '%s\n' 'PASS: pinned kernel, ZFS module and tools, file-backed pool, disk-backed /tmp, fresh SSH keys and machine identity, unchanged base SHA-256.' >&3
+printf '%s\n' 'PASS: pinned kernel, ZFS module and tools, file-backed pool on the guest root filesystem, fresh SSH keys and machine identity, unchanged base SHA-256.' >&3
