@@ -41,6 +41,7 @@ EXPECTED = {
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
+  "zfs-vm-disk-trial.yml" => {},
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "ci-ok" => %w[jq], "release" => %w[gh jq] } }
@@ -61,7 +62,15 @@ check files == EXPECTED.keys.sort, "every workflow is listed here (#{files.join(
 
 files.each do |wf|
   text = File.read(File.join(github, "workflows", wf))
-  jobs = YAML.load(text)["jobs"]
+  workflow = YAML.load(text)
+  jobs = workflow["jobs"]
+  if wf == "zfs-vm-disk-trial.yml"
+    check jobs.keys == ["trial"] && jobs.dig("trial", "runs-on") == "ubuntu-24.04",
+          "#{wf}: the trial runs only on GitHub-hosted Ubuntu"
+    check workflow[true] == { "push" => { "branches" => ["trial/zfs-vm-disk"] }, "workflow_dispatch" => nil },
+          "#{wf}: only trial-branch pushes and manual dispatch trigger the trial"
+    next
+  end
   order = jobs.keys
   expected = EXPECTED[wf] || {}
   check text !~ /pick-ci-runner|runner-gate\.antimatter-studios\.com|linux_runner/, "#{wf}: no old per-run picker remains"

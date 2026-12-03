@@ -1,0 +1,45 @@
+name: ZFS VM disk trial
+
+on:
+  push:
+    branches: [trial/zfs-vm-disk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zfs-vm-disk-trial
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    if: github.ref == 'refs/heads/trial/zfs-vm-disk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host tools and check KVM
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils zstd
+      - name: Build, seal and smoke-test one disk
+        run: bash .github/zfs-vm-disk-trial.sh
+      - name: Save measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-vm-disk-report
+          path: ${{ runner.temp }}/zfs-vm-disk-report.txt
+          if-no-files-found: ignore
+          retention-days: 7
