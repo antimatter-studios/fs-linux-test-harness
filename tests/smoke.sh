@@ -313,6 +313,17 @@ check_eq "$("$VM" run 'test -r /run/systemd/shutdown/scheduled && echo armed' 2>
     "a call re-arms the deadline as it ends, on the guest's real logind (cancelled, then re-armed by the same call)"
 "$VM" run 'uname -a; cat /etc/debian_version; nproc; free -m | sed -n 2p; df -h / | tail -1' 2>/dev/null | sed 's/^/  guest: /'
 
+if [ "$(uname -s)" = Linux ]; then
+step "memory: Linux returns freed pages with virtiofs attached"
+balloon_pid="$(qemu_process | awk 'NR == 1 {print $1}')"
+balloon_share="$(printf '%s\n' "$smoke_config" | sed -n 's/^share.host=//p')"
+if python3 "$REPO/tests/smoke-memory/return.py" "$VM" "$balloon_pid" "$balloon_share" "$repo_guest"; then
+    ok "QEMU returned resident memory and punched holes in the shared memfd"
+else
+    bad "the Linux guest did not demonstrate return of its shared memory"
+fi
+fi
+
 step "watchdog: the guest's own tools answer it (#190)"
 probe_out="$("$VM" run "$(cat "$REPO/vagrant/guest/watchdog-probe.sh")" 2>/dev/null)"
 check_contains "$probe_out" "mem " "the probe reads the guest's memory"

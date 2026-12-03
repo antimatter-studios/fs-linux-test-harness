@@ -122,6 +122,8 @@ check_eq "$(field config/$P.machine)" "virt,accel=kvm,highmem=on" "  KVM, virt m
 check_eq "$(field config/$P.cpu)" host "  host CPU"
 check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR"
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with ports a run's tree is attached to"
+check_contains "$(field config/$P.extra_qemu_args)" '"-device","virtio-balloon-pci,free-page-reporting=on"' \
+    "  the provider gets a PCI balloon that reports free pages"
 check_eq "$(field config/notify_forwarder.enable)" null "  no macOS-only settings"
 check_eq "$(field config/notify_forwarder.binaries)" null "  and no guest receiver to replace"
 check_lacks "$(field config/$P.extra_qemu_args)" "-vga" "  and no display device: the arm64 guests boot through UEFI"
@@ -162,6 +164,8 @@ check_eq "$(field config/$P.machine)" "q35,accel=kvm" "  KVM, q35 machine"
 check_eq "$(field config/$P.net_device)" "virtio-net-pci" "  PCI network device"
 check_eq "$(field config/$P.qemu_dir)" null "  no UEFI firmware directory"
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with ports a run's tree is attached to"
+check_contains "$(field config/$P.extra_qemu_args)" '"-device","virtio-balloon-pci,free-page-reporting=on"' \
+    "  the provider gets a PCI balloon that reports free pages"
 check_contains "$(field config/$P.extra_qemu_args)" '"-vga","std"' \
     "  a standard VGA after the provider's -vga none, without which Debian 13's GRUB resets the machine (#70)"
 check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  a disposable boot's writes are discarded"
@@ -187,6 +191,8 @@ check_eq "$(field config/vm.box_url)" \
     "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box" \
     "  fetched from its public release on first boot (#8)"
 check_eq "$(field config/$P.machine)" "virt,accel=hvf,highmem=on" "  HVF"
+check_lacks "$(field config/$P.extra_qemu_args)" "free-page-reporting=on" \
+    "  QEMU cannot punch holes in the shared file on macOS"
 check_eq "$(field config/notify_forwarder.enable)" true "  notify forwarder enabled (disabling it breaks boot)"
 # The plugin's own guest receiver writes into the files an event names, and
 # truncates one it reads as empty, so the host's payload could end up empty (#84).
