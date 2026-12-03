@@ -1,0 +1,108 @@
+name: Registry disk trial
+
+on:
+  push:
+    branches: [trial/registry-disk]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: registry-disk-trial
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      layer: ${{ steps.disk.outputs.layer }}
+      blocks: ${{ steps.disk.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: 1.2.3
+      - id: disk
+        name: Publish one deterministic raw disk layer
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          python3 scripts/registry-disk-trial.py generate
+          printf '%s' "$GHCR_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          oras push ghcr.io/antimatter-studios/fs-linux-test-harness-trial-disk:trial \
+            --annotation "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --artifact-type application/vnd.antimatter-studios.trial-disk.v1 \
+            trial.raw:application/vnd.antimatter-studios.raw-disk
+
+  cold-gate:
+    needs: publish
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: |
+          runner-gate pick linux-x64-kvm
+          # The gate may fall back to GitHub-hosted when Ryzen is unavailable.
+          grep -Fxq 'runner=ryzen-linux-x64' "$GITHUB_OUTPUT"
+
+  cold:
+    needs: [publish, cold-gate]
+    runs-on: ${{ needs.cold-gate.outputs.runner }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Try cold range, verify full layer, and inject faults
+        env:
+          MIRROR: http://registry-mirror-ghcr-io.arc-systems.svc.cluster.local:5000
+          LAYER: ${{ needs.publish.outputs.layer }}
+          BLOCKS: ${{ needs.publish.outputs.blocks }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: python3 scripts/registry-disk-trial.py cold
+
+  warm-gate:
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: [publish, cold]
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: |
+          runner-gate pick linux-x64-kvm
+          # The gate may fall back to GitHub-hosted when Ryzen is unavailable.
+          grep -Fxq 'runner=ryzen-linux-x64' "$GITHUB_OUTPUT"
+
+  warm:
+    needs: [publish, warm-gate]
+    runs-on: ${{ needs.warm-gate.outputs.runner }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify ranges from the second job
+        env:
+          MIRROR: http://registry-mirror-ghcr-io.arc-systems.svc.cluster.local:5000
+          LAYER: ${{ needs.publish.outputs.layer }}
+          BLOCKS: ${{ needs.publish.outputs.blocks }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: python3 scripts/registry-disk-trial.py warm
