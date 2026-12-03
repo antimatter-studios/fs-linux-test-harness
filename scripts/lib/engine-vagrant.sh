@@ -288,8 +288,9 @@ engine_vagrant_follow() {
 engine_vagrant_up_log() { printf '%s/vagrant-up.log\n' "$FLTH_MACHINE_DIR"; }
 
 # WHAT VAGRANT SAID WHEN IT COULD NOT FETCH THE BOX (#145). Vagrant's up ends with
-# one of three messages and exit status 1, the same as any other failure, so the
-# words are all there is. They are Vagrant 2.4.9's, from its locale file:
+# exit status 1, the same as any other failure, so read Vagrant 2.4.9's messages
+# from its locale file. A checksum mismatch is terminal and its expected and
+# received hashes have already been shown by the log follower. For downloads:
 # box_add_short_not_found, for the catalog, and downloader_error and
 # box_metadata_download_error, for the box's own URL. Its downloader passes on
 # curl's message, which holds the HTTP status when there was one.
@@ -302,6 +303,9 @@ engine_box_failure() {
     local log what error status
     log="$(engine_vagrant_up_log)"
     [ -f "$log" ] || return 1
+    if grep -Fq 'The checksum of the downloaded box did not match the expected' "$log"; then
+        return 2
+    fi
     if grep -q 'could not be accessed in the remote catalog' "$log"; then
         what="the box catalog $(sed -n 's/^URL: //p' "$log" | head -n 1 | tr -d '[]"')"
         error="$(sed -n 's/^Error: //p' "$log" | head -n 1)"

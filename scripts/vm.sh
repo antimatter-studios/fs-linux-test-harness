@@ -794,6 +794,10 @@ boot_engine() {
             box_wait=$((box_wait * 2))
             [ "$box_wait" -le "$BOX_RETRY_MAX_WAIT" ] || box_wait="$BOX_RETRY_MAX_WAIT"
             continue
+        elif [ "$?" -eq 2 ]; then
+            echo "vm: the downloaded box failed its checksum check. No VM was started." >&2
+            confirmed_stopped || true
+            return 1
         fi
         console="$(engine_console_log)"
         if [ ! -s "$console" ]; then

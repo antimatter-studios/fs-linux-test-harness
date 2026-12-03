@@ -6,6 +6,7 @@
 #
 #   ci-setup-linux.sh                    set the runner up
 #   ci-setup-linux.sh --box-cache-key    print the box cache key only; changes nothing
+#   ci-setup-linux.sh --add-box          fetch the pinned amd64 box into Vagrant's cache
 #
 # The harness's own CI runs it (through .github/actions/install-vagrant-qemu)
 # and so does every consumer's, from its sibling checkout:
@@ -77,26 +78,56 @@ ci_guest() {
     fi
 }
 
-# The box the Vagrantfile pins for that guest on Linux hosts, read from the
-# Vagrantfile itself so a cache key cannot name a box the harness no
-# longer boots.
-box_cache_key() {
-    local guest pin box box_version
-    guest="$(ci_guest)"
-    pin="$(grep -E "^ *\"$guest\" => \[\"cloud-image/" "$HARNESS/vagrant/Vagrantfile" | head -1)"
-    box="$(sed -n 's/.*=> \["\(cloud-image[^"]*\)", "\([^"]*\)"\].*/\1/p' <<<"$pin")"
-    box_version="$(sed -n 's/.*=> \["\(cloud-image[^"]*\)", "\([^"]*\)"\].*/\2/p' <<<"$pin")"
-    if [ -z "$box" ] || [ -z "$box_version" ]; then
+# Read the same pin the Vagrantfile uses, for both the cache key and prefetch.
+box_version() {
+    local guest="$1" version
+    version="$(grep -F "\"$guest\" => [\"cloud-image/$guest\", " "$HARNESS/vagrant/Vagrantfile" \
+        | sed -n 's/.*=> \["cloud-image\/[^"]*", "\([^"]*\)"\].*/\1/p')" || true
+    if [ -z "$version" ]; then
         echo "ci-setup-linux: could not read the pinned Linux box for $guest from vagrant/Vagrantfile" >&2
         return 1
     fi
-    echo "vagrant-box-${box//\//-}-${box_version}-amd64"
+    printf '%s\n' "$version"
 }
 
-if [ "${1:-}" = --box-cache-key ]; then
-    box_cache_key
-    exit
-fi
+box_cache_key() {
+    local guest version
+    guest="$(ci_guest)"
+    version="$(box_version "$guest")" || return 1
+    printf 'vagrant-box-cloud-image-%s-%s-amd64\n' "$guest" "$version"
+}
+
+add_box() {
+    local guest version output rc=0
+    guest="$(ci_guest)"
+    version="$(box_version "$guest")" || return
+    output="$(VAGRANT_NO_COLOR=1 vagrant box add --box-version "$version" --provider libvirt \
+        --architecture amd64 "$HARNESS/vagrant/boxes/$guest.json" 2>&1)" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        printf '%s\n' "$output"
+        return 0
+    fi
+
+    # Vagrant checks name, version, provider and architecture before fetching.
+    # This error also covers another process installing the same box first.
+    if grep -Fq "The box you're attempting to add already exists." <<<"$output"; then
+        printf 'The pinned %s box %s (libvirt, amd64) is already installed.\n' "$guest" "$version"
+        return 0
+    fi
+    printf '%s\n' "$output" >&2
+    return "$rc"
+}
+
+case "${1:-}" in
+    --box-cache-key)
+        box_cache_key
+        exit
+        ;;
+    --add-box)
+        add_box
+        exit
+        ;;
+esac
 
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     echo "ci-setup-linux: for x86_64 Linux CI runners; this is $(uname -s) $(uname -m)." >&2

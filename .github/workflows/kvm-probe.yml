@@ -103,8 +103,7 @@ jobs:
       - name: Fetch the pinned boxes
         run: |
           for guest in debian-12 debian-13; do
-            ver="$(sed -n "s/.*\"$guest\" => \[\"cloud-image\/$guest\", \"\([^\"]*\)\"\].*/\1/p" vagrant/Vagrantfile)"
-            vagrant box add "cloud-image/$guest" --box-version "$ver" --provider libvirt
+            FLTH_VM_GUEST="$guest" scripts/ci-setup-linux.sh --add-box
           done
           find ~/.vagrant.d/boxes -type f | xargs ls -l
       - name: The harness's own QEMU command line for the Debian 13 box

@@ -33,8 +33,9 @@
 #                              where the box comes from and what it
 #                              answered, when no VM started because the
 #                              box could not be fetched and a later try
-#                              may succeed. Non-zero, and nothing, for
-#                              any other failure.
+#                              may succeed. Exit 2 for a checksum mismatch,
+#                              whose hashes the engine has already shown.
+#                              Exit 1 for any other failure.
 #   engine_console_log        print the path of the file holding the
 #                              console of the latest boot, failed or
 #                              not. It may be missing or empty: a boot

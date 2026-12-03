@@ -61,4 +61,77 @@ else
     ok "the smoke jobs do not save a box cache under their own ref"
 fi
 
+# Cold boots and CI prefetch must use the same release metadata and cache identity.
+new_sandbox
+mkdir -p "$SANDBOX/bin"
+cat > "$SANDBOX/bin/vagrant" <<'STUB'
+#!/usr/bin/env bash
+case "${PREFETCH_RESULT:-}" in
+    installed)
+        if [ "$FLTH_VM_GUEST" = debian-12 ]; then
+            cat >&2 <<'DETAIL'
+The box you're attempting to add already exists. Remove it before
+adding it again or add it with the `--force` flag.
+
+Name: cloud-image/debian-12
+Provider: libvirt
+Version: 20260909.2596.0
+DETAIL
+            exit 1
+        fi
+        ;;
+    unavailable)
+        echo 'The requested URL returned error: 503' >&2
+        exit 1
+        ;;
+esac
+printf '%s\n' "$@"
+STUB
+chmod +x "$SANDBOX/bin/vagrant"
+probe="$(cat "$REPO/.github/workflows/kvm-probe.yml")"
+check_contains "$wf" 'scripts/ci-setup-linux.sh --add-box' "the cache uses the local catalog"
+check_contains "$probe" 'scripts/ci-setup-linux.sh --add-box' "the KVM probe uses the same catalog"
+for guest in debian-12 debian-13; do
+    case "$guest" in
+        debian-12) version=20260909.2596.0 ;;
+        debian-13) version=20260914.2601.0 ;;
+    esac
+    catalog="$REPO/vagrant/boxes/$guest.json"
+    expected="$(printf '%s\n' box add --box-version "$version" --provider libvirt --architecture amd64 "$catalog")"
+    actual="$(cd "$SANDBOX" && PATH="$SANDBOX/bin:$PATH" FLTH_VM_GUEST="$guest" \
+        "$REPO/scripts/ci-setup-linux.sh" --add-box)"
+    check_eq "$actual" "$expected" "$guest prefetch preserves its version, provider and architecture"
+    check_eq "$(ruby -rjson -e '
+      catalog, guest, version = ARGV
+      box = JSON.parse(File.read(catalog))
+      abort unless box.fetch("name") == "cloud-image/#{guest}"
+      entry, extra = box.fetch("versions")
+      abort if extra || entry.fetch("version") != version
+      base = "https://github.com/antimatter-studios/fs-linux-test-harness/releases/download/debian-vm-disks-20260914"
+      architectures = entry.fetch("providers").map do |provider|
+        arch = provider.fetch("architecture")
+        abort unless provider.fetch("name") == "libvirt"
+        abort unless provider.fetch("checksum_type") == "sha256" && provider.fetch("checksum").match?(/\A[0-9a-f]{64}\z/)
+        abort unless provider.fetch("url") == "#{base}/#{guest}-#{version}-libvirt-#{arch}.box"
+        arch
+      end
+      puts architectures.sort.join(",")
+    ' "$catalog" "$guest" "$version" 2>/dev/null)" amd64,arm64 "$guest catalog pins both Linux release assets with SHA-256"
+done
+
+out="$(
+    set -e
+    cd "$SANDBOX"
+    export PREFETCH_RESULT=installed
+    for guest in debian-12 debian-13; do
+        PATH="$SANDBOX/bin:$PATH" FLTH_VM_GUEST="$guest" "$REPO/scripts/ci-setup-linux.sh" --add-box
+    done
+)" 2>"$SANDBOX/prefetch-error"
+check_eq "$?" 0 "the probe can prefetch when the first exact box is already installed"
+check_contains "$out" "$REPO/vagrant/boxes/debian-13.json" "the probe still prefetches its second box"
+out="$(cd "$SANDBOX" && PATH="$SANDBOX/bin:$PATH" PREFETCH_RESULT=unavailable \
+    FLTH_VM_GUEST=debian-12 "$REPO/scripts/ci-setup-linux.sh" --add-box 2>&1)"
+check_eq "$?" 1 "a real download failure still fails prefetch"
+check_contains "$out" "The requested URL returned error: 503" "Vagrant's failure is reported"
+
 finish box-cache

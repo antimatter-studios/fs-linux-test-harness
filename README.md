@@ -567,6 +567,12 @@ falling back.
 | Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
 | Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `vagrant-qemu` | none (SeaBIOS) | virtiofs, attached per run |
 
+Linux Debian 12 and 13 boxes come from the [Debian VM disks release](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914).
+Vagrant verifies their SHA-256 checksums against the catalog checked into `vagrant/boxes/`.
+The box name, version and architecture still identify the cached copy.
+The [package source instructions](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914#user-content-debian-package-sources)
+show how to list the exact source versions in each disk and get them from Debian Snapshot.
+
 **Apple Silicon smoke runs have been recorded.** The latest, on
 2026-11-20 (#162, #164), ran `tests/smoke.sh` from `main` at e0458d2 with
 the virtiofsd port release 1.14.0.1 (its `--version` prints 1.14.0),
@@ -691,14 +697,15 @@ there is no console to read and the three attempts above do not apply.
 When Vagrant reports that the box catalog or the box's download failed with
 a 5xx, a 408, 425 or 429, or no answer at all, `up` waits 30, 60 and then 120
 seconds between tries, for 15 minutes at most. It then fails
-naming the catalog and what it answered:
+naming the download or catalog and what it answered:
 
 ```text
-vm: the box could not be fetched: the box catalog https://vagrantcloud.com/cloud-image/debian-12 answered HTTP 503, and was still failing after 900s. No VM was started.
+vm: the box could not be fetched: the box download answered HTTP 503, and was still failing after 900s. No VM was started.
 ```
 
-Any other 4xx is an answer waiting will not change, and takes the ordinary
-boot retries.
+A checksum mismatch stops immediately and prints the expected and received
+hashes. Any other 4xx is an answer waiting will not change, and takes the
+ordinary boot retries.
 
 ### The engine interface
 
