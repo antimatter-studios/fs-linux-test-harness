@@ -35,7 +35,7 @@ CLASSES = %w[linux-x64 linux-x64-kvm linux-arm64 macos-arm64 windows-x64 windows
 # is added here, on purpose.
 EXPECTED = {
   "ci.yml" => { "changes" => "linux-x64", "unit-linux" => "linux-x64", "unit-macos" => "macos-arm64",
-                "smoke-x86_64" => "linux-x64-kvm", "ci-ok" => "linux-x64", "release" => "linux-x64" },
+                "smoke-x86_64" => "linux-x64-kvm", "layer-x86_64" => "linux-x64-kvm", "ci-ok" => "linux-x64", "release" => "linux-x64" },
   "box-cache.yml" => { "save" => "linux-x64-kvm" },
   "kvm-probe.yml" => { "probe-arm64" => "linux-arm64", "probe-x64" => "linux-x64-kvm",
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },

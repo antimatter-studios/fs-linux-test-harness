@@ -1,0 +1,10 @@
+dosfstools
+e2fsprogs
+erofs-utils
+exfatprogs
+fdisk
+mtools
+ntfs-3g
+openssl
+python3
+squashfs-tools

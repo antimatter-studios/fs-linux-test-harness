@@ -39,7 +39,7 @@ in_tree one up >/dev/null 2>&1
 check_eq "$?" 0 "and others join it"
 
 # A guest from a harness that kept no record cannot be vouched for.
-rm -f "$FLTH_CACHE_DIR/machines/shared-debian-12/shared-boot"
+rm -f "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/shared-boot"
 out="$(in_tree two up 2>&1)"
 check_eq "$?" 1 "a guest with no record is refused"
 check_contains "$out" "no record" "and says so"

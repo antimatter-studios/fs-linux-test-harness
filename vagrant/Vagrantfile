@@ -240,6 +240,20 @@ Vagrant.configure("2") do |config|
     config.vm.box_version = version
     config.vm.box_url = File.expand_path("boxes/#{guest}.json", __dir__)
   end
+  # A PREPARED GUEST LAYER (scripts/guest-layer.sh): a qcow2 over the box holding what
+  # the setup installs. The provider makes the machine's own image over whatever
+  # image_path names instead of over the box, so the chain is box <- layer <- machine
+  # image <- the disposable boot's temporary overlay, and nothing of the layer is copied.
+  # Only a layer `guest-layer.sh use` accepted is named here; a machine made before
+  # keeps the image it has, so it must be destroyed when the layer changes.
+  layer = ENV["FLTH_VM_LAYER"].to_s
+  unless layer.empty? || layer =~ %r{\A/[A-Za-z0-9._/ -]*\z}
+    raise "FLTH_VM_LAYER must be an absolute path, got #{layer.inspect}"
+  end
+  # The boot that BUILDS a layer must not have Vagrant replace the box's SSH key: the new
+  # key would be kept in the layer, and every guest from it would trust one host's key.
+  config.ssh.insert_key = false if ENV["FLTH_VM_LAYER_BUILD"] == "1"
+
   config.vm.box_architecture = (host == :linux_x86_64 ? "amd64" : "arm64")
   config.vm.box_check_update = false
   config.vm.hostname = vm_name
@@ -262,7 +276,11 @@ Vagrant.configure("2") do |config|
     qe.ssh_port = Integer(ssh_port)
     qe.ssh_auto_correct = true
     qe.disk_resize = disk
-    qe.image_path = published_base if published_boot
+    if published_boot
+      qe.image_path = published_base
+    elsif !layer.empty?
+      qe.image_path = [layer]
+    end
 
     # A DISPOSABLE BOOT NEVER WRITES THE MACHINE'S DISK. With snapshot=on
     # QEMU opens the disk read-only and sends every write to a temporary

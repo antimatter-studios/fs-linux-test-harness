@@ -26,7 +26,7 @@ RUN=("$VM" session)
 
 C="$SANDBOX/consumer"
 make_consumer "$C" run-test
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 OUT="$SANDBOX/out"
 mkdir -p "$OUT"
 
