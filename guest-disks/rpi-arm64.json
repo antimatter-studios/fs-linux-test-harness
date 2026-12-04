@@ -1,0 +1,11 @@
+{
+  "manifest_digest": "UNPUBLISHED",
+  "repository": "antimatter-studios/fs-linux-test-harness-guest-disk",
+  "guest": "rpi",
+  "architecture": "aarch64",
+  "virtual_size_gib": 0,
+  "box_name": "christhomas/vagrant-rpi-bookworm-arm64",
+  "box_version": "1.0.0",
+  "box_url": "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box",
+  "box_sha256": "e2d8c166b44a119544032ff6891a42b4b2105dc52796daf39ab387ae24cbe896"
+}

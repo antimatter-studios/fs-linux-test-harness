@@ -48,6 +48,7 @@ EXPECTED = {
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
   "zfs-vm-disk-trial.yml" => { "trial" => DISK_BUILDER, "publish" => "linux-x64" },
+  "guest-disks.yml" => { "publish" => "linux-x64" },
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "smoke-tcg" => %w[ruby perl jq lsb-release],

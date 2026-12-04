@@ -1,0 +1,86 @@
+name: Publish guest base disks
+
+# Each guest's base disk is its Vagrant box's disk, unchanged, published to GHCR
+# so the QEMU engine boots it with no Vagrant box (#355, stage 2). It runs when
+# a pin or what builds one changes on main, and publishes only content keys the
+# registry does not already have. The pins it writes are saved as an artifact,
+# to be checked in to guest-disks/ by a pull request, as the ZFS disk's are.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - guest-disks/**
+      - vagrant/boxes/**
+      - .github/guest-disk-publish.sh
+      - .github/guest-disk-chunks.py
+      - .github/workflows/guest-disks.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-disk-publication
+  cancel-in-progress: false
+
+jobs:
+  publish-gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  publish:
+    needs: publish-gate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ needs.publish-gate.outputs.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        disk: [debian-12-amd64, debian-12-arm64, debian-13-amd64, debian-13-arm64, rpi-arm64]
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GHCR_TOKEN: ${{ github.token }}
+      DISK: ${{ matrix.disk }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install inspection and registry tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils jq curl python3
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        with:
+          version: 1.2.3
+      - name: Find the content key
+        id: key
+        run: bash .github/guest-disk-publish.sh key "$DISK"
+      - name: Fetch the box and check its pinned SHA-256
+        if: steps.key.outputs.exists == 'false'
+        run: bash .github/guest-disk-publish.sh build "$DISK" "$RUNNER_TEMP/disk"
+      - name: Publish, then read it back anonymously through the pin
+        if: steps.key.outputs.exists == 'false'
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+        run: bash .github/guest-disk-publish.sh push "$DISK" "$RUNNER_TEMP/disk" "$KEY"
+      - name: Write the pin for an existing disk
+        if: steps.key.outputs.exists == 'true'
+        env:
+          DIGEST: ${{ steps.key.outputs.digest }}
+        run: mkdir -p "$RUNNER_TEMP/disk" && bash .github/guest-disk-publish.sh pin "$DISK" "$RUNNER_TEMP/disk" "$DIGEST"
+      - name: Save the pin to check in
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-disk-pin-${{ matrix.disk }}
+          path: ${{ runner.temp }}/disk/${{ matrix.disk }}.json
+          if-no-files-found: error
