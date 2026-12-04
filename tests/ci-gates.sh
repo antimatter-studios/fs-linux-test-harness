@@ -123,11 +123,36 @@ files.each do |wf|
   check (expected.keys - jobs.keys).empty?, "#{wf}: every job listed here exists (#{(expected.keys - jobs.keys).join(' ')})"
 end
 
+# The draft switch (the rollout of rust-fs-ext4#723): a draft pull request
+# takes no runner, and marking it ready for review starts its full pipeline.
+# GitHub's default pull_request types leave out ready_for_review, so a draft
+# turned ready would start nothing. Every job that could take a runner on its
+# own (no needs, or a condition that overrides success()) is false for a draft
+# and true on every other event, so push, merge_group and dispatch runs, and
+# ci-ok, are unchanged. A workflow that runs only on close is left alone.
+READY_PR = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+files.each do |wf|
+  doc = YAML.load(File.read(File.join(github, "workflows", wf)))
+  on = doc.key?("on") ? doc["on"] : doc[true]
+  pr = on.is_a?(Hash) ? (on.key?("pull_request") ? (on["pull_request"] || {}) : nil) :
+       (Array(on).include?("pull_request") ? {} : nil)
+  next if pr.nil?
+  types = Array(pr["types"])
+  next if !types.empty? && (types - %w[closed]).empty?
+  check (%w[opened synchronize reopened ready_for_review] - types).empty?,
+        "#{wf}: pull requests start it when opened, pushed, reopened and marked ready (#{types.inspect})"
+  doc["jobs"].each do |id, job|
+    cond = job["if"].to_s.strip
+    next unless needs(job).empty? || cond.gsub(/\s/, "") =~ /always\(\)|cancelled\(\)|failure\(\)|success\(\)/
+    check cond == READY_PR || cond.start_with?("(#{READY_PR}) && "), "#{wf}: #{id} takes no runner for a draft"
+  end
+end
+
 ci = YAML.load_file(File.join(github, "workflows", "ci.yml"))
 jobs = ci["jobs"]
 judged = jobs.keys.reject { |id| %w[ci-ok ci-ok-gate].include?(id) || needs(jobs[id]).include?("ci-ok") || needs(jobs[id]).include?("ci-ok-gate") }
 check (judged - needs(jobs["ci-ok"])).empty?, "ci-ok judges every job before it (#{(judged - needs(jobs['ci-ok'])).join(' ')})"
-check jobs["ci-ok"]["if"] == "always()", "ci-ok runs whatever became of the jobs before it"
+check jobs["ci-ok"]["if"] == "(#{READY_PR}) && always()", "ci-ok runs whatever became of the jobs before it, but not for a draft"
 check File.read(File.join(github, "workflows", "ci.yml")) =~ /^  merge_group:$/, "ci.yml runs for the merge queue"
 RUBY
 )"
