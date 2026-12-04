@@ -157,7 +157,7 @@ bin="$SANDBOX/bin"
 mkdir -p "$bin"
 cat > "$bin/curl" <<'STUB'
 #!/usr/bin/env bash
-out="" url="" accept="" auth="" retries=0 write_out=""
+out="" url="" accept="" auth="" retries=0 write_out="" headers=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
@@ -169,6 +169,7 @@ while [ "$#" -gt 0 ]; do
             shift 2 ;;
         --retry) retries="$2"; shift 2 ;;
         --retry-delay) shift 2 ;;
+        --dump-header) headers="$2"; shift 2 ;;
         -w | --write-out) write_out="$2"; shift 2 ;;
         -*) shift ;;
         *) url="$1"; shift ;;
@@ -177,6 +178,14 @@ done
 printf '%s|accept=%s|auth=%s|retries=%s\n' "$url" "$accept" "$auth" "$retries" >> "$FLTH_TEST_CURL_LOG"
 fail() {
     local i
+    if [ -n "$headers" ]; then
+        case "$url" in
+            https://github.com/*)
+                printf '%s\r\n' 'HTTP/1.1 200 Connection established' '' 'HTTP/2 302' \
+                    'Location: https://release-assets.githubusercontent.com/download?sig=private-query' '' ;;
+        esac > "$headers"
+        printf 'HTTP/2 %s\r\n\r\n' "$1" > "$headers"
+    fi
     for i in $(seq 0 "$retries"); do echo "curl: (22) The requested URL returned error: $1" >&2; done
     if [ -n "$write_out" ]; then
         host=api.github.com
@@ -378,6 +387,9 @@ install outage download
 check_eq "$status" 0 "outage: the install succeeds when every release download attempt answers 504"
 installed_is_the_release outage
 check_contains "$out" "returned error: 504" "outage: the 504s are still shown"
+check_contains "$out" "302 from github.com" "outage: the diagnostic names the redirecting hop"
+check_lacks "$out" "private-query" "outage: the diagnostic omits signed redirect queries"
+check_lacks "$out" "200 from github.com" "outage: a proxy tunnel is not a release download hop"
 check_contains "$out" "504 from release-assets.githubusercontent.com" \
     "outage: the diagnostic names the host that returned the 504"
 check_contains "$out" "$tarball: OK" "outage: the tarball fetched through the API passes its pinned SHA-256"
