@@ -84,7 +84,7 @@ output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
 check_eq "$?" 0 "a guest that has stopped no longer counts against the job"
 vm down > "$SANDBOX/down" 2>&1
 : > "$other/stub.alive"
-output="$(GITHUB_ACTIONS= FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+output="$(GITHUB_ACTIONS='' FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
 check_eq "$?" 0 "off CI the job budget does not apply"
 vm down > "$SANDBOX/down" 2>&1
 check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB kept for the runner)' \
