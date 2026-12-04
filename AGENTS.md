@@ -6,8 +6,8 @@ real Linux tools to test against. It owns the VM's lifecycle (`up`, `run`,
 consumer on the host shares, the shared directory, the consumer
 repository mounted at `/repo`, and the guest's own poweroff deadline. It knows
 nothing about what a consumer tests: no filesystem, no toolchain, no package.
-A consumer checks it out as a sibling (`../fs-linux-test-harness`), pinned by
-tag, includes `vm.chores.yml`, and brings its own setup script.
+A consumer checks it out as a sibling (`../fs-linux-test-harness`), following the
+`latest` tag, includes `vm.chores.yml`, and brings its own setup script.
 
 This file is the fast path for an agent picking up work here. It points at the
 existing docs rather than duplicating them:
@@ -470,22 +470,22 @@ prints `PASS  <name> (N checks)` and sets the exit status.
 
 ## Releasing
 
-Consumers pin a tag, so a fix reaches them only once it is released.
+Consumers follow `latest` to receive stable releases.
 
 1. A pull request moves `## [Unreleased]` into `## vX.Y.Z — <date>` in
    `CHANGELOG.md`, without editing the entries, and moves the README to the
-   new version: the `Release:` badge under the title and the quickstart's
-   `LINUX_HARNESS_REF`. `tests/readme-version.sh` refuses a README whose
-   badge, or any harness version it names, is not the newest `## vX.Y.Z`
-   heading in `CHANGELOG.md` — so a release PR that forgets it is red.
+   new version: the `Release:` badge under the title. `tests/readme-version.sh` checks
+   that the badge names the newest release in `CHANGELOG.md` and that the
+   quickstart follows `latest`.
 2. Once it is merged and `ci-ok` is green on `main`, tag the merge commit
    `vX.Y.Z` and push the tag. A version-tag push runs the full CI pipeline;
    after `ci-ok` succeeds, its `release` job publishes a GitHub Release with
    that tagged commit's matching CHANGELOG section. Verify that job and the
    published release before reporting success. Retries preserve an existing
-   published release, and an older tag cannot replace a newer latest release.
-   There is no build artifact: consumers still pin the tag. The pre-push guard
-   refuses a version tag whose CHANGELOG section is missing.
+   published release. After publication the job advances the `latest` Git tag
+   if its current version is the same or older. Verify the decision in the
+   same job log. Use a version tag to reproduce an older run. The pre-push
+   guard refuses a version tag whose CHANGELOG section is missing.
 
 Semver, with breaking changes allowed in a minor version until 1.0. A change
 a consumer must act on (a renamed task, a config key, a new host requirement)
