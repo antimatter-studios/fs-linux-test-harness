@@ -89,8 +89,8 @@ if tcg
   tb_size = ENV.fetch("FLTH_VM_TB_MIB", "0")
   accel_args = ["-accel", "tcg,thread=multi"]
   if tb_size != "0"
-    unless tb_size.match?(/\A[1-9][0-9]{0,9}\z/) && (128..4_294_967_295).cover?(tb_size.to_i)
-      raise "FLTH_VM_MEM must be a valid TCG cache size in MiB, got #{tb_size.inspect}"
+    unless tb_size.match?(/\A[1-9][0-9]{0,9}\z/) && (1..4_294_967_295).cover?(tb_size.to_i)
+      raise "FLTH_VM_TB_MIB must be a valid TCG cache size in MiB, got #{tb_size.inspect}"
     end
     accel_args[1] += ",tb-size=#{tb_size}"
   end

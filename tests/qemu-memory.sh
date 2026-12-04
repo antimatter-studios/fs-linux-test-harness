@@ -92,7 +92,14 @@ check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB
 
 output="$(FLTH_ACCELERATOR=tcg FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
 check_eq "$?" 1 "TCG guest refuses a budget that only covers native boot"
-check_contains "$output" 'ram_mib=2048 tb_mib=1024 overhead_mib=384 total_mib=3456 limit_mib=2432' "TCG admission budgets for QEMU's automatic cache"
+check_contains "$output" 'ram_mib=2048 tb_mib=128 overhead_mib=384 total_mib=2560 limit_mib=2432' "Vagrant admission uses the same default TCG cache as the standalone helper"
+output="$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=0 FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
+check_eq "$?" 1 "an explicit automatic cache still counts toward admission"
+check_contains "$output" 'ram_mib=2048 tb_mib=1024 overhead_mib=384 total_mib=3456 limit_mib=2432' "TCG admission budgets for QEMU's automatic cache when explicitly requested"
+output="$(FLTH_ACCELERATOR=tcg FLTH_TCG_TB_SIZE_MIB=64 FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
+check_contains "$output" 'ram_mib=2048 tb_mib=64 overhead_mib=384 total_mib=2496 limit_mib=2432' "the shared cache override reaches Vagrant admission without clamping RAM"
+check_contains "$(FLTH_ACCELERATOR=tcg FLTH_TCG_TB_SIZE_MIB=64 vm config)" 'vm.tcg_cache_limit_mib=64' "the shared cache override is also used for the launch"
+check_contains "$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=512 FLTH_TCG_TB_SIZE_MIB=64 vm config)" 'vm.tcg_cache_limit_mib=512' "an explicit Vagrant cache setting keeps precedence"
 check_contains "$(FLTH_ACCELERATOR=tcg vm config)" 'machines/shared-debian-12-disk-tmp-tcg' "TCG selects its own shared guest state"
 # The guest's architecture is exported to every script vm.sh starts, so naming
 # the host's own must not name another machine.

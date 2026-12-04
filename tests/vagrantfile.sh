@@ -205,6 +205,9 @@ check_contains "$(field config/$P.extra_qemu_args)" 'size=256M,share=on' "  the 
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  TCG reserves the same hot-plug ports"
 check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  TCG uses a disposable overlay"
 check_eq "$(field config/vm.boot_timeout)" 1200 "  an emulated boot is given 1200 s"
+FLTH_ACCELERATOR=tcg FLTH_VM_TB_MIB=64 evaluate linux-gnu x86_64 0 vagrant-qemu
+check_eq "$(field ok)" true "Vagrant accepts a shared cache override below the explicit FLTH_VM_MEM minimum"
+check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi,tb-size=64"' "  QEMU receives the same cache size that admission used"
 # --- TCG: FLTH_GUEST_ARCH picks the guest, and the host does not -----------------
 # The same Debian cloud box on every host, and only the emulated CPU differs. The
 # provider plugins stay the host's.

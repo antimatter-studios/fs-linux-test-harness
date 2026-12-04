@@ -18,6 +18,15 @@ flth_qemu_ram_mib() {
     printf '%s\n' "$((ram * scale))"
 }
 
+flth_tcg_cache_mib() {
+    local cache="${FLTH_TCG_TB_SIZE_MIB-128}"
+    if ! [[ "$cache" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$cache" -gt 1024 ]; then
+        printf 'vm: FLTH_TCG_TB_SIZE_MIB must be an integer from 1 to 1024, got %s\n' "$cache" >&2
+        return 1
+    fi
+    printf '%s\n' "$cache"
+}
+
 flth_resolve_vm_memory() {
     local guest_mib ceiling
     FLTH_QEMU_TB_LIMIT_MIB="${FLTH_VM_MEM:-0}"
@@ -33,6 +42,12 @@ flth_resolve_vm_memory() {
             return 1
         fi
         CFG_vm_memory="${FLTH_GUEST_MEM}M"
+    fi
+    # The shared cache setting controls translations only. The RAM ratio is
+    # kept for callers that explicitly opt into the Vagrant-specific limit.
+    if [ "${FLTH_ACCELERATOR:-}" = tcg ] && [ -z "${FLTH_VM_MEM+x}" ]; then
+        FLTH_QEMU_TB_LIMIT_MIB="$(flth_tcg_cache_mib)" || return
+        return 0
     fi
     [ "$FLTH_QEMU_TB_LIMIT_MIB" != 0 ] || return 0
 
@@ -54,11 +69,7 @@ flth_qemu_memory_check() {
     FLTH_QEMU_OVERHEAD_MIB=384
     if [ "$accel" = tcg ]; then
         if [ "$#" -lt 4 ]; then
-            FLTH_QEMU_TB_MIB="${FLTH_TCG_TB_SIZE_MIB-128}"
-            if ! [[ "$FLTH_QEMU_TB_MIB" =~ ^[1-9][0-9]{0,3}$ ]] || [ "$FLTH_QEMU_TB_MIB" -gt 1024 ]; then
-                printf 'vm: FLTH_TCG_TB_SIZE_MIB must be an integer from 1 to 1024, got %s\n' "$FLTH_QEMU_TB_MIB" >&2
-                return 1
-            fi
+            FLTH_QEMU_TB_MIB="$(flth_tcg_cache_mib)" || return
         elif [ "$4" = 0 ]; then
             # QEMU picks its own cache size when tb-size is omitted. Budget
             # for its 1 GiB automatic maximum on supported 64-bit hosts.
