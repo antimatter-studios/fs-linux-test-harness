@@ -26,7 +26,11 @@ require_tool ruby 'install ruby / brew install ruby' || { finish ci-gates; exit 
 # Our runner may have no locale (LANG unset), where Ruby reads files as
 # US-ASCII; the test runs under that locale on every host, and reads the
 # workflows as UTF-8 whatever the locale.
-results="$(LC_ALL=C LANG=C ruby -E UTF-8:UTF-8 -ryaml - "$REPO/.github" <<'RUBY' 2>&1
+# The Ruby is a here-document in a function, not inside "$( )": bash 3.2
+# (macOS) reads quotes in a here-document within a command substitution,
+# so one apostrophe in a Ruby comment there ends the file early.
+gates_ruby() {
+LC_ALL=C LANG=C ruby -E UTF-8:UTF-8 -ryaml - "$REPO/.github" <<'RUBY'
 github = ARGV[0]
 GATE_LABEL = "antimatter-vps-gate"
 OUTPUT = "${{ steps.pick.outputs.runner }}"
@@ -167,7 +171,8 @@ check (judged - needs(jobs["ci-ok"])).empty?, "ci-ok judges every job before it 
 check jobs["ci-ok"]["if"] == "(#{READY_PR}) && always()", "ci-ok runs whatever became of the jobs before it, but not for a draft"
 check File.read(File.join(github, "workflows", "ci.yml")) =~ /^  merge_group:$/, "ci.yml runs for the merge queue"
 RUBY
-)"
+}
+results="$(gates_ruby 2>&1)"
 while IFS="$(printf '\t')" read -r verdict what; do
     case "$verdict" in
         ok) ok "$what" ;;
