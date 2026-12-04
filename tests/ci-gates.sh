@@ -157,6 +157,11 @@ end
 
 ci = YAML.load_file(File.join(github, "workflows", "ci.yml"))
 jobs = ci["jobs"]
+%w[smoke-x86_64 layer-x86_64 smoke-tcg].each do |id|
+  peak = jobs.fetch(id).fetch("steps").find { |step| step["run"].to_s.include?("flth_report_ci_job_memory") }
+  check peak && peak["if"] == "always()" && peak.fetch("env", {}).fetch("FLTH_REQUIRE_JOB_PEAK", "").include?("runner.environment == 'self-hosted'"),
+        "ci.yml: #{id} always reports measured job memory and enforces 4 GiB on runner pods"
+end
 judged = jobs.keys.reject { |id| %w[ci-ok ci-ok-gate].include?(id) || needs(jobs[id]).include?("ci-ok") || needs(jobs[id]).include?("ci-ok-gate") }
 check (judged - needs(jobs["ci-ok"])).empty?, "ci-ok judges every job before it (#{(judged - needs(jobs['ci-ok'])).join(' ')})"
 check jobs["ci-ok"]["if"] == "(#{READY_PR}) && always()", "ci-ok runs whatever became of the jobs before it, but not for a draft"

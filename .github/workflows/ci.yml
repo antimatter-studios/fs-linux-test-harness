@@ -336,6 +336,7 @@ jobs:
     timeout-minutes: 45
     env:
       FLTH_VM_GUEST: debian-12
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
@@ -354,6 +355,13 @@ jobs:
         run: scripts/ci-setup-linux.sh --add-box
       - name: Build a layer and boot from it
         run: bash tests/smoke-layer/run.sh
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
   # The guest booted with software emulation (FLTH_ACCELERATOR=tcg) on our
   # x86_64 runner, which has no KVM: an x86_64 guest, and an emulated ARM64
@@ -434,6 +442,13 @@ jobs:
       - name: Destroy the guest
         if: always()
         run: scripts/vm.sh destroy || true
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
   # ci-ok-gate picks only ci-ok's runner. Like ci-ok it runs whatever became
   # of the jobs before it, and ci-ok falls back to GitHub's runner when it
