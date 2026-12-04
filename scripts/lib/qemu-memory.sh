@@ -1,5 +1,9 @@
 # shellcheck shell=bash
 
+# The owner's ceiling for a CI job, guest memfd, QEMU and host processes together.
+FLTH_JOB_MEMORY_MIB=4096
+FLTH_JOB_HOST_RESERVE_MIB=1024
+
 flth_qemu_memory_check() {
     local accel="$1" ram="$2" limit="${FLTH_HOST_MEMORY_LIMIT_MIB-unset}" scale=1
 
@@ -29,10 +33,19 @@ flth_qemu_memory_check() {
     FLTH_QEMU_TOTAL_MIB=$((FLTH_QEMU_GUEST_MIB + FLTH_QEMU_TB_MIB + FLTH_QEMU_OVERHEAD_MIB))
     printf '[vm] qemu-memory accelerator=%s ram_mib=%s tb_mib=%s overhead_mib=%s total_mib=%s limit_mib=%s\n' \
         "$accel" "$FLTH_QEMU_GUEST_MIB" "$FLTH_QEMU_TB_MIB" "$FLTH_QEMU_OVERHEAD_MIB" "$FLTH_QEMU_TOTAL_MIB" "$limit" >&2
-    # Reserve 1024 MiB of the 4096 MiB CI pod for the runner and helpers.
-    if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$FLTH_QEMU_TOTAL_MIB" -gt 3072 ]; then
-        printf 'vm: QEMU memory estimate of %s MiB exceeds the CI QEMU budget of 3072 MiB; no guest started\n' \
-            "$FLTH_QEMU_TOTAL_MIB" >&2
+    # A CI job has 4096 MiB in all (#314): 1024 MiB of it is the runner's and the
+    # helpers', and every QEMU the job runs at once shares the rest. The guests
+    # already running in this job are $3, their estimates added up (vm.sh,
+    # job_guests_mib); the smoke's second half runs two at once.
+    local others="${3:-0}" budget=$((FLTH_JOB_MEMORY_MIB - FLTH_JOB_HOST_RESERVE_MIB))
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ $((FLTH_QEMU_TOTAL_MIB + others)) -gt "$budget" ]; then
+        if [ "$others" -gt 0 ]; then
+            printf 'vm: QEMU memory estimate of %s MiB, with %s MiB for the guests this job already runs, exceeds the CI QEMU budget of %s MiB (a %s MiB job, %s MiB kept for the runner); no guest started\n' \
+                "$FLTH_QEMU_TOTAL_MIB" "$others" "$budget" "$FLTH_JOB_MEMORY_MIB" "$FLTH_JOB_HOST_RESERVE_MIB" >&2
+        else
+            printf 'vm: QEMU memory estimate of %s MiB exceeds the CI QEMU budget of %s MiB (a %s MiB job, %s MiB kept for the runner); no guest started\n' \
+                "$FLTH_QEMU_TOTAL_MIB" "$budget" "$FLTH_JOB_MEMORY_MIB" "$FLTH_JOB_HOST_RESERVE_MIB" >&2
+        fi
         return 1
     fi
     if [ "$limit" != unset ] && [ "$FLTH_QEMU_TOTAL_MIB" -gt "$limit" ]; then

@@ -884,9 +884,30 @@ host_memory_mib() {
     esac
 }
 
+# THE GUESTS A CI JOB ALREADY RUNS share its QEMU budget with the one booting
+# (#314). Each admitted boot leaves its estimate in its machine directory; a
+# machine whose QEMU is still in the process table counts, and this one does
+# not. The process table of a CI job is the job's own.
+QEMU_MEMORY_RECORD=qemu-memory-mib
+
+job_guests_mib() {
+    local dir mib total=0
+    for dir in "$FLTH_CACHE_DIR"/machines/*/; do
+        dir="${dir%/}"
+        [ "$dir" != "$FLTH_MACHINE_DIR" ] || continue
+        mib="$(cat "$dir/$QEMU_MEMORY_RECORD" 2>/dev/null)" || continue
+        case "$mib" in '' | *[!0-9]*) continue ;; esac
+        (FLTH_MACHINE_DIR="$dir"; engine_alive "$(engine_identity)") || continue
+        total=$((total + mib))
+    done
+    printf '%s\n' "$total"
+}
+
 host_memory_check() {
-    local available
-    flth_qemu_memory_check native "$CFG_vm_memory" || return
+    local available others=0
+    [ "${GITHUB_ACTIONS:-}" != true ] || others="$(job_guests_mib)"
+    flth_qemu_memory_check native "$CFG_vm_memory" "$others" || return
+    mkdir -p "$FLTH_MACHINE_DIR" && printf '%s\n' "$FLTH_QEMU_TOTAL_MIB" > "$FLTH_MACHINE_DIR/$QEMU_MEMORY_RECORD" || return
     available="$(host_memory_mib)" || available=""
     case "$available" in
         '' | *[!0-9]*)
