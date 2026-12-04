@@ -296,7 +296,7 @@ jobs:
           path: tests/smoke-consumer/.vm-share/results
           if-no-files-found: ignore
       - name: Record job memory peak
-        if: always() && !matrix.zfs
+        if: always()
         env:
           FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
         run: |
