@@ -7,6 +7,10 @@
 - `FLTH_HOST_MEMORY_WAIT_SECONDS` lets a guest boot wait for memory to become free instead of being refused at once.
 - `FLTH_GUEST_ARCH` (`x86_64` or `aarch64`) with `FLTH_ACCELERATOR=tcg` picks the emulated guest's architecture on any host, Apple Silicon included.
 
+- **The Debian 13 ZFS profile can boot a verified arm64 disk.** The harness
+  checks the pinned manifest and disk before boot. Guests without a matching
+  disk pin prepare ZFS with DKMS.
+
 ### Fixed
 
 - The CI setup bounds only the download of an apt-get install, not its unpacking: a timeout that cut dpkg off on a slow disk left it interrupted, and every retry then failed.

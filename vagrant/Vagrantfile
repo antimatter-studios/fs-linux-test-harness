@@ -135,7 +135,7 @@ console_log = flth_env("FLTH_VM_CONSOLE_LOG", %r{\A/[A-Za-z0-9._/ -]*\z}, "an ab
 published_base = ENV["FLTH_VM_PUBLISHED_BASE"].to_s
 published_boot = !published_base.empty?
 if published_boot
-  raise "The published disk requires Linux x86_64" unless host == :linux_x86_64
+  raise "The published disk requires Linux" if host == :macos_arm64
   seed_dir = File.join(File.dirname(ENV.fetch("VAGRANT_DOTFILE_PATH")), "nocloud-seed")
   seed_iso = File.join(seed_dir, "seed.iso").gsub(",", ",,")
 end
@@ -369,7 +369,15 @@ Vagrant.configure("2") do |config|
     end
 
     if platform != :rpi_arm64
-      seed_args = published_boot ? ["-drive", "file=#{seed_iso},media=cdrom,format=raw,readonly=on"] : []
+      seed_args = if !published_boot
+                    []
+                  elsif platform == :debian_arm64
+                    # The virt machine has no IDE bus for a CD-ROM.
+                    ["-drive", "file=#{seed_iso},if=none,id=flth-seed,format=raw,readonly=on",
+                     "-device", "virtio-blk-pci,drive=flth-seed"]
+                  else
+                    ["-drive", "file=#{seed_iso},media=cdrom,format=raw,readonly=on"]
+                  end
       qe.extra_qemu_args = console_args + display_args + hotplug_args + accel_args + seed_args +
                            (boot_cmdline.empty? ? [] : kernel_args)
     end

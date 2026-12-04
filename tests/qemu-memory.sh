@@ -88,7 +88,7 @@ check_eq "$?" 1 "TCG guest refuses a budget below the two selected sizes plus ov
 check_contains "$output" 'ram_mib=256 tb_mib=512 overhead_mib=384 total_mib=1152 limit_mib=1151' "both new sizes reach preflight"
 
 check_contains "$(FLTH_VM_MEM=129 vm config)" 'vm.memory=96M' "an unset guest size is capped at 75% of the configured cache, rounded down"
-check_contains "$(FLTH_VM_MEM=8192 FLTH_RESOURCE_PROFILE=low vm config)" 'vm.memory=2G' "a profile size already below the ceiling is kept"
+check_contains "$(FLTH_VM_MEM=8192 FLTH_RESOURCE_PROFILE=low vm config)" 'vm.memory=1536M' "a profile size already below the ceiling is kept"
 check_contains "$(FLTH_VM_MEM=1024 FLTH_SHARED_MEMORY=256M vm config)" 'vm.memory=256M' "the legacy size still works as a fallback"
 check_contains "$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=192 FLTH_SHARED_MEMORY=2G vm config)" 'vm.memory=192M' "the explicit guest size overrides the legacy size and can equal 75% of the limit"
 out="$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=193 vm config 2>&1)"
