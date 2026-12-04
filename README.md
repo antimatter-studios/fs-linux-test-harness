@@ -1122,9 +1122,14 @@ ceiling or a cgroup limit; budget separately for disk cache, helper processes,
 the runner and other jobs. It does not resize an already-running VM.
 
 On GitHub Actions the estimate must also fit within 3072 MiB, reserving
-1024 MiB of a 4096 MiB job budget for the runner and other processes. This
-admission estimate is not a measurement of peak pod memory; CI must measure
-the full job to establish that its workload fits.
+1024 MiB of a 4096 MiB job budget for the runner and other processes. The
+3072 MiB is the job's, not each guest's: a boot counts the estimates of the
+guests the job already runs, so the smoke's two 1 GiB profile guests (1408 MiB
+each) fit, and a second 1536 MiB guest beside one is refused, naming both
+estimates. Each admitted boot leaves its estimate in its machine directory as
+`qemu-memory-mib`, and a machine whose QEMU has left the process table no
+longer counts. This admission estimate is not a measurement of peak pod
+memory; CI must measure the full job to establish that its workload fits.
 
 Each standalone `run` or `exec` and each VM session prints a summary to
 stderr when it ends, including on command failure:

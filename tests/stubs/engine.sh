@@ -296,5 +296,7 @@ engine_stop_host_daemons() { return 0; }
 
 engine_alive() {
     [ -f "$STUB/ps_unreadable" ] && return 2
+    # Another machine's QEMU, for the job budget (#314): <identity>.alive.
+    [ -f "$1.alive" ] && return 0
     [ "$(cat "$STUB/state")" = running ]
 }

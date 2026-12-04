@@ -61,4 +61,33 @@ check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "only the admitted native
 vm down > "$SANDBOX/down" 2>&1
 check_eq "$?" 0 "the admitted native guest stops"
 
+# A CI job's guests share one budget (#314): smoke's second half runs two guests
+# at once, and each was admitted as though it were alone.
+other="$FLTH_CACHE_DIR/machines/other"
+mkdir -p "$other"
+echo 1920 > "$other/qemu-memory-mib"
+: > "$other/stub.alive"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 1 "CI refuses a guest that fits alone but not beside the job's running guest"
+check_contains "$output" 'QEMU memory estimate of 1920 MiB, with 1920 MiB for the guests this job already runs, exceeds the CI QEMU budget of 3072 MiB (a 4096 MiB job, 1024 MiB kept for the runner)' \
+    "the refusal names both estimates, the budget and the job ceiling"
+check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "the refused boot never calls the engine"
+echo 1408 > "$other/qemu-memory-mib"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1G vm up 2>&1)"
+check_eq "$?" 0 "smoke's two 1 GiB guests fit the CI budget together"
+check_eq "$(cat "$FLTH_CACHE_DIR"/machines/shared-*/qemu-memory-mib 2>/dev/null | head -1)" 1408 \
+    "an admitted boot records its estimate for the job's next guest"
+vm down > "$SANDBOX/down" 2>&1
+echo 1920 > "$other/qemu-memory-mib"
+rm -f "$other/stub.alive"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 0 "a guest that has stopped no longer counts against the job"
+vm down > "$SANDBOX/down" 2>&1
+: > "$other/stub.alive"
+output="$(FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 0 "off CI the job budget does not apply"
+vm down > "$SANDBOX/down" 2>&1
+check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB kept for the runner)' \
+    "a guest alone over the budget names the job ceiling too"
+
 finish qemu-memory
