@@ -517,6 +517,10 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.latest_release != '')
+    # Keep release jobs from racing during delete and create.
+    concurrency:
+      group: update-latest-tag
+      queue: max
     runs-on: ${{ needs.release-gate.outputs.runner }}
     timeout-minutes: 5
     permissions:

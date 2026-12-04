@@ -72,4 +72,35 @@ chmod +x .git/hooks/pre-push
 advance v0.13.2
 latest_is v0.13.3 'a competing newer update wins a stale push'
 
+# GitHub can refuse a tag update across workflow changes. A delete and a
+# create at main must work when the server refuses only the in-place update.
+rm .git/hooks/pre-push
+mkdir -p .github/workflows
+printf 'name: Changed CI\n' > .github/workflows/ci.yml
+git add .github/workflows/ci.yml
+git commit -qm 'change CI'
+git tag v0.13.4
+git push -q origin refs/tags/v0.13.4 "v0.13.3:refs/heads/main"
+cat > "$SANDBOX/remote/hooks/pre-receive" <<'HOOK'
+#!/bin/sh
+empty=0000000000000000000000000000000000000000
+while read -r old new ref; do
+    if [ "$ref" = refs/tags/latest ] && [ "$old" != "$empty" ] && [ "$new" != "$empty" ]; then
+        echo 'refusing to update workflow without `workflows` permission' >&2
+        exit 1
+    fi
+done
+HOOK
+chmod +x "$SANDBOX/remote/hooks/pre-receive"
+if bash "$REPO/scripts/release-latest.sh" v0.13.4 > "$SANDBOX/decision" 2>&1; then
+    bad 'a refused update to workflows that differ from main fails'
+else
+    check_contains "$(cat "$SANDBOX/decision")" 'workflows differ from main' 'a refused update to workflows that differ from main fails'
+fi
+latest_is v0.13.3 'a refused update to different workflows leaves latest intact'
+
+git push -q origin HEAD:refs/heads/main
+advance v0.13.4
+latest_is v0.13.4 'workflow permission refusal recreates latest at main'
+
 finish release-latest
