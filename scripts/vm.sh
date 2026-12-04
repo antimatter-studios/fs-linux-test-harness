@@ -1389,7 +1389,9 @@ vm_destroy() {
     fi
     rm -f "$FLTH_HOLD"
     engine_destroy || true
-    if ! confirmed_stopped; then
+    # The provider's destroy returns once its pidfile is gone, and QEMU can
+    # still be listed as it exits: give it the bounded time a halt is given.
+    if ! halt_settled; then
         echo "vm: destroy did not leave the VM confirmed gone." >&2
         exit 1
     fi
