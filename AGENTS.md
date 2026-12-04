@@ -328,7 +328,7 @@ CI (`.github/workflows/ci.yml`):
 | job | proves |
 |---|---|
 | `unit (VM-free, Linux x86_64)`, `unit (VM-free, macOS arm64)` | `chore check` on Linux and macOS arm64, using each host's system Bash |
-| `smoke (real VM, x86_64 KVM)` | `chore smoke` on a runner with KVM; two jobs per guest, the halves `FLTH_SMOKE_PART=core` and `=guests` of `tests/smoke.sh` |
+| `smoke (real VM, x86_64 KVM)` | `chore smoke` on a runner with KVM; two jobs per guest, the halves `FLTH_SMOKE_PART=core` and `=guests` of `tests/smoke.sh`; the steps that always boot Debian 12 run for that guest only |
 | `ci-ok` | the single required check: every job above ran and succeeded |
 
 Every job in every workflow takes its runner from a gate job, `<job>-gate`,

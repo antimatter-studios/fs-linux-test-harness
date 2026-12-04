@@ -31,6 +31,18 @@ check_eq "$([ "$guest_steps" -ge 3 ] && echo enough)" enough "the guests half ho
 check_eq "$(printf '%s\n' "$placed" | cut -d'|' -f2 | sort | uniq -d | paste -sd, -)" "" \
     "no step is run by both halves under one name"
 
+# The steps only the Debian 12 run has are the ones that boot Debian 12 whichever guest
+# the run is for. A step moved in here that boots the run's own guest would no longer
+# run on Debian 13, and a fixture given another guest would no longer be a repeat.
+only="$(awk '/^if \[ "\$SMOKE_GUEST" = debian-12 \]; then$/ { here = 1; next }
+    /^fi # end of debian-12 only$/ { here = 0 } here' "$smoke")"
+check_eq "$(printf '%s\n' "$only" | sed -n -e 's/^step "\([^:]*\):.*/\1/p' -e 's/^\. "\$REPO\/\(.*\)"$/\1/p' | paste -sd, -)" \
+    "kernel,tests/smoke-profiles/guest.sh,tests/smoke-profiles/concurrent.sh" \
+    "the kernel and run-profile steps, and no others, run for Debian 12 alone"
+check_eq "$(printf '%s\n' "$only" | grep -cE '"\$VM"|SMOKE_GUEST' || true)" 0 "none of them boots the guest the run is for"
+check_eq "$(sed -n 's/^guest = //p' "$REPO/tests/smoke-kernel-consumer/fs-linux-test-harness.toml")" "" "the kernel consumer pins no guest, so it boots the default one"
+check_eq "$(grep -ho 'guest = "[^"]*"' "$REPO"/tests/smoke-profiles/*.sh | sort -u)" 'guest = "debian-12"' "and every run profile pins Debian 12"
+
 # Nothing the core half sets may be used by the guests half unless that sets it first:
 # `guests` runs alone on another runner, where core never ran. A function, a variable
 # (also one a `read`, a `for` or `local` sets, or one set on a line after another
