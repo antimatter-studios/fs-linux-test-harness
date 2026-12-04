@@ -195,7 +195,7 @@ check_eq "$(disk_requests)|$(grep -c '^token$' "$REGISTRY/requests")" "2|2" "a s
 check_eq "$(cmp "$(cat "$SANDBOX/out")" "$REGISTRY/disk"; echo $?)" 0 "the second transfer starts from an empty file"
 check_contains "$(cat "$REGISTRY/disk-args")" "--speed-limit 100000 --speed-time 60" "a stalled disk transfer is cut off"
 check_lacks "$(cat "$REGISTRY/disk-args")" "--max-time" "a slow disk transfer is not"
-check_eq "$(ls -A "${disk%/*}" | tr '\n' ' ')" "chunks.json disk.qcow2 manifest.json " "no registry answer stays in the cache entry"
+check_eq "$(cd "${disk%/*}" && shopt -s dotglob && printf '%s ' *)" "chunks.json disk.qcow2 manifest.json " "no registry answer stays in the cache entry"
 
 # Drive the boot handoff with the real profile and engine functions, stopping
 # at the Vagrant boundary. Each boot attempt stamps its own key and seed.
@@ -285,13 +285,14 @@ echo "\$1" >> "$SANDBOX/vagrant-calls"
 [ "\$1" != status ] || echo "0,default,state,not_created"
 STUB
 chmod +x "$SANDBOX/bin/vagrant"
+# shellcheck disable=SC2030,SC2034,SC1090 # its own subshell, read by the sourced libraries
 stuck() (
     FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
     HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1
     for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
     for name in boot_engine host_memory_check; do
-        eval "$(sed -n "/^$name() {/,/^}/p" "$REPO/scripts/vm.sh")"
+        eval "$(awk -v start="$name() {" 'index($0, start) == 1 {on = 1} on {print} /^}/ {on = 0}' "$REPO/scripts/vm.sh")"
     done
     engine_vagrant_prepare_disk_tmp() { return 1; }
     engine_vagrant_ssh_port() { echo "$1"; }
@@ -300,8 +301,10 @@ stuck() (
     engine_prepare
     host_memory_mib() { echo 100; }
     profile_prepare && boot_engine && { echo "the memory check let a boot through"; return 1; }
-    [ -s "$FLTH_MACHINE_DIR/published-base" ] && [ ! -e "$FLTH_MACHINE_DIR/nocloud-seed" ] ||
-        { echo "the refusal did not leave a base with no key"; return 1; }
+    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] || [ -e "$FLTH_MACHINE_DIR/nocloud-seed" ]; then
+        echo "the refusal did not leave a base with no key"
+        return 1
+    fi
     : > "$SANDBOX/vagrant-calls"
     host_memory_mib() { echo 999999; }
     if [ "$1" = up ]; then
@@ -319,6 +322,7 @@ done
 
 out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
 check_contains "$out" "compile boot --persist" "arm64 goes through the compile boot"
+# shellcheck disable=SC2031
 check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "switching to compile clears the published boot record"
 
 chmod u+w "$disk"
