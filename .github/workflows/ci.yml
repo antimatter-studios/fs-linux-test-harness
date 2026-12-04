@@ -28,6 +28,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -60,6 +61,7 @@ jobs:
   # diff runs everything. The x86_64 VM smoke test run only when the answer is
   # true, and ci-ok accepts their skip when, and only when, it is false.
   changes-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -69,6 +71,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -298,7 +301,7 @@ jobs:
   # of the jobs before it, and ci-ok falls back to GitHub's runner when it
   # answered nothing.
   ci-ok-gate:
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -310,7 +313,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:

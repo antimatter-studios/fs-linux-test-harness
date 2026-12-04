@@ -30,6 +30,7 @@ name: macos-host
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - vagrant/**
       - scripts/host-tools.sh
@@ -49,6 +50,7 @@ concurrency:
 
 jobs:
   host-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -58,6 +60,7 @@ jobs:
         run: runner-gate pick macos-arm64
 
   host:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: macOS arm64 host (no boot, no HVF on hosted runners)
     needs: host-gate
     runs-on: ${{ needs.host-gate.outputs.runner }}
