@@ -285,7 +285,7 @@ echo "\$1" >> "$SANDBOX/vagrant-calls"
 [ "\$1" != status ] || echo "0,default,state,not_created"
 STUB
 chmod +x "$SANDBOX/bin/vagrant"
-# shellcheck disable=SC2030,SC2034,SC1090 # its own subshell, read by the sourced libraries
+# shellcheck disable=SC2030,SC2034,SC2317,SC2329,SC1090 # its own subshell, read and called by the sourced libraries
 stuck() (
     FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
