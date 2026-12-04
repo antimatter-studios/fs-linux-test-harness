@@ -9,6 +9,45 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.13.0 — 2026-12-04
+
+### Added
+
+- The Debian 13 ZFS profile can boot a verified prebuilt disk on amd64 and prepares ZFS with DKMS on Linux arm64.
+
+### Changed
+
+- **A runner that already has QEMU reads no package index.** `ci-setup-linux.sh`
+  fetches Ubuntu's index and installs QEMU only where a package is missing.
+
+- Linux CI installs QEMU's required packages only. The headless guest does
+  not need the desktop, UEFI or network storage packages APT recommends.
+
+- **A disposable guest writes less to the host's drive.** Changed pages wait in
+  memory for up to 10 minutes and the root commits every 10 minutes, so a file
+  deleted before that is never written. `fsync` and direct writes are as before.
+
+- The low resource profile, used by default in CI, boots with 1536 MiB of guest RAM. This caps how much host RAM the guest can fill with processes and caches. Hosts can still set `FLTH_SHARED_MEMORY` when a workload needs a different size.
+
+### Fixed
+
+- A failed guest command reports an unreadable kernel log, and status 137 is reported as consistent with SIGKILL (#290).
+
+- CI refuses guest configurations that exceed its QEMU memory budget, leaving room for the runner and helpers.
+
+- **Abandoned QEMU memory and socket pidfiles are reclaimed on container
+  hosts.** Mount warnings from `lsof` no longer block cleanup. Open files
+  and files that cannot be inspected are still kept.
+
+- **Boot retries keep CI output short.** Failed attempts preserve their full
+  console logs under `tmp/logs`, and the console tail prints when retries run out.
+
+- Guest shutdown detaches the mounts that pin test namespaces without waiting for their users. A mount that stalls during detach is named in the guest log after a bounded wait.
+
+- A VM whose QEMU was killed and not yet reaped now reads as stopped, and the next `vm.sh up` boots it. Before, Vagrant still called it running while no QEMU was in the process table, and `up` refused with "could not read the VM's state".
+
+- Linux Debian 12 and 13 guests fetch their pinned VM boxes from this project's GitHub Releases and verify their SHA-256 checksums.
+
 ## v0.12.0 — 2026-11-30
 
 ### Added
