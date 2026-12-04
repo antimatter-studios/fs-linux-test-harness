@@ -126,7 +126,7 @@ check_contains "$out" "FLTH_ENGINE must be vagrant or qemu" "an unknown engine i
 # --- no published disk ------------------------------------------------------------
 
 check_eq "$(up)" 1 "with no published disk the qemu engine does not boot"
-check_contains "$(cat "$SANDBOX/up-err")" "only a run profile's published disk" "and says so"
+check_contains "$(cat "$SANDBOX/up-err")" "boots only a published disk" "and says so"
 check_eq "$([ -s "$STUBDIR/qemu-launches" ] && echo started || echo none)" none "no QEMU was started"
 
 # --- a disposable boot ------------------------------------------------------------

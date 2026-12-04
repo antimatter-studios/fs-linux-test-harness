@@ -305,14 +305,43 @@ engine_qemu_args() {
     fi
 }
 
+# A machine with no run profile boots its guest's base disk: the box's own disk,
+# published by .github/workflows/guest-disks.yml and pinned in
+# guest-disks/<guest>-<amd64|arm64>.json (#355, stage 2). It is fetched and
+# checked by scripts/published-disk.py exactly as a profile's disk is. An
+# unpublished pin, or one whose box no longer matches the Vagrantfile's, selects
+# nothing. The macOS guest (rpi-arm64) is published too, but boots from its own
+# kernel, which this engine does not load yet, so it is not selected here.
+engine_qemu_guest_base() {
+    local arch pin disk published="$FLTH_MACHINE_DIR/published-base"
+    [ "$(uname -s)" = Linux ] || return 0
+    arch="$(engine_qemu_guest_arch)" || return 1
+    case "$arch" in
+        x86_64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-amd64.json" ;;
+        aarch64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-arm64.json" ;;
+        *) return 0 ;;
+    esac
+    [ -f "$pin" ] || return 0
+    disk="$(python3 -I "$FLTH_HARNESS/scripts/published-disk.py" guest "$pin" "$FLTH_CACHE_DIR" \
+        "$CFG_vm_guest" "$arch" "$CFG_vm_disk")" || return 1
+    [ -n "$disk" ] || return 0
+    echo "[vm] using the verified published $CFG_vm_guest disk (${disk%/disk.qcow2})" >&2
+    printf '%s\n' "$disk" > "$published.new" && mv -f "$published.new" "$published" && return
+    rm -f "$published.new"
+    return 1
+}
+
 # shellcheck disable=SC2120
 engine_up() {
     local disposable=1 base backing disk port state arch firmware vars="" rc=0
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
     rm -f "$(engine_qemu_up_log)"
+    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] && [ -z "${FLTH_PROFILE_ID:-}" ]; then
+        engine_qemu_guest_base || return 1
+    fi
     if [ ! -s "$FLTH_MACHINE_DIR/published-base" ]; then
-        echo "vm: the qemu engine boots only a run profile's published disk (#355, stage 1), and this machine has none; use FLTH_ENGINE=vagrant." >&2
+        echo "vm: the qemu engine boots only a published disk (#355), and this machine has none; use FLTH_ENGINE=vagrant." >&2
         return 1
     fi
     IFS= read -r base < "$FLTH_MACHINE_DIR/published-base" || return 1
