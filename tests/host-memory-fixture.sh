@@ -41,6 +41,21 @@ for contents in 'MemAvailable: 0 kB' 'MemTotal: 67108864 kB'; do
         *) check_contains "$out" 'free memory could not be measured' 'a missing MemAvailable field refuses safely' ;;
     esac
 done
+# A cgroup limit caps what counts as free; its inactive file cache does not count as used.
+printf 'MemAvailable: 67108864 kB\n' > "$FLTH_TEST_MEMINFO"
+export FLTH_TEST_CGROUP="$SANDBOX/cgroup"
+mkdir -p "$FLTH_TEST_CGROUP"
+echo $((4096 * 1048576)) > "$FLTH_TEST_CGROUP/memory.max"
+echo $((4000 * 1048576)) > "$FLTH_TEST_CGROUP/memory.current"
+stub_state absent
+out="$(cd "$C" && "$VM" up 2>&1)"; rc=$?
+check_eq "$rc" 1 'a cgroup limit nearly used up refuses a boot'
+check_contains "$out" '96 MiB available' 'the cgroup limit minus its usage is what counts as free'
+printf 'active_file %s\ninactive_file %s\n' $((5 * 1048576)) $((1000 * 1048576)) > "$FLTH_TEST_CGROUP/memory.stat"
+out="$(cd "$C" && "$VM" up 2>&1)"; rc=$?
+check_eq "$rc" 1 'a cgroup still short after its cache is discounted refuses a boot'
+check_contains "$out" '1096 MiB available' 'the inactive file cache is not counted as used'
+unset FLTH_TEST_CGROUP
 out="$(FLTH_TEST_MEMINFO="$SANDBOX/missing" "$VM" up 2>&1)"; rc=$?
 check_eq "$rc" 1 'an unreadable explicit fixture refuses rather than using real RAM'
 check_contains "$out" 'free memory could not be measured' 'an unreadable fixture explains the failure'

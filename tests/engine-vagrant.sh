@@ -103,7 +103,9 @@ fw_for() {
     # fw_for <uname -s> <uname -m>
     printf '#!/bin/sh\ncase "$1" in -s) echo %s ;; -m) echo %s ;; esac\n' "$1" "$2" > "$BIN/uname"
     chmod +x "$BIN/uname"
-    unset FLTH_QEMU_DIR
+    # flth_load exported the real host's architecture as the guest's; each case
+    # here is a host booting a guest of its own architecture.
+    unset FLTH_QEMU_DIR FLTH_GUEST_ARCH
     rm -rf "$FLTH_CACHE_DIR/firmware"
     FLTH_FIRMWARE_CODE=/fw/code.fd FLTH_FIRMWARE_VARS=/fw/vars.fd engine_prepare
 }

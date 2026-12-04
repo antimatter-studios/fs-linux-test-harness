@@ -57,7 +57,7 @@ STUB
 cat > "$SANDBOX/bin/apt-cache" <<'STUB'
 #!/usr/bin/env bash
 for arg in "$@"; do
-    case "$arg" in qemu-*|vagrant) printf '%s:\n  Candidate: 1.0\n' "$arg" ;; esac
+    case "$arg" in qemu-*|vagrant|ruby) printf '%s:\n  Candidate: 1.0\n' "$arg" ;; esac
 done
 STUB
 cat > "$SANDBOX/bin/vagrant" <<'STUB'
@@ -89,8 +89,12 @@ run_setup ""
 check_eq "$rc" 0 "a preinstalled source that answers 403 cannot block setup"
 check_eq "$calls" "update: archive.ubuntu.com
 install: archive.ubuntu.com
+install: archive.ubuntu.com
+install: archive.ubuntu.com
+install: archive.ubuntu.com
 update: apt.releases.hashicorp.com
-install: archive.ubuntu.com apt.releases.hashicorp.com" "QEMU uses Ubuntu alone and only Vagrant uses HashiCorp"
+install: archive.ubuntu.com apt.releases.hashicorp.com
+install: archive.ubuntu.com apt.releases.hashicorp.com" "QEMU uses Ubuntu alone and only Vagrant uses HashiCorp (each install a download, then the install)"
 
 check_contains "$(cat "$QEMU_INSTALL_ARGS")" "--no-install-recommends" \
     "headless QEMU setup installs required dependencies only"
