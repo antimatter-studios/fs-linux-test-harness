@@ -330,10 +330,7 @@ jobs:
           path: ~/.vagrant.d/boxes
           key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: The pinned box
-        run: |
-          ver="$(sed -n "s/.*\"$FLTH_VM_GUEST\" => \[\"cloud-image\/$FLTH_VM_GUEST\", \"\([^\"]*\)\"\].*/\1/p" vagrant/Vagrantfile | head -n 1)"
-          vagrant box list | grep -F "cloud-image/$FLTH_VM_GUEST " | grep -qF "$ver" ||
-            vagrant box add "cloud-image/$FLTH_VM_GUEST" --box-version "$ver" --provider libvirt
+        run: scripts/ci-setup-linux.sh --add-box
       - name: Build a layer and boot from it
         run: bash tests/smoke-layer/run.sh
 
