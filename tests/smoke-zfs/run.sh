@@ -34,6 +34,8 @@ printf 'true\n' > "$consumer/setup.sh"
 cp "$repo/tests/smoke-zfs/guest.sh" "$consumer/guest.sh"
 
 "$vm" run 'set -euo pipefail
+    test "$(blockdev --getsize64 /dev/vda)" = 10737418240
+    awk '"'"'{printf "ZFS guest writes through provisioning: %.0f bytes\n", $7 * 512}'"'"' /sys/block/vda/stat
     test -c /dev/zfs
     test "$(cat /sys/module/zfs/parameters/zfs_arc_max)" = 268435456
     versions="$(zfs version)"

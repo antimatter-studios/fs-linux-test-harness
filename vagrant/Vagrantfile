@@ -85,6 +85,13 @@ slots     = Integer(flth_env("FLTH_VM_SLOTS", /\A[1-9][0-9]?\z/, "an integer fro
 raise "FLTH_VM_SLOTS must be an integer from 1 to 64, got #{slots}" if slots > 64
 disposable = flth_env("FLTH_VM_DISPOSABLE", /\A[01]\z/, "1 (a disposable boot) or 0 (a provisioning boot)") == "1"
 console_log = flth_env("FLTH_VM_CONSOLE_LOG", %r{\A/[A-Za-z0-9._/ -]*\z}, "an absolute path")
+published_base = ENV["FLTH_VM_PUBLISHED_BASE"].to_s
+published_boot = !published_base.empty?
+if published_boot
+  raise "The published disk requires Linux x86_64" unless host == :linux_x86_64
+  seed_dir = File.join(File.dirname(ENV.fetch("VAGRANT_DOTFILE_PATH")), "nocloud-seed")
+  seed_iso = File.join(seed_dir, "seed.iso").gsub(",", ",,")
+end
 
 # WHERE A RUN'S TREE IS ATTACHED (#222). QEMU refuses to hot-plug a device into
 # pcie.0, so free pcie-root-ports are reserved at boot, one per tree that can be
@@ -200,8 +207,15 @@ Vagrant.configure("2") do |config|
   # instead and this one is cleared.
   config.vagrant.plugins = {}
 
-  case host
-  when :macos_arm64
+  case
+  when published_boot
+    config.ssh.username = "flth"
+    # Vagrant refuses a key file that is missing, even to destroy, and the key
+    # is made only once a boot starts.
+    ssh_key = File.join(seed_dir, "ssh-key")
+    config.ssh.private_key_path = ssh_key if File.file?(ssh_key)
+    config.ssh.insert_key = false
+  when host == :macos_arm64
     if guest != "debian-12"
       raise "[vm] guest #{guest} has no macOS box: the macOS guest is Debian 12 " \
             "(Raspberry Pi OS bookworm). Run a debian-13 guest on a Linux host."
@@ -214,7 +228,7 @@ Vagrant.configure("2") do |config|
     # Published as a public GitHub release, so the first boot on a Mac
     # fetches it and nobody adds a copy by hand (#8).
     config.vm.box_url = "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box"
-  when :linux_arm64, :linux_x86_64
+  else
     # The stock QEMU provider uses libvirt-format boxes on both architectures.
     # The local catalog pins their GitHub Release URLs and SHA-256 checksums.
     # Keep the existing names and versions so Vagrant can reuse installed boxes.
@@ -248,6 +262,7 @@ Vagrant.configure("2") do |config|
     qe.ssh_port = Integer(ssh_port)
     qe.ssh_auto_correct = true
     qe.disk_resize = disk
+    qe.image_path = published_base if published_boot
 
     # A DISPOSABLE BOOT NEVER WRITES THE MACHINE'S DISK. With snapshot=on
     # QEMU opens the disk read-only and sends every write to a temporary
@@ -291,7 +306,8 @@ Vagrant.configure("2") do |config|
     end
 
     if host != :macos_arm64
-      qe.extra_qemu_args = console_args + display_args + hotplug_args +
+      seed_args = published_boot ? ["-drive", "file=#{seed_iso},media=cdrom,format=raw,readonly=on"] : []
+      qe.extra_qemu_args = console_args + display_args + hotplug_args + seed_args +
                            (boot_cmdline.empty? ? [] : kernel_args)
     end
   end
@@ -306,6 +322,10 @@ Vagrant.configure("2") do |config|
   # a keyboard and holds the dpkg lock for ever; this disables it and
   # automatic updates, then waits out anything else and fails, naming the holder, if it will not
   # let go. First, so it precedes everything that follows a boot.
+  if published_boot
+    config.vm.provision "cloud-init", type: "shell", run: "always",
+                        inline: 'cloud-init status --wait || test "$?" = 2'
+  end
   config.vm.provision "disk-tmp", type: "shell", run: "always",
                       path: "guest/disk-tmp.sh", args: [disposable ? "verify" : "prepare"]
   config.vm.provision "apt-ready", type: "shell", run: "always",

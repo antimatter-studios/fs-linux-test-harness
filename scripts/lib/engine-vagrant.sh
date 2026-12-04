@@ -73,6 +73,10 @@ engine_vagrant_host_is_arm() {
 engine_vagrant() {
     (
         cd "$ENGINE_VAGRANT_DIR" || exit 1
+        export FLTH_VM_PUBLISHED_BASE=""
+        if [ -n "${FLTH_MACHINE_DIR:-}" ] && [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+            IFS= read -r FLTH_VM_PUBLISHED_BASE < "$FLTH_MACHINE_DIR/published-base" || exit 1
+        fi
         case "${1:-}" in
             up | halt | destroy)
                 # shellcheck disable=SC2153
@@ -335,6 +339,11 @@ engine_box_failure() {
 
 # shellcheck disable=SC2120
 engine_up() {
+    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+        [ "${1:-}" != --persist ] || return 1
+        engine_vagrant_boot
+        return
+    fi
     engine_vagrant_prepare_disk_tmp || return
     engine_vagrant_boot "${1:-}"
 }
@@ -416,6 +425,9 @@ engine_vagrant_boot() {
     export FLTH_VM_SSH_PORT="$port"
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
+    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+        engine_vagrant_seed || return 1
+    fi
     # A new guest has no device attached, whatever an earlier one left on record.
     engine_vagrant_forget_attached
     # QEMU starts the log afresh, but a boot that fails before QEMU starts
@@ -425,6 +437,20 @@ engine_vagrant_boot() {
         FLTH_VM_BOOT_CMDLINE="$cmdline" \
         FLTH_VM_DISPOSABLE="$disposable" TMPDIR="$tmp" engine_vagrant_up || return
     engine_ssh_config >/dev/null
+}
+
+# A fresh key and NoCloud seed. Made aside, so a failure keeps the last ones.
+engine_vagrant_seed() {
+    local seed="$FLTH_MACHINE_DIR/nocloud-seed"
+    rm -rf "$seed.new" && mkdir -m 700 "$seed.new" || return 1
+    if ssh-keygen -q -t ed25519 -N '' -C flth-boot -f "$seed.new/ssh-key" &&
+        chmod 600 "$seed.new/ssh-key" &&
+        python3 -I "$FLTH_HARNESS/scripts/nocloud-seed.py" "$seed.new" "$FLTH_VM_NAME"; then
+        rm -rf "$seed" && mv "$seed.new" "$seed"
+        return
+    fi
+    rm -rf "$seed.new"
+    return 1
 }
 
 # A HALT DOES NOT STOP THE FORWARDER'S WATCHERS, SO THIS DOES (#130). The macOS
@@ -502,6 +528,8 @@ engine_destroy() {
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
     engine_vagrant_retrying destroy -f >&2 || return
+    rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" &&
+        rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" "$FLTH_MACHINE_DIR/nocloud-seed.new" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return
     # The disk that authorized this key has gone; a fresh box starts with its own.
     rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key

@@ -297,6 +297,28 @@ refuse_env() {
     check_contains "$(field error)" "$1" "$1=$(printf '%q' "$2") is refused"
     export "$1=$saved"
 }
+published() {
+    FLTH_VM_GUEST=debian-13 FLTH_VM_DISK=10G FLTH_VM_CPUS=1 \
+        FLTH_VM_PUBLISHED_BASE="$SANDBOX/base.qcow2" VAGRANT_DOTFILE_PATH="$SANDBOX/machine/vagrant" \
+        evaluate linux-gnu x86_64 1 vagrant-qemu
+}
+# Vagrant refuses a key file that is missing, whatever the command.
+published
+check_eq "$(field ok)|$(field config/ssh.private_key_path)" "true|null" "a published base with no key yet names no key file"
+mkdir -p "$SANDBOX/machine/nocloud-seed"; : > "$SANDBOX/machine/nocloud-seed/ssh-key"
+published
+check_eq "$(field ok)" true "published ZFS asks the stock provider for a boxless boot"
+check_eq "$(field config/vm.box)" null "the ordinary box is not pulled for published ZFS"
+check_eq "$(field config/$P.image_path)" "$SANDBOX/base.qcow2" "the provider links its disk to the cached base"
+check_eq "$(field config/$P.memory)|$(field config/$P.smp)|$(field config/$P.disk_resize)" \
+    "2G|cpus=1,sockets=1,cores=1,threads=1|10G" "the consumer's 2G, one CPU and 10G reach the published boot"
+check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "writes go to a disposable overlay"
+check_contains "$(field config/$P.extra_qemu_args)" "$SANDBOX/machine/nocloud-seed/seed.iso,media=cdrom,format=raw,readonly=on" \
+    "the NoCloud seed is attached read-only"
+check_eq "$(field config/ssh.username)|$(field config/ssh.private_key_path)|$(field config/ssh.insert_key)" \
+    "flth|$SANDBOX/machine/nocloud-seed/ssh-key|false" "Vagrant uses the fresh NoCloud key"
+check_lacks "$(field config/$P.extra_qemu_args)" '"-kernel"' "the published guest boots its own pinned GRUB entry"
+
 refuse_env FLTH_VM_NAME "Bad_Name"
 refuse_env FLTH_VM_MEMORY "4G
 -drive file=/etc/shadow"

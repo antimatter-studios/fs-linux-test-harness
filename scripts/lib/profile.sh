@@ -40,13 +40,29 @@ profile_seal() { ruby "$FLTH_HARNESS/scripts/run-profile.rb" seal "$FLTH_MACHINE
 # preparation has no ready record: its disk is rebuilt before another attempt.
 profile_prepare() {
     [ -n "$FLTH_PROFILE_ID" ] || return 0
-    local ready="$FLTH_MACHINE_DIR/profile-ready" seal state rc=0
+    local ready="$FLTH_MACHINE_DIR/profile-ready" published="$FLTH_MACHINE_DIR/published-base"
+    local pin="$FLTH_HARNESS/run-profiles/$FLTH_PROFILE_NAME-disk.json"
+    local seal state disk="" rc=0
     state="$(engine_state)" || return 1
     case "$state" in
         stopped | absent) ;;
         *) echo "vm: profile preparation requires a confirmed stopped guest, got $state." >&2; return 1 ;;
     esac
-    if [ -f "$ready" ] && [ "$state" != absent ]; then
+    if [ -f "$pin" ]; then
+        disk="$(python3 -I "$FLTH_HARNESS/scripts/published-disk.py" "$pin" "$FLTH_CACHE_DIR" \
+            "$CFG_vm_guest" "$FLTH_PROFILE_ARCH" "$FLTH_PROFILE_ID" "$CFG_vm_disk")" || return 1
+    fi
+    if [ -n "$disk" ]; then
+        # Reimport the small linked disk for each boot. This also applies a
+        # changed disk size and replaces any previously compiled machine.
+        engine_destroy && confirmed_stopped || return 1
+        rm -f "$ready" || return 1
+        echo "[vm] using the verified published disk (${disk%/disk.qcow2})" >&2
+        printf '%s\n' "$disk" > "$published.new" && mv -f "$published.new" "$published" && return
+        rm -f "$published.new"
+        return 1
+    fi
+    if [ -f "$ready" ] && [ ! -f "$published" ] && [ "$state" != absent ]; then
         if ! seal="$(profile_seal)" || [ "$(cat "$ready")" != "$FLTH_PROFILE_ID $seal" ]; then
             echo "vm: profile boot artifacts changed; run 'chore vm:destroy' for this profile, then retry." >&2
             return 1

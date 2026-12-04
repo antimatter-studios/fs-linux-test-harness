@@ -268,7 +268,10 @@ jobs:
       # Restore only: box-cache.yml saves the entry from main, which every
       # pull request and merge queue run can read; a save here would sit on
       # this run's own ref, where no other queue run can (#148).
+      # The ZFS legs boot the published disk instead. If they prepare one, Vagrant
+      # downloads the box itself.
       - name: Restore the Vagrant box
+        if: '!matrix.zfs'
         uses: actions/cache/restore@v4
         with:
           path: ~/.vagrant.d/boxes
