@@ -131,6 +131,13 @@ qmp       = flth_env("FLTH_VM_QMP", %r{\A/[A-Za-z0-9._/-]*\z}, "an absolute path
 slots     = Integer(flth_env("FLTH_VM_SLOTS", /\A[1-9][0-9]?\z/, "an integer from 1 to 64"), 10)
 raise "FLTH_VM_SLOTS must be an integer from 1 to 64, got #{slots}" if slots > 64
 disposable = flth_env("FLTH_VM_DISPOSABLE", /\A[01]\z/, "1 (a disposable boot) or 0 (a provisioning boot)") == "1"
+# A DISPOSABLE BOOT'S OVERLAY OUT OF THE HOST PAGE CACHE, when asked for
+# (scripts/qemu-boot-overlay.sh). Off unless FLTH_DIRECT_OVERLAY=1.
+direct_overlay = ENV.fetch("FLTH_DIRECT_OVERLAY", "")
+unless direct_overlay.match?(/\A[01]?\z/)
+  raise "FLTH_DIRECT_OVERLAY must be 1 (a per-boot overlay with cache=none) or 0/unset, got #{direct_overlay.inspect}"
+end
+direct_overlay = disposable && direct_overlay == "1"
 console_log = flth_env("FLTH_VM_CONSOLE_LOG", %r{\A/[A-Za-z0-9._/ -]*\z}, "an absolute path")
 published_base = ENV["FLTH_VM_PUBLISHED_BASE"].to_s
 published_boot = !published_base.empty?
@@ -365,6 +372,15 @@ Vagrant.configure("2") do |config|
     # guest/online-discard.sh, below. The provisioning boot is left out: nothing
     # it deletes grows anything, and the disk it writes is meant to be kept.
     qe.extra_drive_args = "snapshot=on,discard=unmap" if disposable
+
+    # FLTH_DIRECT_OVERLAY=1: the same drive arguments, which a wrapper turns
+    # into a per-boot qcow2 overlay attached with cache=none, so the guest's
+    # writes do not also sit in the host page cache (scripts/qemu-boot-overlay.sh).
+    # snapshot=on stays in what the provider is given: without the wrapper the
+    # boot is still disposable.
+    if direct_overlay
+      qe.qemu_bin = [File.expand_path("../scripts/qemu-boot-overlay.sh", __dir__), "qemu-system-#{guest_arch}"]
+    end
 
     # QEMU takes TCG's properties through -accel (accel_args), which cannot be
     # combined with a machine's accel= property.

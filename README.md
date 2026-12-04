@@ -683,6 +683,18 @@ every 10 minutes, and writing starts early when 30% of the available memory is
 changed pages. A file deleted before that never reaches the host's drive. `fsync`,
 `sync`, `O_SYNC` and `O_DIRECT` write at once, as before.
 
+**`FLTH_DIRECT_OVERLAY=1` keeps those writes out of the host's page cache (off
+by default).** QEMU's own `snapshot=on` overlay is an ordinary buffered file, so
+every block the guest writes also sits in the host's page cache, charged to the
+memory cgroup that started the boot. With `FLTH_DIRECT_OVERLAY=1` a disposable
+boot starts QEMU through `scripts/qemu-boot-overlay.sh`, which gives each disk a
+per-boot qcow2 overlay backed by it, made beside it in the machine's directory,
+attached with `discard=unmap,detect-zeroes=unmap,cache=none` (O_DIRECT) and
+unlinked once QEMU has daemonized; a boot that fails first removes it too. On an
+xfs suite's CI job the job's cgroup peak fell from the 4 GiB ceiling to 0.98 GiB,
+and its host file cache from 2191 MiB to 25 MiB. A provisioning boot is not
+affected. The overlay's filesystem must take O_DIRECT: not tmpfs.
+
 Each consumer's setup script runs when it joins a boot, on that boot, and
 goes with it: after the guest stops, each consumer's setup runs again when
 it next joins. Install what every run needs in the setup script; put what

@@ -17,6 +17,7 @@
 - **The Debian 13 ZFS profile can boot a verified arm64 disk.** The harness
   checks the pinned manifest and disk before boot. Guests without a matching
   disk pin prepare ZFS with DKMS.
+- **`FLTH_DIRECT_OVERLAY=1`: a disposable guest boot writes to a per-boot overlay that bypasses the host page cache.** Each disk gets its own qcow2 overlay, attached with `cache=none`, `discard=unmap` and `detect-zeroes=unmap` and unlinked once QEMU has it open, in place of QEMU's buffered `snapshot=on` overlay. Off by default.
 
 ### Changed
 

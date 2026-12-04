@@ -153,6 +153,25 @@ check_contains "$(field config/vm.provision)" '"path":"guest/disk-tmp.sh","args"
 check_lacks "$(field config/vm.provision)" "online-discard" "  and its root sends no discards to a drive that ignores them"
 check_lacks "$(field config/vm.provision)" "late-writeback" "  and writes out as usual, as its disk is kept"
 
+# --- FLTH_DIRECT_OVERLAY: a per-boot overlay with cache=none (opt-in) ---------
+evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" null "without FLTH_DIRECT_OVERLAY the provider runs its own QEMU binary"
+FLTH_DIRECT_OVERLAY=1 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" "[\"$REPO/scripts/qemu-boot-overlay.sh\",\"qemu-system-aarch64\"]" \
+    "FLTH_DIRECT_OVERLAY=1 starts QEMU through the boot-overlay wrapper"
+check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" \
+    "  and the provider still asks for snapshot=on, so without the wrapper the boot stays disposable"
+FLTH_DIRECT_OVERLAY=1 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" "[\"$REPO/scripts/qemu-boot-overlay.sh\",\"qemu-system-x86_64\"]" \
+    "  for the guest's own QEMU binary"
+FLTH_DIRECT_OVERLAY=1 FLTH_VM_DISPOSABLE=0 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)|$(field config/$P.extra_drive_args)" "null|null" \
+    "  a provisioning boot writes the disk itself, with no wrapper"
+FLTH_DIRECT_OVERLAY=0 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" null "  FLTH_DIRECT_OVERLAY=0 leaves it off"
+FLTH_DIRECT_OVERLAY=yes evaluate linux-gnu aarch64 1 vagrant-qemu
+check_contains "$(field error)" "FLTH_DIRECT_OVERLAY must be 1" "  any other value is refused"
+
 evaluate linux-gnu aarch64 0 vagrant-qemu
 check_contains "$(field error)" "KVM is required" "Linux without usable /dev/kvm is refused, not emulated"
 evaluate linux-gnu aarch64 1 ""
