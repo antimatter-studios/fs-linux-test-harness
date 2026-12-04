@@ -204,7 +204,9 @@ qemu_installed() {
 # end refuses anything older.
 if ! qemu_installed; then
     flth_apt "the package index" update -qq
-    flth_apt "QEMU" install -y -qq qemu-system-x86 qemu-utils
+    # The guest uses SeaBIOS, a headless VGA device and local disk images.
+    # QEMU's required dependencies include SeaBIOS and the std VGA ROM.
+    flth_apt "QEMU" install -y -qq --no-install-recommends qemu-system-x86 qemu-utils
 fi
 qemu-system-x86_64 --version | sed -n 1p   # not head: SIGPIPE under pipefail
 endgroup

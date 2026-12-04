@@ -6,6 +6,7 @@ new_sandbox
 
 mkdir -p "$SANDBOX/bin" "$SANDBOX/harness/scripts" "$SANDBOX/apt/sources.list.d"
 export APT_FIXTURE="$SANDBOX/apt" APT_CALLS="$SANDBOX/calls" VAGRANT_INSTALLED="$SANDBOX/vagrant"
+export QEMU_INSTALL_ARGS="$SANDBOX/qemu-install-args"
 export PATH="$SANDBOX/bin:$PATH" FLTH_APT_ATTEMPTS=1 FLTH_VM_GUEST=debian-12
 unset FLTH_APT_SOURCES
 # Rewrite the setup's system paths, leaving the apt options and flow intact.
@@ -46,6 +47,8 @@ if [ "$action" = update ]; then
             exit 100
         fi
     done
+elif [[ " $* " = *" qemu-system-x86 "* ]]; then
+    printf '%s\n' "$@" > "$QEMU_INSTALL_ARGS"
 elif [[ " $* " = *" vagrant="* ]]; then
     [[ "$hosts" = *archive.ubuntu.com* && "$hosts" = *apt.releases.hashicorp.com* ]] || exit 100
     touch "$VAGRANT_INSTALLED"
@@ -88,6 +91,9 @@ check_eq "$calls" "update: archive.ubuntu.com
 install: archive.ubuntu.com
 update: apt.releases.hashicorp.com
 install: archive.ubuntu.com apt.releases.hashicorp.com" "QEMU uses Ubuntu alone and only Vagrant uses HashiCorp"
+
+check_contains "$(cat "$QEMU_INSTALL_ARGS")" "--no-install-recommends" \
+    "headless QEMU setup installs required dependencies only"
 
 for host in archive.ubuntu.com apt.releases.hashicorp.com; do
     run_setup "$host"
