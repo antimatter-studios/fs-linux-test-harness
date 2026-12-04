@@ -540,6 +540,7 @@ relative, and must not leave the repository.
 | `FLTH_TEST_MEMINFO` | `/proc/meminfo` on Linux | Explicit Linux host-memory fixture for stub-engine tests. It must contain a `MemAvailable:` field in KiB; missing or unreadable input refuses the boot. Leave unset for real host admission. |
 | `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>-disk-tmp/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
 | `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and Vagrant's temporary directory, on a path short enough for a socket. |
+| `FLTH_ENGINE` | `vagrant` | The engine that runs the VM: `vagrant`, or `qemu`, which runs QEMU without Vagrant and boots only a run profile's published disk on an x86_64 Linux host for now (#355). `FLTH_QEMU_ACCEL` (`kvm` or `tcg`) overrides its accelerator probe. |
 | `FLTH_SHARED_SLOTS` | `32` | How many runs' trees can be attached to the shared guest at once: the free PCIe root ports it boots with, 1–64. A run past it is refused, naming the setting. |
 | `FLTH_VIRTIOFSD` | `virtiofsd` on PATH, then `/usr/libexec/virtiofsd`, then `/usr/lib/qemu/virtiofsd` | The virtiofsd that serves a run's tree. On Linux it must be upstream's 1.14.0 or newer; `chore vm:host:check` refuses an older one (#274). On macOS it must print a port release of 1.14.0.1 or newer for `--port-version`; `chore vm:host:check` refuses one that does not (#276). |
 | `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` | selected resource profile | Shared guest memory, virtual CPU count and disk size. Explicit values override the selected resource profile. |
@@ -759,9 +760,14 @@ Everything the harness decides is written against a small interface
 **unknown**), `engine_up`, `engine_down [--force]`, `engine_destroy`,
 `engine_run`, `engine_copy`, `engine_alive`, `engine_console_log`,
 `engine_box_failure`,
-`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. Vagrant is the only
-implementation ([`engine-vagrant.sh`](./scripts/lib/engine-vagrant.sh));
-another engine is one file. Two properties an engine must keep: a state
+`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. Vagrant is the default
+implementation ([`engine-vagrant.sh`](./scripts/lib/engine-vagrant.sh)).
+`FLTH_ENGINE=qemu` chooses [`engine-qemu.sh`](./scripts/lib/engine-qemu.sh) instead,
+which runs `qemu-system-$(uname -m)` itself, with KVM or else TCG, and the same QEMU
+command line Vagrant built (#355). For now it boots only a run profile's published
+disk on an x86_64 Linux host: the read-only base, under a qcow2 overlay for each boot
+that is gone when QEMU exits, or kept with `--persist`. Neither engine boots beside a
+guest the other one is running for the same machine: each reads it as `unknown`. Two properties an engine must keep: a state
 it could not read is `unknown`, never `stopped`; and `engine_alive` is a
 process check that costs milliseconds, because the reaper runs it on
 every chore invocation.

@@ -77,6 +77,8 @@ check_vagrant() {
     local install="$1" version
     # Perl picks the SSH forward port at boot (#49); bash cannot bind one.
     have perl || need "perl" "picks a free host port for the VM's SSH forward" "it ships with every macOS and Debian base install"
+    # The qemu engine (lib/engine-qemu.sh) runs QEMU itself.
+    [ "${FLTH_ENGINE:-vagrant}" != qemu ] || return 0
     if ! have vagrant; then
         need "vagrant (2.4 or newer)" "drives the VM" "$install"
         return
@@ -213,7 +215,10 @@ check_linux() {
                 "$vfs_install"
         fi
     fi
-    if [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
+    if [ "${FLTH_ENGINE:-vagrant}" = qemu ]; then
+        # The qemu engine falls back to TCG, and says so at boot.
+        :
+    elif [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
         if [ ! -e "$kvm" ]; then
             need "$kvm" "hardware acceleration for the default Linux guest" "enable KVM for this host (kvm module / nested virtualisation)"
         elif [ ! -r "$kvm" ] || [ ! -w "$kvm" ]; then
