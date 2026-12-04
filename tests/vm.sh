@@ -16,7 +16,7 @@ VM="$STUB_HARNESS/scripts/vm.sh"
 C="$SANDBOX/consumer"
 make_consumer "$C" vm-test '[test]' 'command = "./work.sh"' 'guest_command = "./in-guest.sh"'
 export SETUP_LOG="$SANDBOX/setup.log"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 IDENTITY="$MACHINE/stub"
 GUEST_STAMP="$FLTH_TEST_STUB/guest-lib/setup-vm-test.sha256"
 

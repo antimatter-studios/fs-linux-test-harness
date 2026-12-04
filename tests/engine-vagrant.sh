@@ -87,10 +87,10 @@ engine_prepare
 ID="$(engine_identity)"
 engine_vagrant_prepare_disk_tmp() { :; }
 
-check_eq "$VAGRANT_DOTFILE_PATH" "$FLTH_CACHE_DIR/machines/shared-debian-12/vagrant" "machine state goes to the shared guest's machine directory"
+check_eq "$VAGRANT_DOTFILE_PATH" "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/vagrant" "machine state goes to the shared guest's machine directory"
 check_eq "$VAGRANT_CWD" "$REPO/vagrant" "the Vagrantfile is the harness's own"
 check_eq "$FLTH_VM_NAME|$FLTH_VM_MEMORY|$FLTH_VM_CPUS|$FLTH_VM_DISK|$FLTH_VM_SSH_PORT|$FLTH_VM_DEADLINE_MINUTES" \
-    "shared-debian-12|1536M|2|64G|50200|480" "the low resource profile reaches the Vagrantfile through FLTH_VM_*"
+    "shared-debian-12-disk-tmp|1536M|2|64G|50200|480" "the low resource profile reaches the Vagrantfile through FLTH_VM_*"
 check_eq "${FLTH_SHARE_DIR-unset}|${FLTH_REPO_DIR-unset}" "unset|unset" "and no host directory to share at boot: a run attaches its own (#222)"
 # shellcheck disable=SC2153  # exported by engine_prepare
 check_contains "$FLTH_VM_QMP" "$FLTH_STATE_DIR/qmp/" "QMP's socket is under FLTH_STATE_DIR, where a socket path is short"
@@ -116,6 +116,36 @@ check_eq "${FLTH_QEMU_DIR:-unset}" unset "Linux x86_64 needs no firmware (SeaBIO
 fw_for Darwin arm64
 check_eq "${FLTH_QEMU_DIR:-unset}" unset "macOS uses Homebrew QEMU's own firmware"
 rm -f "$BIN/uname"
+
+# --- the guest layer: the machine matches it ------------------------------
+
+# shellcheck disable=SC2030  # each case in a subshell of its own, on purpose
+(
+    engine_state() { cat "$STUBDIR/layer-state"; }
+    engine_destroy() { echo destroy >> "$STUBDIR/layer-log"; rm -f "$(engine_vagrant_layer_record)"; }
+    want=''
+    engine_vagrant_find_layer() { ENGINE_VAGRANT_LAYER_ID="$want"; }
+    record="$(engine_vagrant_layer_record)"
+    apply() { echo "$1" > "$STUBDIR/layer-state"; want="$2"; : > "$STUBDIR/layer-log"; engine_vagrant_apply_layer 2>/dev/null; }
+    seen() { printf '%s|%s' "$(cat "$record" 2>/dev/null)" "$(cat "$STUBDIR/layer-log")"; }
+    rm -f "$record"
+    apply stopped ''; check_eq "$(seen)" '|' "with no layer nothing happens to a machine"
+    apply absent k1; check_eq "$(seen)" 'k1|' "a new machine records its layer's key"
+    apply stopped k1; check_eq "$(seen)" 'k1|' "the same key keeps the machine"
+    apply stopped k2; check_eq "$(seen)" 'k2|destroy' "another key destroys it and records the new one"
+    apply stopped ''; check_eq "$(seen)" '|destroy' "a layer gone destroys the machine made over it"
+    apply stopped k3; check_eq "$(seen)" 'k3|destroy' "a machine made over the box is made again over a layer"
+    apply unknown k4; check_eq "$?|$(seen)" '1|k3|' "an unread state destroys nothing and does not boot"
+    rm -f "$record"
+)
+# shellcheck disable=SC2031
+(
+    unset FLTH_LAYER_DIR FLTH_LAYER_SETUP
+    FLTH_VM_LAYER=/stale engine_vagrant_find_layer
+    check_eq "${FLTH_VM_LAYER:-}|$ENGINE_VAGRANT_LAYER_ID" '|' "layers are off unless configured"
+    CFG_vm_guest=debian-13
+    check_contains "$(engine_vagrant_box_pin)" "cloud-image/debian-13 " "the box and version come from the Vagrantfile"
+)
 
 # --- engine_alive ---------------------------------------------------------
 

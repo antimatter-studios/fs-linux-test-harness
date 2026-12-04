@@ -94,8 +94,8 @@ check_eq "$(cd "$nowhere" && FLTH_VM_GUEST=debian-13 "$REPO/scripts/ci-setup-lin
     "vagrant-box-cloud-image-debian-13-$(pinned debian-13)-amd64" \
     "  and on the debian-13 box for a consumer whose guest that is"
 rmdir "$nowhere"
-check_eq "$(grep -c 'scripts/ci-setup-linux.sh' "$REPO/.github/workflows/ci.yml" | tr -d ' ')" 1 \
-    "the harness's own smoke job sets its runner up with the script consumers use"
+check_eq "$(grep -c 'run: scripts/ci-setup-linux.sh$' "$REPO/.github/workflows/ci.yml" | tr -d ' ')" 2 \
+    "the harness's own smoke and guest layer jobs set their runners up with the script consumers use"
 
 # A WORKTREE'S tmp/ IS SCRATCH, NEVER SOURCE. Each worktree points TMPDIR at
 # its own tmp/, so the sandboxes these tests make stay off a shared /tmp;

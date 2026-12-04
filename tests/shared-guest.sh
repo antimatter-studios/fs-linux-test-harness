@@ -15,7 +15,7 @@ new_sandbox
 export FLTH_RESOURCE_PROFILE=low
 make_stub_harness
 VM="$STUB_HARNESS/scripts/vm.sh"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 
 SRC="$(cd "$SANDBOX" && pwd -P)/src"
 make_consumer "$SRC/one" shared-one

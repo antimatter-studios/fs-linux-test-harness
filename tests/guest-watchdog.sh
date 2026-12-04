@@ -17,7 +17,7 @@ VM="$STUB_HARNESS/scripts/vm.sh"
 STUB="$FLTH_TEST_STUB"
 C="$SANDBOX/consumer"
 make_consumer "$C" watched
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 ENDED=75
 
 vm() { (cd "$C" && "$VM" "$@"); }

@@ -150,8 +150,14 @@ flth_shared_load() {
     # not a disk of the machine's.
     FLTH_SHARED_CACHE="$CFG_cache_size"
     CFG_cache_size=""
-    FLTH_MACHINE_NAME="shared-$CFG_vm_guest"
-    [ -z "$FLTH_PROFILE_ID" ] || FLTH_MACHINE_NAME="$FLTH_MACHINE_NAME-p${FLTH_PROFILE_ID:0:20}"
+    if [ -n "$FLTH_PROFILE_ID" ]; then
+        FLTH_MACHINE_NAME="shared-$CFG_vm_guest-p${FLTH_PROFILE_ID:0:20}"
+    else
+        # Older harnesses discard the SSH key in shared-<guest> before
+        # every boot. A disk-backed /tmp is prepared persistently, so
+        # its disk and the matching host key need a separate identity.
+        FLTH_MACHINE_NAME="shared-$CFG_vm_guest-disk-tmp"
+    fi
     CFG_vm_memory="${FLTH_SHARED_MEMORY:-$FLTH_SHARED_MEMORY_DEFAULT}"
     CFG_vm_cpus="${FLTH_SHARED_CPUS:-$FLTH_SHARED_CPUS_DEFAULT}"
     CFG_vm_disk="${FLTH_SHARED_DISK:-$FLTH_SHARED_DISK_DEFAULT}"

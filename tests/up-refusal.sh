@@ -9,7 +9,7 @@ make_stub_harness
 VM="$STUB_HARNESS/scripts/vm.sh"
 CONSUMER="$SANDBOX/consumer"
 make_consumer "$CONSUMER" refused
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 
 vm() { (cd "$CONSUMER" && "$VM" "$@"); }
 after_refusal() {

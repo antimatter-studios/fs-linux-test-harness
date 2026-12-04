@@ -119,6 +119,11 @@ Expected: e1efd70f85742ea3d7f94844ce512a6a9662fabda2df0047a966fa97384de02e
 Received: 26096765daa33894755762ad45206fcc4f6e8aa748f2f97cbf8229b123db7034
 TEXT
                 ;;
+            auth)
+                printf '%s\n' '    default: Warning: Authentication failure. Retrying...' \
+                    'Timed out while waiting for the machine to boot.' >&2
+                echo running > "$STUBDIR/status"
+                ;;
             port) echo "Could not set up host forwarding rule 'tcp::50122-:22'" >&2 ;;
         esac
         exit 1
@@ -274,5 +279,15 @@ check_contains "$out" "Expected: e1efd70f85742ea3d7f94844ce512a6a9662fabda2df004
 check_contains "$out" "Received: 26096765daa33894755762ad45206fcc4f6e8aa748f2f97cbf8229b123db7034" "the received hash is shown"
 check_contains "$out" "No VM was started" "the checksum failure never reached a VM"
 check_lacks "$out" "boot failed" "a corrupt box is not a failed guest boot"
+
+# Vagrant has already exhausted the SSH readiness wait. Rebooting with
+# the same disk and credentials will only repeat that wait.
+outage auth
+out="$(vm up 2>&1)"
+check_eq "$?" 1 "an SSH authentication timeout fails up"
+check_contains "$out" "SSH authentication timed out during guest boot" "the failure names SSH authentication"
+check_eq "$(ups)" 1 "SSH authentication timeout does not retry the same credentials"
+check_eq "$(forced_downs)" 1 "the half-started guest is forced down"
+check_eq "$(waits)" "" "no reboot waits after authentication timed out"
 
 finish box-catalog

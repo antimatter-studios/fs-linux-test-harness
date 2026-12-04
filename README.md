@@ -482,7 +482,7 @@ chose.
 | `[vm] test_jobs` | integer | resource profile | Consumer test limit; host `FLTH_TEST_JOBS` overrides it. Positive, at most six digits. |
 | *(no key)* | | | **The consumer repository itself is mounted at `/repo` in the guest, read-write, on every boot.** It is what makes `[test] guest_command` possible, and it means a file a test wrote under the checkout is already visible in the guest — nothing to copy. |
 | `[vm] memory`, `[vm] cpus`, `[vm] disk`, `[vm] ssh_port`, `[vm] deadline_minutes` | | | **Read and validated, and not used.** They described the VM of its own a consumer had before the shared guest was the only one. The shared guest's size and deadline are the host's: `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` and `FLTH_SHARED_DEADLINE` (see [Environment](#environment)). They may be removed from a consumer's config. |
-| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
+| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>-disk-tmp/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
 | `[vm] profile` | string | none | A named VM environment from `run-profiles/<name>.toml`. The profile selects the base guest, pinned preparation script and optional exact kernel release and modules. Suites with identical resolved profiles share one VM. `FLTH_VM_PROFILE` overrides this key for an individual suite. See [Run profiles](#run-profiles). |
 
 Paths may contain only letters, digits, `.`, `_`, `-` and `/`, must be
@@ -532,7 +532,7 @@ relative, and must not leave the repository.
 | `FLTH_TEST_JOBS` | selected resource profile | Test limit described above; positive, at most six digits. |
 | `CARGO_BUILD_JOBS` | none | Read on the host when `FLTH_BUILD_JOBS` is unset, and overrides `[vm] build_jobs` the same way. |
 | `FLTH_TEST_MEMINFO` | `/proc/meminfo` on Linux | Explicit Linux host-memory fixture for stub-engine tests. It must contain a `MemAvailable:` field in KiB; missing or unreadable input refuses the boot. Leave unset for real host admission. |
-| `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
+| `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>-disk-tmp/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
 | `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and Vagrant's temporary directory, on a path short enough for a socket. |
 | `FLTH_SHARED_SLOTS` | `32` | How many runs' trees can be attached to the shared guest at once: the free PCIe root ports it boots with, 1–64. A run past it is refused, naming the setting. |
 | `FLTH_VIRTIOFSD` | `virtiofsd` on PATH, then `/usr/libexec/virtiofsd`, then `/usr/lib/qemu/virtiofsd` | The virtiofsd that serves a run's tree. On Linux it must be upstream's 1.14.0 or newer; `chore vm:host:check` refuses an older one (#274). On macOS it must print a port release of 1.14.0.1 or newer for `--port-version`; `chore vm:host:check` refuses one that does not (#276). |
@@ -630,10 +630,12 @@ The Linux aarch64 path is untested: its guest boots UEFI with ACPI, so it takes 
 same `device_del` as x86_64.
 
 **Where state lives:** there is one machine for each guest release,
-`FLTH_CACHE_DIR/machines/shared-<guest>/`, outside every repository; the
+`FLTH_CACHE_DIR/machines/shared-<guest>-disk-tmp/`, outside every repository; the
 harness checkout is never written to. Every consumer on the host uses it
 (see [One guest for every consumer](#one-guest-for-every-consumer)). Boxes
-are shared in Vagrant's own box store.
+are shared in Vagrant's own box store. Before upgrading from a version that uses
+`machines/shared-<guest>/`, stop any held default guest with that version. The
+first boot after upgrading prepares a separate disk and SSH key.
 
 **Every run starts from the same disk.** The machine's prepared base disk
 carries nobody's setup. Every test boot is **disposable**: QEMU opens the
@@ -944,7 +946,7 @@ runtime boot. Profiles do not reserve a machine-wide slot.
 
 Set `FLTH_VM_PROFILE_DIR` to a common catalog directory when several repositories
 use the same definitions. Without a profile, the existing pinned guest and
-`machines/shared-<guest>/` identity are unchanged.
+`machines/shared-<guest>-disk-tmp/` identity are unchanged.
 
 ### ZFS on Linux KVM
 
@@ -1092,7 +1094,7 @@ Every consumer joining one boot needs the same harness version: a join from anot
 is refused, because the guest was given the version's `guest-run.sh` when it booted.
 
 **One boot, each consumer's own setup.** The first suite boots the guest. The machine
-is `machines/shared-<guest>/`, so a consumer naming another `[vm] guest` gets a guest
+is `machines/shared-<guest>-disk-tmp/`, so a consumer naming another `[vm] guest` gets a guest
 of that release. Its size comes from `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS` and
 `FLTH_SHARED_DISK`, and its idle deadline from `FLTH_SHARED_DEADLINE`, not from a
 consumer's `[vm]` section. Each consumer's `[setup]` script runs when that consumer
@@ -1475,6 +1477,112 @@ unpublished box and nothing else, and `vagrant validate` accepts the
 Vagrantfile under real Vagrant and the forked provider. It records whether
 the runner can start an HVF guest, and warns if one ever can. It is not
 part of `ci-ok`.
+
+## Tool objects: what a script installs, built once
+
+Anything a script installs (a toolchain, packages, a built tool) can be an **object**,
+keyed by what goes into it, so that runners use it instead of installing it again. Every
+repository has this one beside it:
+
+```bash
+key="$(../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)"
+TOOL_OBJECT_CACHE="$RUNNER_TEMP/tool-objects" \
+    ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+```
+
+In a workflow, `actions/cache` carries the cache directory between runners:
+
+```yaml
+- id: rust-key
+  run: echo "key=$(bash ../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)" >> "$GITHUB_OUTPUT"
+# Pin actions to exact commits: whoever can move a tag can run code beside the objects.
+- uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+  id: rust-object
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    # The newest save for this key. Each save has a name of its own, since GitHub never
+    # overwrites an entry: that is how a damaged copy gets replaced.
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: tool-object-${{ steps.rust-key.outputs.key }}-
+- name: Rust
+  id: rust
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+  run: |
+    bash ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+    echo "RUSTUP_HOME=$RUNNER_TEMP/rust/rustup" >> "$GITHUB_ENV"
+    echo "$(echo "$RUNNER_TEMP"/rust/rustup/toolchains/1.95.0-*/bin)" >> "$GITHUB_PATH"
+# Only a push to main publishes. `publish` builds the object itself.
+- name: Publish the Rust object
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+    TOOL_OBJECT_PUBLISH: '1'
+  run: bash ../fs-linux-test-harness/scripts/tool-object.sh publish ../fs-linux-test-harness/recipes/rust-1.95.0.sh
+- uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+```
+
+**The trust comes from who may write, not from the seal.** A seal shows that an object was
+damaged; whoever can write an object can seal what they like. So:
+
+- A mounted object is used only from a read-only mount (Linux), owned by root, with no
+  write bit anywhere in it and nothing mounted inside.
+- A cache folder is used only if the job cannot write it, or it is under `RUNNER_TEMP`,
+  the job's own and writable by nobody else. The same is asked of the object's folder, its
+  seal and its archive, none of which may be a link. With `actions/cache`, the writers are those
+  GitHub lets save to that cache scope: anything a push to main runs can publish.
+
+- `get` takes the object from a read-only mount (`TOOL_OBJECT_MOUNTS`, default
+  `/opt/tool-objects`; no server provides one yet), else from `TOOL_OBJECT_CACHE`, else runs
+  the recipe, and says which and how many bytes it wrote. A restored object is written to
+  the runner's disk: it saves the download and the installer's work, not that write.
+- `publish` builds the object and publishes what it built. It needs `TOOL_OBJECT_PUBLISH=1`
+  and a push to `refs/heads/main`; any other event, or either unset, publishes nothing. It
+  never overwrites a key.
+- An object with no seal, another key's seal, an archive or contents that are not the sealed
+  ones, a setuid or setgid file, a pipe or device, or a link leading outside it is refused,
+  and the recipe runs.
+- A recipe is `bash <recipe> <dest>` installing into `<dest>` only, with a fixed `PATH` and a clean environment;
+  its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
+  covers.
+
+## The prepared guest layer (off unless one is there)
+
+A **layer** is a qcow2 over the box image holding what a setup script installs, so a new
+machine starts with it installed. A machine uses one only when both of these are set and
+the layer for them passes every check; otherwise it is made over the box, as before.
+
+- `FLTH_LAYER_DIR`: the folder of layers.
+- `FLTH_LAYER_SETUP`: the script the layer is built from. It runs as root in a guest of its own with no
+  `/repo` or `/share`. Your `[setup] script` still runs on every join, as before.
+
+`scripts/layer-build.sh`, run from the consumer, builds it: boot a new machine over the box,
+run the setup (a setup that changes a kernel makes no layer), scrub (machine id, host id,
+iSCSI initiator name, SSH host keys, cloud-init's instance data, random seed,
+apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
+hosts only, and not with a run profile. The box must already be downloaded.
+
+- **Key:** box and version, disk size, architecture, setup, the harness's setup and scrub
+  scripts, and the ISO week, so security updates arrive weekly. A job keeps the week it first
+  chose. **The key does not hold what the setup downloads:** packages can change within the
+  week, so two layers with one key can differ.
+- **Chain:** box, layer, machine image, disposable overlay. Nothing of the layer is copied.
+- **Changed layer:** the machine records the key and the layer's SHA-256. If either differs,
+  or the layer is gone, the next boot destroys the machine and makes it again.
+- A layer that names an external data file is refused.
+- **Path:** the layer names the box image by absolute path; on a host that keeps the box
+  elsewhere it is refused and the box is used.
+- **Trust comes from who may write**, as for tool objects: the folder must be unwritable to
+  the job, or the job's own under `RUNNER_TEMP`. A build writes only to such a folder, or on
+  a push to main with `TOOL_OBJECT_PUBLISH=1`. A layer on a workstation, in a folder you can
+  write that is not under `RUNNER_TEMP`, is therefore not used.
+
+Nothing publishes or shares a layer yet. CI builds a throwaway one and boots from it
+(`tests/smoke-layer/run.sh`). Whether GPL tools may be in a published layer is undecided.
 
 ## Relation to fs-windows-test-harness
 

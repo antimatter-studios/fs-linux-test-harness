@@ -161,6 +161,19 @@ evaluate linux-gnu aarch64 1 vagrant-qemu
 check_contains "$(field error)" "edk2-arm-vars.fd is not readable" "Linux aarch64 without firmware is refused"
 : > "$SANDBOX/fw/edk2-arm-vars.fd"
 
+# --- Prepared guest layers -------------------------------------------------
+FLTH_VM_LAYER='' FLTH_VM_LAYER_BUILD=0 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" "null|null" \
+    "without a layer Vagrant uses the box and its usual key handling"
+FLTH_VM_LAYER=/cache/layer.qcow2 FLTH_VM_LAYER_BUILD=0 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" '["/cache/layer.qcow2"]|null' \
+    "a layer becomes the provider's image"
+FLTH_VM_LAYER='' FLTH_VM_LAYER_BUILD=1 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" "null|false" \
+    "the building boot keeps the box key"
+FLTH_VM_LAYER=layer.qcow2 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_contains "$(field error)" "FLTH_VM_LAYER must be an absolute path" "a relative layer is refused"
+
 # --- Linux x86_64 ---------------------------------------------------------
 evaluate linux-gnu x86_64 1 vagrant-qemu
 check_eq "$(field ok)" true "Linux x86_64 evaluates"

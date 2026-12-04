@@ -393,8 +393,8 @@ clean_up
 
 sleep 300 &
 unrelated=$!
-mkdir -p "$FLTH_CACHE_DIR/machines/shared-debian-12/vagrant/machines/default/qemu"
-echo "$unrelated" >> "$FLTH_CACHE_DIR/machines/shared-debian-12/vagrant/machines/default/qemu/notify_watcher_host_pid"
+mkdir -p "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/vagrant/machines/default/qemu"
+echo "$unrelated" >> "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/vagrant/machines/default/qemu/notify_watcher_host_pid"
 (cd "$ONE" && "$VM" down) > /dev/null 2>&1
 if alive "$unrelated"; then
     ok "an unrelated process with a recorded pid is left alone"
@@ -408,7 +408,7 @@ wait "$unrelated" 2>/dev/null
 # line the harness cannot read must not lose the watcher: it removes the record
 # afterwards, so the plugin's own hook has nothing left to stop (#82).
 
-record="$FLTH_CACHE_DIR/machines/shared-debian-12/vagrant/machines/default/qemu/notify_watcher_host_pid"
+record="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/vagrant/machines/default/qemu/notify_watcher_host_pid"
 for action in down destroy; do
     ( exec -a notify-forwarder-stub sleep 300 ) &
     recorded=$!

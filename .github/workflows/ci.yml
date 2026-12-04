@@ -306,12 +306,52 @@ jobs:
           source scripts/lib/host-memory-peak.sh
           flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
+  layer-x86_64-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  # A real guest layer, built and booted from (scripts/guest-layer.sh). It is a throwaway
+  # in the job's own folder: nothing saves or publishes it.
+  layer-x86_64:
+    name: guest layer (real VM, x86_64 KVM)
+    needs: [changes, layer-x86_64-gate]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ needs.layer-x86_64-gate.outputs.runner }}
+    timeout-minutes: 45
+    env:
+      FLTH_VM_GUEST: debian-12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-chore
+        with:
+          version: ${{ env.CHORE_VERSION }}
+      - uses: ./.github/actions/install-virtiofsd
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: scripts/ci-setup-linux.sh
+      - name: Restore the Vagrant box
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: The pinned box
+        run: scripts/ci-setup-linux.sh --add-box
+      - name: Build a layer and boot from it
+        run: bash tests/smoke-layer/run.sh
+
   # ci-ok-gate picks only ci-ok's runner. Like ci-ok it runs whatever became
   # of the jobs before it, and ci-ok falls back to GitHub's runner when it
   # answered nothing.
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64]
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -323,7 +363,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, ci-ok-gate]
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - name: jq for our runner
