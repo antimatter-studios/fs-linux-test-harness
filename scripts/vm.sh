@@ -1716,6 +1716,7 @@ if [ "\$flth_status" -ne 0 ]; then
     fi
     if [ "\$flth_status" -eq 137 ]; then
         printf '%s\n' 'vm: guest command status 137 is consistent with SIGKILL. A status alone does not establish an OOM kill.' >&2
+        printf 'vm: guest command limits: build_jobs=%s test_jobs=%s\n' "$CFG_vm_build_jobs" "$CFG_vm_test_jobs" >&2
     fi
 fi
 exit "\$flth_status"
