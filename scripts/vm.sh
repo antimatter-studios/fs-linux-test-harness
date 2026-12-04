@@ -1148,7 +1148,7 @@ shared_attach() {
         3) shared_tree_lost "$run" ;;
     esac
     if [ "$UP_LOCK_HELD" = 1 ]; then
-        engine_attach_tree "$run" "$FLTH_ROOT"
+        engine_attach_tree "$run" "$FLTH_ROOT" || return
         memory_start
         return
     fi

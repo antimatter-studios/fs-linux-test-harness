@@ -1124,6 +1124,26 @@ On GitHub Actions the estimate must also fit within 3072 MiB, reserving
 admission estimate is not a measurement of peak pod memory; CI must measure
 the full job to establish that its workload fits.
 
+Each standalone `run` or `exec` and each VM session prints a summary to
+stderr when it ends, including on command failure:
+
+```text
+flth-memory: guest_ram_mib=<total> guest_peak_mib=<used> host_peak_mib=<peak>
+```
+
+The guest supplies its usable RAM from `MemTotal` and its peak of
+`MemTotal - MemAvailable`, sampled once per second and at both ends of
+the run. Guest usage includes concurrent runs on the same VM. Host peak
+comes from the job's cgroup v2 `memory.peak` and covers the entire job.
+Unavailable values read `unknown`. Linux guests can return free pages
+from their shared memory backing to the host without changing their RAM
+allocation.
+
+The harness's smoke and KVM boot and virtiofs probe jobs also report
+`flth-job-memory` with the exact cgroup peak in bytes. Dedicated runner
+pods require a readable peak at or below 4 GiB. GitHub-hosted jobs report
+the cgroup they can read.
+
 A standalone TCG runner can use the same preflight before launching QEMU:
 
 ```sh
