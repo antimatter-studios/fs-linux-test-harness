@@ -58,15 +58,14 @@ one, which is how an oracle goes unnoticed running against nothing.
 
 In a filesystem driver repository:
 
-**1. Check the harness out as a sibling, pinned by tag.** Like every
-other sibling in the family (see `fs-windows-test-harness`), it is not a
-submodule: one copy on the machine, moved to the pinned ref by the
-consumer's `siblings` task.
+**1. Check the harness out as a sibling and follow the `latest` tag.**
+The consumer's `siblings` task moves the sibling checkout to that ref.
+Use an explicit `vX.Y.Z` tag to reproduce an older run.
 
 ```yaml
 # chores.yml
 vars:
-  LINUX_HARNESS_REF: v0.13.0
+  LINUX_HARNESS_REF: latest
 # ... and add to the siblings task's list:
 #   fs-linux-test-harness https://github.com/antimatter-studios/fs-linux-test-harness.git '{{.LINUX_HARNESS_REF}}'
 ```
@@ -1409,6 +1408,14 @@ that need Unix sockets use a short directory under `/tmp` by default;
 set `FLTH_TEST_SOCKET_ROOT` to another short scratch root to keep those
 directories elsewhere. The production 103-byte socket limit is unchanged.
 
+After publishing a stable release, CI advances the `latest` Git tag if the
+published version is at least as high as the version it currently names.
+Older hotfix releases keep their own version tags and leave `latest` in place.
+
+To initialize `latest` after this workflow lands on `main`, manually run
+`ci.yml` on `main` with `latest_release` set to the current published version
+shown in the release badge. This uses the existing release.
+
 Every pull request, merge-queue group, main push and version-tag push runs
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml):
 
@@ -1632,7 +1639,7 @@ Nothing publishes or shares a layer yet. CI builds a throwaway one and boots fro
 is the same idea for drivers that must run on Windows: a Mac-side
 orchestrator driving a Windows VM over SSH with a scenario matrix. This
 harness is the Linux counterpart and follows the same family rules —
-consumed as a sibling checkout pinned by tag, configured by a TOML file
+consumed as a sibling checkout, configured by a TOML file
 at the consumer's root named after the harness, filesystem knowledge
 kept in the consumer. It is deliberately smaller: it provides the
 environment and leaves the tests to the consumer, with no matrix or

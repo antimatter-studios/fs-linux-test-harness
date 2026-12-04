@@ -40,6 +40,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      latest_release:
+        description: Published stable version to advance latest to
+        type: string
+        required: false
 
 # A pull request titled "red:" holds only its failing test, and its run is the
 # red evidence: each push to it is a group of its own commit and is never
@@ -495,7 +500,9 @@ jobs:
 
   release-gate:
     needs: ci-ok
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.latest_release != '')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -507,7 +514,9 @@ jobs:
   release:
     name: release (publish the version tag)
     needs: [ci-ok, release-gate]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.latest_release != '')
     runs-on: ${{ needs.release-gate.outputs.runner }}
     timeout-minutes: 5
     permissions:
@@ -516,7 +525,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
       # scripts/release.sh calls gh and jq, which our runner's image may lack.
       - name: gh and jq for our runner
         if: runner.environment == 'self-hosted'
@@ -526,7 +534,21 @@ jobs:
             sudo -n apt-get install -y --no-install-recommends gh jq
           fi
       - name: Publish the tagged CHANGELOG section
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_PROMPT_DISABLED: 1
         run: scripts/release.sh "$GITHUB_REF_NAME"
+      - name: Advance the latest tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: 1
+          RELEASE_TAG: ${{ inputs.latest_release || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            published="$(gh release view --repo "$GITHUB_REPOSITORY" \
+              --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not' -- "$RELEASE_TAG")"
+            [ "$published" = true ] || { echo "Expected a published stable release: $RELEASE_TAG" >&2; exit 1; }
+          fi
+          scripts/release-latest.sh "$RELEASE_TAG"
