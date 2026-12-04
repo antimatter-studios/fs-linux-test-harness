@@ -103,9 +103,10 @@ check_eq "$(FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH="$host_arch" vm config)" "$(FLT
 # The machine's name is the guest's hostname (FLTH_VM_NAME, which the
 # Vagrantfile checks), so a guest of either architecture, on any host, has a
 # name that is a hostname label: no underscore from x86_64.
+hostname_pattern='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 for arch in x86_64 aarch64; do
     name="$(FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH="$arch" vm config | sed -n 's|^machine=.*/||p')"
-    if [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+    if [[ "$name" =~ $hostname_pattern ]]; then
         ok "a TCG $arch guest's machine name '$name' is a hostname label"
     else
         bad "a TCG $arch guest's machine name '$name' is not a hostname label"
