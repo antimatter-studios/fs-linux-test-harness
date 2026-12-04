@@ -305,7 +305,8 @@ engine_qemu_guest_script() {
     local name="$1" body="$2" rc=0
     shift 2
     echo "[vm] provisioning: $name" >&2
-    engine_run "$(printf 'set --'; printf ' %q' "$@"; printf '\n%s\n' "$body")" >&2 || rc=$?
+    # No `printf ' %q'` with no arguments: it prints '' once, an empty $1.
+    engine_run "$(printf 'set --'; [ "$#" -eq 0 ] || printf ' %q' "$@"; printf '\n%s\n' "$body")" >&2 || rc=$?
     [ "$rc" -eq 0 ] || echo "vm: provisioning step $name failed (exit $rc)" >&2
     return "$rc"
 }

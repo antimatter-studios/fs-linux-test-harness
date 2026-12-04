@@ -169,6 +169,7 @@ provision="$(cat "$STUBDIR/ssh-stdin")"
 check_contains "$provision" "cloud-init status --wait" "provisioning waits for cloud-init"
 check_contains "$provision" "set -- verify" "verifies the disk-backed /tmp on a disposable boot"
 check_contains "$provision" "set -- 480" "and arms the guest's own deadline"
+check_eq "$(grep -c "^set -- ''" <<<"$provision")" 0 "a step given no arguments gets no empty one (apt-ready.sh reads \${1-300})"
 check_contains "$provision" "export FLTH_GUEST=1" "as the harness runs every guest command"
 for step in cloud-init disk-tmp apt-ready online-discard late-writeback deadline; do
     check_contains "$(cat "$SANDBOX/up-err")" "provisioning: $step" "provisioning step $step runs"
