@@ -96,7 +96,7 @@ GO="$SANDBOX/go"
 lost_session=$!
 ticks=0
 until [ -f "$GO.started" ] || [ "$ticks" -ge 300 ]; do /bin/sleep 0.1; ticks=$((ticks + 1)); done
-lost_run="$(cut -f4 "$FLTH_CACHE_DIR/machines/shared-debian-12/sessions/$lost_session" 2>/dev/null)"
+lost_run="$(cut -f4 "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/sessions/$lost_session" 2>/dev/null)"
 check_contains "$lost_run" "-" "a session's run has its tree attached"
 : > "$CALLS"
 : > "$FLTH_TEST_STUB/daemon-dead.$lost_run"

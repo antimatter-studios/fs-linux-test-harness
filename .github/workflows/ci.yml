@@ -13,6 +13,9 @@ name: CI
 #                   realistic filesystem suite passes, a corrupted image
 #                   FAILS, and the shared guest, hold, reap, shutdown and
 #                   destroy behave on a real machine.
+#   smoke-tcg       a REAL VM boots under TCG on an x86_64 runner without
+#                   KVM, an x86_64 guest and an emulated ARM64 one, and
+#                   each runs a command that names its architecture.
 #   ci-ok           the single required check: green only when every job
 #                   above ran and succeeded.
 #   release         a version tag publishes its CHANGELOG notes as a GitHub
@@ -28,6 +31,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run: main plus the queued pull requests, the run that
   # decides whether they land. The queue reads ci-ok only from a workflow
   # that triggers here.
@@ -36,6 +40,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      latest_release:
+        description: Published stable version to advance latest to
+        type: string
+        required: false
 
 # A pull request titled "red:" holds only its failing test, and its run is the
 # red evidence: each push to it is a group of its own commit and is never
@@ -60,6 +69,7 @@ jobs:
   # diff runs everything. The x86_64 VM smoke test run only when the answer is
   # true, and ci-ok accepts their skip when, and only when, it is false.
   changes-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -69,6 +79,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -218,7 +229,9 @@ jobs:
     needs: [changes, smoke-x86_64-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.hosted && 'ubuntu-24.04' || needs.smoke-x86_64-gate.outputs.runner }}
-    timeout-minutes: 60
+    # Above `chore smoke`'s own 90 minutes, so its cleanup runs and its
+    # verdict is kept; the rest is host setup and the log upload.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -249,6 +262,12 @@ jobs:
       FLTH_SMOKE_GUEST: ${{ matrix.guest }}
       FLTH_VM_GUEST: ${{ matrix.guest }}
       FLTH_SMOKE_PART: ${{ matrix.part }}
+      # vm.sh's host check measures the runner pod's limit minus what the pod
+      # already uses (about 2900 MiB in a 4 GiB pod), then keeps a workstation's
+      # 2048 MiB back on top, which refuses even the 1408 MiB KVM guest. The pod
+      # runs nothing beside its guest. Only the jobs that boot one: the unit
+      # tests check the default.
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
@@ -293,13 +312,158 @@ jobs:
           name: smoke-x86_64-${{ matrix.suite || format('{0}-{1}', matrix.guest, matrix.part) }}-results
           path: tests/smoke-consumer/.vm-share/results
           if-no-files-found: ignore
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
+
+  layer-x86_64-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  # A real guest layer, built and booted from (scripts/guest-layer.sh). It is a throwaway
+  # in the job's own folder: nothing saves or publishes it.
+  layer-x86_64:
+    name: guest layer (real VM, x86_64 KVM)
+    needs: [changes, layer-x86_64-gate]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ needs.layer-x86_64-gate.outputs.runner }}
+    timeout-minutes: 45
+    env:
+      FLTH_VM_GUEST: debian-12
+      # Both layer preparation and disposable boots must fit the 4 GiB runner.
+      FLTH_RESOURCE_PROFILE: low
+      FLTH_GUEST_MEM: "1536"
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/install-chore
+        with:
+          version: ${{ env.CHORE_VERSION }}
+      - uses: ./.github/actions/install-virtiofsd
+      - name: KVM, QEMU and Vagrant
+        id: vm-host
+        run: scripts/ci-setup-linux.sh
+      - name: Restore the Vagrant box
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: The pinned box
+        run: scripts/ci-setup-linux.sh --add-box
+      - name: Build a layer and boot from it
+        run: bash tests/smoke-layer/run.sh
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
+
+  # The guest booted with software emulation (FLTH_ACCELERATOR=tcg) on our
+  # x86_64 runner, which has no KVM: an x86_64 guest, and an emulated ARM64
+  # guest (FLTH_GUEST_ARCH=aarch64), each booted through the harness with the
+  # smoke consumer's setup, and asked for its architecture. The runner's pod is
+  # small, so the TCG cache and guest RAM are capped. One gate for both legs:
+  # they share the class linux-x64.
+  smoke-tcg-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  smoke-tcg:
+    name: smoke (real VM, TCG, ${{ matrix.arch }} guest on x86_64)
+    needs: [changes, smoke-tcg-gate]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ needs.smoke-tcg-gate.outputs.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    env:
+      FLTH_ACCELERATOR: tcg
+      # As the KVM smoke jobs: 256 MiB kept back for the pod, not 2048.
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
+      FLTH_GUEST_ARCH: ${{ matrix.arch }}
+      # Guest RAM is at most 75% of the TCG cache cap. At 192 MiB Debian 12
+      # could not boot: the x86_64 kernel ran out of memory unpacking its
+      # initramfs, and the arm64 GRUB could not load the kernel. 2176 MiB in
+      # all (768 + 1024 + 384 of QEMU overhead), inside the CI budget of 3072.
+      FLTH_VM_MEM: "1024"
+      FLTH_GUEST_MEM: "768"
+      FLTH_SHARED_CPUS: "2"
+      FLTH_VM_GUEST: debian-12
+      FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
+    steps:
+      - uses: actions/checkout@v4
+      # Our runner's image carries less than GitHub's: what the runner setup
+      # and the harness call.
+      - name: Host tools for our runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends ruby perl jq procps lsof curl gnupg lsb-release unzip openssh-client ca-certificates
+      - uses: ./.github/actions/install-chore
+        with:
+          version: ${{ env.CHORE_VERSION }}
+      - uses: ./.github/actions/install-virtiofsd
+      - name: QEMU and Vagrant, without KVM
+        id: vm-host
+        run: scripts/ci-setup-linux.sh
+      - name: Restore the Vagrant box
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.vagrant.d/boxes
+          key: ${{ steps.vm-host.outputs.box-cache-key }}
+      - name: chore host:check
+        run: chore host:check
+      - name: Boot the guest and ask its architecture
+        env:
+          WANT: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          started=$(date +%s)
+          got="$(scripts/vm.sh run uname -m | tr -d '\r' | tail -n 1)"
+          echo "guest uname -m: $got (after $(( $(date +%s) - started ))s)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::the guest is $got, not $WANT"
+            exit 1
+          fi
+      - name: Destroy the guest
+        if: always()
+        run: scripts/vm.sh destroy || true
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
   # ci-ok-gate picks only ci-ok's runner. Like ci-ok it runs whatever became
   # of the jobs before it, and ci-ok falls back to GitHub's runner when it
   # answered nothing.
   ci-ok-gate:
-    if: always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -310,8 +474,8 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, ci-ok-gate]
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - name: jq for our runner
@@ -336,7 +500,9 @@ jobs:
 
   release-gate:
     needs: ci-ok
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.latest_release != '')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -348,7 +514,13 @@ jobs:
   release:
     name: release (publish the version tag)
     needs: [ci-ok, release-gate]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.latest_release != '')
+    # Keep release jobs from racing during delete and create.
+    concurrency:
+      group: update-latest-tag
+      queue: max
     runs-on: ${{ needs.release-gate.outputs.runner }}
     timeout-minutes: 5
     permissions:
@@ -357,7 +529,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
       # scripts/release.sh calls gh and jq, which our runner's image may lack.
       - name: gh and jq for our runner
         if: runner.environment == 'self-hosted'
@@ -367,7 +538,21 @@ jobs:
             sudo -n apt-get install -y --no-install-recommends gh jq
           fi
       - name: Publish the tagged CHANGELOG section
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_PROMPT_DISABLED: 1
         run: scripts/release.sh "$GITHUB_REF_NAME"
+      - name: Advance the latest tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: 1
+          RELEASE_TAG: ${{ inputs.latest_release || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            published="$(gh release view --repo "$GITHUB_REPOSITORY" \
+              --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not' -- "$RELEASE_TAG")"
+            [ "$published" = true ] || { echo "Expected a published stable release: $RELEASE_TAG" >&2; exit 1; }
+          fi
+          scripts/release-latest.sh "$RELEASE_TAG"

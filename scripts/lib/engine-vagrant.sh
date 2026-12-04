@@ -31,6 +31,7 @@ engine_prepare() {
     export VAGRANT_DOTFILE_PATH="$FLTH_MACHINE_DIR/vagrant"
     export FLTH_VM_NAME="$FLTH_MACHINE_NAME"
     export FLTH_VM_MEMORY="$CFG_vm_memory"
+    export FLTH_VM_TB_MIB="${FLTH_QEMU_TB_LIMIT_MIB:-0}"
     export FLTH_VM_CPUS="$CFG_vm_cpus"
     export FLTH_VM_DISK="$CFG_vm_disk"
     export FLTH_VM_SSH_PORT="$CFG_vm_ssh_port"
@@ -50,7 +51,7 @@ engine_prepare() {
     # do not (Debian: /usr/share/AAVMF/AAVMF_{CODE,VARS}.fd). So the
     # names are provided as links, and where they point is host
     # configuration. An x86_64 guest boots SeaBIOS and needs none.
-    if [ "$(uname -s)" = Linux ] && engine_vagrant_host_is_arm; then
+    if [ "$(uname -s)" = Linux ] && [ "$(flth_guest_arch)" = aarch64 ]; then
         local code="${FLTH_FIRMWARE_CODE:-/usr/share/AAVMF/AAVMF_CODE.fd}"
         local vars="${FLTH_FIRMWARE_VARS:-/usr/share/AAVMF/AAVMF_VARS.fd}"
         local dir="$FLTH_CACHE_DIR/firmware"
@@ -147,6 +148,13 @@ engine_state() {
     engine_alive "$(engine_identity)" || rc=$?
     if [ "$rc" -eq 0 ]; then
         echo running
+        return 0
+    fi
+    # A guest the qemu engine booted for this machine (lib/engine-qemu.sh) is
+    # not one Vagrant knows of, and must not be booted beside.
+    if engine_alive "$(engine_qemu_state_dir)"; then
+        echo "vm: a guest the qemu engine booted is running for this machine; stop it with FLTH_ENGINE=qemu first." >&2
+        echo unknown
         return 0
     fi
     out="$(engine_vagrant_retrying status --machine-readable || true)"
@@ -291,6 +299,19 @@ engine_vagrant_follow() {
 
 engine_vagrant_up_log() { printf '%s/vagrant-up.log\n' "$FLTH_MACHINE_DIR"; }
 
+# Vagrant has already spent its boot timeout trying these credentials.
+# A connection warning alone can clear on the same boot.
+engine_ssh_boot_timeout() {
+    local log
+    log="$(engine_vagrant_up_log)"
+    [ -f "$log" ] || return 1
+    awk '
+        /Warning: / { auth = index($0, "Warning: Authentication failure.") > 0 }
+        /Timed out while waiting for the machine to boot/ { timed_out = auth }
+        END { exit !timed_out }
+    ' "$log"
+}
+
 # WHAT VAGRANT SAID WHEN IT COULD NOT FETCH THE BOX (#145). Vagrant's up ends with
 # exit status 1, the same as any other failure, so read Vagrant 2.4.9's messages
 # from its locale file. A checksum mismatch is terminal and its expected and
@@ -337,6 +358,64 @@ engine_box_failure() {
     fi
 }
 
+# A PREPARED GUEST LAYER (scripts/guest-layer.sh). Off unless FLTH_LAYER_DIR and
+# FLTH_LAYER_SETUP are both set; Linux only (the macOS box boots a kernel from beside the
+# box), and not with a run profile, which prepares a disk of its own.
+ENGINE_VAGRANT_LAYER_ID=''
+engine_vagrant_layer_record() { printf '%s/layer\n' "$FLTH_MACHINE_DIR"; }
+
+# Sets FLTH_VM_LAYER and ENGINE_VAGRANT_LAYER_ID ("<key> <the layer's SHA-256>"), or leaves both empty: no layer is not an
+# error.
+engine_vagrant_find_layer() {
+    local pin box version image key layer sum tool="$FLTH_HARNESS/scripts/guest-layer.sh"
+    export FLTH_VM_LAYER=''
+    ENGINE_VAGRANT_LAYER_ID=''
+    [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
+    [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
+    [ "$(uname -s)" = Linux ] || return 0
+    pin="$(engine_vagrant_box_pin)" || return 0
+    box="${pin% *}"
+    version="${pin#* }"
+    image="$(bash "$tool" box-image "$box" "$version")" || return 0
+    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP")" || return 0
+    layer="$(bash "$tool" use "$FLTH_LAYER_DIR" "$key" "$image")" || return 0
+    # `use` has just found the layer to be the sealed one, so the seal's hash is its hash.
+    sum="$(awk '{ print $3 }' "${layer%/*}/seal")" || return 0
+    FLTH_VM_LAYER="$layer"
+    ENGINE_VAGRANT_LAYER_ID="$key $sum"
+}
+
+# "<box> <version>" the Vagrantfile pins for the configured guest on Linux.
+engine_vagrant_box_pin() {
+    local pin
+    pin="$(sed -n "s|^ *\"$CFG_vm_guest\" => \[\"\(cloud-image[^\"]*\)\", \"\([^\"]*\)\"\].*|\1 \2|p" "$ENGINE_VAGRANT_DIR/Vagrantfile" | sed -n 1p)"
+    [ -n "$pin" ] && printf '%s\n' "$pin"
+}
+
+# A machine's disk is made over one image for good, so a machine made over another layer
+# than the one wanted now (or over none) is destroyed and made again.
+engine_vagrant_apply_layer() {
+    local record had='' state
+    record="$(engine_vagrant_layer_record)"
+    engine_vagrant_find_layer
+    [ ! -f "$record" ] || had="$(cat "$record")"
+    [ -n "$had$ENGINE_VAGRANT_LAYER_ID" ] || return 0
+    state="$(engine_state)" || return
+    if [ "$state" != absent ] && [ "$had" != "$ENGINE_VAGRANT_LAYER_ID" ]; then
+        [ "$state" = stopped ] || { echo "vm: the guest layer changed, but the machine is not stopped (state: $state)" >&2; return 1; }
+        echo "[vm] the guest layer changed: destroying the machine made over the old one" >&2
+        engine_destroy || return
+        state=absent
+    fi
+    [ "$state" = absent ] || return 0
+    if [ -n "$ENGINE_VAGRANT_LAYER_ID" ]; then
+        printf '%s\n' "$ENGINE_VAGRANT_LAYER_ID" > "$record"
+        echo "[vm] making the machine over the guest layer ${ENGINE_VAGRANT_LAYER_ID:0:12}" >&2
+    else
+        rm -f "$record"
+    fi
+}
+
 # shellcheck disable=SC2120
 engine_up() {
     if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
@@ -344,6 +423,7 @@ engine_up() {
         engine_vagrant_boot
         return
     fi
+    engine_vagrant_apply_layer || return
     engine_vagrant_prepare_disk_tmp || return
     engine_vagrant_boot "${1:-}"
 }
@@ -534,6 +614,7 @@ engine_destroy() {
     # The disk that authorized this key has gone; a fresh box starts with its own.
     rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key
     engine_vagrant_forget_attached
+    rm -f "$(engine_vagrant_layer_record)"
     engine_forget_kernel
 }
 
@@ -831,6 +912,9 @@ engine_overlay_dir() {
 # daemon is started in a session of its own, where no signal to a suite reaches it,
 # and it is only ever stopped after its device has gone: it ends by itself when QEMU
 # lets go of its socket, and is signalled only if it has not.
+# The qemu engine's record of this machine, which its QEMU's pidfile names
+# (lib/engine-qemu.sh): here, so this engine can tell a guest that one booted.
+engine_qemu_state_dir() { printf '%s/qemu/%s\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_vagrant_qmp_socket() { printf '%s/qmp/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_vagrant_attached_dir() { printf '%s/attached\n' "$FLTH_MACHINE_DIR"; }
 engine_vagrant_vfs_socket() { printf '%s/vfs/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR/$1")"; }
@@ -850,16 +934,39 @@ engine_vagrant_virtiofsd() {
 # The flags the macOS provider gave its own folders' virtiofsd, which this replaces:
 # no sandbox (it runs as the host user), no file handles, extended attributes, and on
 # macOS one thread, because the port switches credentials process-wide, and the box's
-# vagrant user (1001) seen as the host user, where the build can translate ids.
+# vagrant user seen as the host user, where the build can translate ids.
 engine_vagrant_virtiofsd_args() {
-    local bin="$1"
+    local bin="$1" ids
     printf '%s\n' --sandbox=none --inode-file-handles=never --xattr
     if [ "$(uname -s)" = Darwin ]; then
         printf '%s\n' --thread-pool-size=1
         if "$bin" --help 2>&1 | grep -- --translate-uid >/dev/null; then
-            printf '%s\n' --translate-uid "map:1001:$(id -u):1" --translate-gid "map:1001:$(id -g):1"
+            ids="$(engine_vagrant_guest_ids)" || return 1
+            printf '%s\n' --translate-uid "map:${ids% *}:$(id -u):1" --translate-gid "map:${ids#* }:$(id -g):1"
         fi
     fi
+}
+
+# The box's vagrant user, "<uid> <gid>". The Mac's own box made it 1001. The Debian
+# cloud box, which a Mac boots under TCG, is asked once and the answer kept with the
+# machine: the box is pinned, so it cannot change under it.
+engine_vagrant_guest_ids() {
+    local cache="$FLTH_MACHINE_DIR/guest-ids" ids
+    if [ "$(flth_guest_box)" = rpi ]; then
+        printf '1001 1001\n'
+        return 0
+    fi
+    ids="$(cat "$cache" 2>/dev/null)"
+    case "$ids" in
+        [0-9]*' '[0-9]*) ;;
+        *)
+            ids="$(engine_run 'printf "%s %s\n" "$(id -u)" "$(id -g)"' | tail -n 1)"
+            case "$ids" in
+                [0-9]*' '[0-9]*) printf '%s\n' "$ids" > "$cache" ;;
+                *) echo "vm: could not read the guest's user and group ids (got '${ids}')" >&2; return 1 ;;
+            esac ;;
+    esac
+    printf '%s\n' "$ids"
 }
 
 # Process start time, to tell a daemon from a pid reused since.
@@ -913,7 +1020,8 @@ engine_attach_tree() {
     mkdir -p "$(dirname "$sock")"
     rm -f "$sock"
     log="$record.log"
-    while IFS= read -r arg; do args+=("$arg"); done < <(engine_vagrant_virtiofsd_args "$bin")
+    arg="$(engine_vagrant_virtiofsd_args "$bin")" || return 1
+    while IFS= read -r arg; do args+=("$arg"); done <<<"$arg"
     # A session of its own, like the watchdog's: no signal to the run reaches it.
     perl -MPOSIX -e '
         my ($pidfile, $log) = splice(@ARGV, 0, 2);
@@ -985,10 +1093,10 @@ engine_tree_slot() { sed -n 's/^slot //p' "$(engine_vagrant_attached_dir)/$1" 2>
 # guest must have let go of the mount already (lib/guest-run.sh, end), unless the
 # daemon has died, when nothing may touch the mount and the device goes first.
 #
-# On macOS the guest's kernel has no ACPI, and a device_del waits five seconds after
-# the attention button before the guest powers the slot off: the guest is asked to
-# power it off itself, which QEMU takes as the unplug, about a second. On a Linux
-# host the slot is ACPI hot-plug and device_del takes tens of milliseconds.
+# The Mac's own box boots a kernel with no ACPI, and a device_del waits five seconds
+# after the attention button before the guest powers the slot off: the guest is asked
+# to power it off itself, which QEMU takes as the unplug, about a second. The Debian
+# cloud box, on any host, takes device_del as it is.
 engine_detach_tree() {
     local run="$1" record slot pid start tries=0
     record="$(engine_vagrant_attached_dir)/$run"
@@ -996,7 +1104,7 @@ engine_detach_tree() {
     pid="$(sed -n 's/^pid //p' "$record" 2>/dev/null)"
     start="$(sed -n 's/^start //p' "$record" 2>/dev/null)"
     if engine_alive "$(engine_identity)" && engine_vagrant_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; then
-        if [ "$(uname -s)" = Darwin ] && [ -n "$slot" ]; then
+        if [ "$(flth_guest_box)" = rpi ] && [ -n "$slot" ]; then
             engine_run "echo 0 > /sys/bus/pci/slots/$slot/power" >/dev/null 2>&1 || true
             # A second at most, measured; a guest that did not power it off by three
             # is asked the slower way.

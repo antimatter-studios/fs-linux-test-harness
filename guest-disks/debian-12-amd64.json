@@ -1,0 +1,11 @@
+{
+  "manifest_digest": "UNPUBLISHED",
+  "repository": "antimatter-studios/fs-linux-test-harness-guest-disk",
+  "guest": "debian-12",
+  "architecture": "x86_64",
+  "virtual_size_gib": 0,
+  "box_name": "cloud-image/debian-12",
+  "box_version": "20260909.2596.0",
+  "box_url": "https://github.com/antimatter-studios/fs-linux-test-harness/releases/download/debian-vm-disks-20260914/debian-12-20260909.2596.0-libvirt-amd64.box",
+  "box_sha256": "e1efd70f85742ea3d7f94844ce512a6a9662fabda2df0047a966fa97384de02e"
+}

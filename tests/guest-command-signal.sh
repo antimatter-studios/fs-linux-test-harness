@@ -81,8 +81,10 @@ identity="$("$VM" config | sed -n 's/^identity=//p')"
 machine="$("$VM" config | sed -n 's/^machine=//p')"
 mkdir -p "$identity"
 # The VM is up, booted by this harness, so nothing boots and the join is not refused.
-run_tool="$(printf '%s' "$(cat "$SANDBOX/harness/scripts/lib/guest-run.sh")" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-8)"
-printf '%s\n' "$run_tool" > "$machine/shared-boot"
+for tool in guest-run.sh guest-memory.sh; do
+    printf '%s' "$(cat "$SANDBOX/harness/scripts/lib/$tool")" |
+        { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-8
+done > "$machine/shared-boot"
 qmp="$("$VM" config | sed -n 's/^qmp=//p')"
 # And the guest already carries this consumer's setup, so none runs.
 sha="$(shasum -a 256 setup.sh 2>/dev/null || sha256sum setup.sh)"
@@ -335,7 +337,7 @@ mkdir -p "$ended"
 "$VM" run "echo out; echo err >&2; cat; echo stdin-read; exit 7" > "$ended/out" 2> "$ended/err"
 check_eq "$?" 7 "a call that ends keeps its status"
 check_eq "$(cat "$ended/out")" $'out\nstdin-read' "and its stdout, with an empty stdin"
-check_eq "$(cat "$ended/err")" err "and its stderr, with nothing of the machinery"
+check_eq "$(without_memory_report "$ended/err")" err "and its stderr, with nothing of the machinery"
 
 "$VM" run "/bin/sleep 300 > /dev/null 2>&1 < /dev/null & echo \$! > $ended/daemon" > "$ended/daemon.log" 2>&1
 check_eq "$?" 0 "a call that starts something in the background ends"
@@ -352,7 +354,7 @@ n=0
 loud=""
 while [ "$n" -lt 20 ]; do
     out="$("$VM" exec 'echo fast' 2>&1)" || loud="status $?"
-    [ "$out" = fast ] || loud="$loud [$out]"
+    [ "$(without_memory_report /dev/stdin <<< "$out")" = fast ] || loud="$loud [$out]"
     n=$((n + 1))
 done
 check_eq "$loud" "" "twenty short calls each print only what the command printed"

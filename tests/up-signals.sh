@@ -67,7 +67,7 @@ chmod +x "$SANDBOX/bin/uname" "$SANDBOX/bin/pgrep" "$SANDBOX/bin/ssh" "$SANDBOX/
 export PATH="$SANDBOX/bin:$PATH"
 make_consumer "$SANDBOX/consumer" up-signals
 export FLTH_CONFIG="$SANDBOX/consumer/fs-linux-test-harness.toml"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 
 alive() {
     local state

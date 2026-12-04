@@ -120,10 +120,13 @@ check_eq "$(field config/vm.box)" "cloud-image/debian-12" "  box cloud-image/deb
 check_eq "$(field config/vm.box_architecture)" arm64 "  arm64"
 check_eq "$(field config/vm.box_url)" "$REPO/vagrant/boxes/debian-12.json" \
     "  Debian 12 uses the checked-in release catalog"
+check_eq "$(field config/vm.boot_timeout)" 600 "  a hardware-accelerated boot is given 600 s"
 check_eq "$(field config/$P.machine)" "virt,accel=kvm,highmem=on" "  KVM, virt machine"
 check_eq "$(field config/$P.cpu)" host "  host CPU"
 check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR"
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with ports a run's tree is attached to"
+check_contains "$(field config/$P.extra_qemu_args)" '"-device","virtio-balloon-pci,free-page-reporting=on"' \
+    "  the provider gets a PCI balloon that reports free pages"
 check_eq "$(field config/notify_forwarder.enable)" null "  no macOS-only settings"
 check_eq "$(field config/notify_forwarder.binaries)" null "  and no guest receiver to replace"
 check_lacks "$(field config/$P.extra_qemu_args)" "-vga" "  and no display device: the arm64 guests boot through UEFI"
@@ -150,6 +153,25 @@ check_contains "$(field config/vm.provision)" '"path":"guest/disk-tmp.sh","args"
 check_lacks "$(field config/vm.provision)" "online-discard" "  and its root sends no discards to a drive that ignores them"
 check_lacks "$(field config/vm.provision)" "late-writeback" "  and writes out as usual, as its disk is kept"
 
+# --- FLTH_DIRECT_OVERLAY: a per-boot overlay with cache=none (opt-in) ---------
+evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" null "without FLTH_DIRECT_OVERLAY the provider runs its own QEMU binary"
+FLTH_DIRECT_OVERLAY=1 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" "[\"$REPO/scripts/qemu-boot-overlay.sh\",\"qemu-system-aarch64\"]" \
+    "FLTH_DIRECT_OVERLAY=1 starts QEMU through the boot-overlay wrapper"
+check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" \
+    "  and the provider still asks for snapshot=on, so without the wrapper the boot stays disposable"
+FLTH_DIRECT_OVERLAY=1 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" "[\"$REPO/scripts/qemu-boot-overlay.sh\",\"qemu-system-x86_64\"]" \
+    "  for the guest's own QEMU binary"
+FLTH_DIRECT_OVERLAY=1 FLTH_VM_DISPOSABLE=0 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)|$(field config/$P.extra_drive_args)" "null|null" \
+    "  a provisioning boot writes the disk itself, with no wrapper"
+FLTH_DIRECT_OVERLAY=0 evaluate linux-gnu aarch64 1 vagrant-qemu
+check_eq "$(field config/$P.qemu_bin)" null "  FLTH_DIRECT_OVERLAY=0 leaves it off"
+FLTH_DIRECT_OVERLAY=yes evaluate linux-gnu aarch64 1 vagrant-qemu
+check_contains "$(field error)" "FLTH_DIRECT_OVERLAY must be 1" "  any other value is refused"
+
 evaluate linux-gnu aarch64 0 vagrant-qemu
 check_contains "$(field error)" "KVM is required" "Linux without usable /dev/kvm is refused, not emulated"
 evaluate linux-gnu aarch64 1 ""
@@ -159,6 +181,19 @@ evaluate linux-gnu aarch64 1 vagrant-qemu
 check_contains "$(field error)" "edk2-arm-vars.fd is not readable" "Linux aarch64 without firmware is refused"
 : > "$SANDBOX/fw/edk2-arm-vars.fd"
 
+# --- Prepared guest layers -------------------------------------------------
+FLTH_VM_LAYER='' FLTH_VM_LAYER_BUILD=0 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" "null|null" \
+    "without a layer Vagrant uses the box and its usual key handling"
+FLTH_VM_LAYER=/cache/layer.qcow2 FLTH_VM_LAYER_BUILD=0 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" '["/cache/layer.qcow2"]|null' \
+    "a layer becomes the provider's image"
+FLTH_VM_LAYER='' FLTH_VM_LAYER_BUILD=1 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_eq "$(field config/$P.image_path)|$(field config/ssh.insert_key)" "null|false" \
+    "the building boot keeps the box key"
+FLTH_VM_LAYER=layer.qcow2 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_contains "$(field error)" "FLTH_VM_LAYER must be an absolute path" "a relative layer is refused"
+
 # --- Linux x86_64 ---------------------------------------------------------
 evaluate linux-gnu x86_64 1 vagrant-qemu
 check_eq "$(field ok)" true "Linux x86_64 evaluates"
@@ -167,12 +202,92 @@ check_eq "$(field config/$P.machine)" "q35,accel=kvm" "  KVM, q35 machine"
 check_eq "$(field config/$P.net_device)" "virtio-net-pci" "  PCI network device"
 check_eq "$(field config/$P.qemu_dir)" null "  no UEFI firmware directory"
 check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with ports a run's tree is attached to"
+check_contains "$(field config/$P.extra_qemu_args)" '"-device","virtio-balloon-pci,free-page-reporting=on"' \
+    "  the provider gets a PCI balloon that reports free pages"
 check_contains "$(field config/$P.extra_qemu_args)" '"-vga","std"' \
     "  a standard VGA after the provider's -vga none, without which Debian 13's GRUB resets the machine (#70)"
 check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  a disposable boot's writes are discarded"
 
 check_eq "$(field config/vm.box)|$(field config/vm.box_version)" "cloud-image/debian-12|20260909.2596.0" \
     "  Debian 12, pinned, unless the config names another guest"
+
+evaluate linux-gnu x86_64 0 vagrant-qemu
+check_contains "$(field error)" "KVM is required" "the default x86_64 guest requires KVM"
+FLTH_ACCELERATOR=tcg FLTH_VM_TB_MIB=512 FLTH_VM_MEMORY=256M evaluate linux-gnu x86_64 0 vagrant-qemu
+check_eq "$(field ok)" true "x86_64 TCG evaluates without KVM"
+check_eq "$(field config/vm.box)|$(field config/vm.box_version)|$(field config/vm.box_architecture)" \
+    "cloud-image/debian-12|20260909.2596.0|amd64" "  TCG uses the same pinned amd64 box"
+check_eq "$(field config/$P.machine)|$(field config/$P.cpu)" "q35|max" "  TCG keeps q35 and uses an emulated CPU"
+check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi,tb-size=512"' "  the configured translation cache reaches QEMU"
+check_eq "$(field config/$P.memory)" 256M "  Vagrant receives the resolved guest memory"
+check_contains "$(field config/$P.extra_qemu_args)" 'size=256M,share=on' "  the virtiofs memory backend uses the same guest memory"
+check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  TCG reserves the same hot-plug ports"
+check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  TCG uses a disposable overlay"
+check_eq "$(field config/vm.boot_timeout)" 1200 "  an emulated boot is given 1200 s"
+FLTH_ACCELERATOR=tcg FLTH_VM_TB_MIB=64 evaluate linux-gnu x86_64 0 vagrant-qemu
+check_eq "$(field ok)" true "Vagrant accepts a shared cache override below the explicit FLTH_VM_MEM minimum"
+check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi,tb-size=64"' "  QEMU receives the same cache size that admission used"
+# --- TCG: FLTH_GUEST_ARCH picks the guest, and the host does not -----------------
+# The same Debian cloud box on every host, and only the emulated CPU differs. The
+# provider plugins stay the host's.
+tcg_pins() {
+    # tcg_pins <label> <host_os> <host_cpu> <plugins>
+    local label="$1"
+    shift
+    FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH=x86_64 evaluate "$1" "$2" 0 "$3"
+    check_eq "$(field ok)" true "$label: an x86_64 guest under TCG evaluates without KVM"
+    check_eq "$(field config/vm.box)|$(field config/vm.box_version)|$(field config/vm.box_architecture)" \
+        "cloud-image/debian-12|20260909.2596.0|amd64" "  the pinned amd64 Debian box"
+    check_eq "$(field config/$P.arch)|$(field config/$P.machine)|$(field config/$P.cpu)|$(field config/$P.net_device)" \
+        "x86_64|q35|max|virtio-net-pci" "  q35 with an emulated CPU"
+    check_eq "$(field config/$P.qemu_dir)" null "  SeaBIOS, no UEFI firmware"
+    check_contains "$(field config/$P.extra_qemu_args)" '"-vga","std"' "  and the standard VGA Debian's GRUB needs"
+    check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi"' "  booted by TCG"
+    check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with the same hot-plug ports"
+    check_lacks "$(field config/$P.extra_qemu_args)" "-kernel" "  through its own bootloader"
+    FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH=aarch64 evaluate "$1" "$2" 0 "$3"
+    check_eq "$(field ok)" true "$label: an aarch64 guest under TCG evaluates without KVM"
+    check_eq "$(field config/vm.box)|$(field config/vm.box_version)|$(field config/vm.box_architecture)" \
+        "cloud-image/debian-12|20260909.2596.0|arm64" "  the pinned arm64 Debian box"
+    check_eq "$(field config/$P.arch)|$(field config/$P.machine)|$(field config/$P.cpu)|$(field config/$P.net_device)" \
+        "aarch64|virt,highmem=on|max,pauth-impdef=on|virtio-net-device" "  virt with an emulated CPU and cheap pointer authentication"
+    check_lacks "$(field config/$P.extra_qemu_args)" "-vga" "  no display device: it boots through UEFI"
+    check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi"' "  booted by TCG"
+    check_contains "$(field config/$P.extra_qemu_args)" "pcie-root-port" "  with the same hot-plug ports"
+    check_lacks "$(field config/$P.extra_qemu_args)" "-kernel" "  through its own bootloader"
+}
+tcg_pins "Linux x86_64" linux-gnu x86_64 vagrant-qemu
+check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR"
+tcg_pins "Linux aarch64" linux-gnu aarch64 vagrant-qemu
+tcg_pins "Apple Silicon" darwin23 arm64 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_eq "$(field config/$P.qemu_dir)" "$SANDBOX/fw" "  firmware from FLTH_QEMU_DIR when it is set"
+FLTH_QEMU_DIR="" FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH=aarch64 \
+    evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+if [ -r /opt/homebrew/share/qemu/edk2-aarch64-code.fd ]; then
+    check_eq "$(field config/$P.qemu_dir)" /opt/homebrew/share/qemu "  and from Homebrew's QEMU when it is not"
+else
+    check_contains "$(field error)" "/opt/homebrew/share/qemu/edk2-aarch64-code.fd is not readable" \
+        "  and from Homebrew's QEMU when it is not, refused by name when that has none"
+fi
+FLTH_ACCELERATOR=tcg evaluate linux-gnu aarch64 0 vagrant-qemu
+check_eq "$(field config/vm.box_architecture)|$(field config/$P.cpu)" "arm64|max,pauth-impdef=on" \
+    "TCG with no FLTH_GUEST_ARCH emulates the host's architecture"
+FLTH_ACCELERATOR=tcg evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_eq "$(field config/vm.box)|$(field config/vm.box_architecture)" "cloud-image/debian-12|arm64" "  on a Mac too, with the Debian box"
+check_eq "$(field config/notify_forwarder.enable)" true "  and the macOS plugins' settings"
+binaries="$(field config/notify_forwarder.binaries)"
+check_contains "$binaries" "x86_64" "  whose stand-in receiver is given for an x86_64 guest too"
+FLTH_ACCELERATOR=tcg FLTH_VM_GUEST=debian-13 FLTH_GUEST_ARCH=x86_64 \
+    evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_eq "$(field config/vm.box)" "cloud-image/debian-13" "a debian-13 guest boots on a Mac under TCG"
+FLTH_GUEST_ARCH=x86_64 evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_contains "$(field error)" "needs FLTH_ACCELERATOR=tcg" "another architecture without TCG is refused"
+FLTH_GUEST_ARCH=aarch64 evaluate linux-gnu x86_64 1 vagrant-qemu
+check_contains "$(field error)" "needs FLTH_ACCELERATOR=tcg" "  on Linux too"
+FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH=riscv64 evaluate linux-gnu x86_64 0 vagrant-qemu
+check_contains "$(field error)" "must be x86_64 or aarch64" "an architecture the harness has no box for is refused"
+FLTH_ACCELERATOR=kvm evaluate linux-gnu x86_64 1 vagrant-qemu
+check_contains "$(field error)" "FLTH_ACCELERATOR=tcg" "an accelerator other than tcg is refused"
 
 # --- [vm] guest ---------------------------------------------------------------
 FLTH_VM_GUEST=debian-13 evaluate linux-gnu x86_64 1 vagrant-qemu
@@ -194,6 +309,8 @@ check_eq "$(field config/vm.box_url)" \
     "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box" \
     "  fetched from its public release on first boot (#8)"
 check_eq "$(field config/$P.machine)" "virt,accel=hvf,highmem=on" "  HVF"
+check_lacks "$(field config/$P.extra_qemu_args)" "free-page-reporting=on" \
+    "  QEMU cannot punch holes in the shared file on macOS"
 check_eq "$(field config/notify_forwarder.enable)" true "  notify forwarder enabled (disabling it breaks boot)"
 # The plugin's own guest receiver writes into the files an event names, and
 # truncates one it reads as empty, so the host's payload could end up empty (#84).
@@ -221,6 +338,10 @@ check_contains "$(field config/vm.provision)" '"guest/apt-ready.sh"' "  the box'
 check_eq "$(field config/$P.extra_drive_args)" "snapshot=on,discard=unmap" "  a disposable boot's writes are discarded"
 evaluate darwin23 arm64 0 vagrant-qemu
 check_contains "$(field error)" "vagrant-qemu-christhomas is missing" "macOS with only the stock plugin is refused"
+evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_lacks "$(field config/$P.extra_qemu_args)" "-accel" "HVF takes no -accel"
+FLTH_ACCELERATOR=tcg evaluate darwin23 arm64 0 vagrant-qemu-christhomas,vagrant-notify-forwarder-christhomas
+check_contains "$(field config/$P.extra_qemu_args)" '"-accel","tcg,thread=multi"' "Apple Silicon TCG: with no cap, QEMU sizes the translation cache"
 
 # --- the serial console (#61) -----------------------------------------------
 # The provider sends the guest's serial console, where its kernel writes,
@@ -300,7 +421,7 @@ refuse_env() {
 published() {
     FLTH_VM_GUEST=debian-13 FLTH_VM_DISK=10G FLTH_VM_CPUS=1 \
         FLTH_VM_PUBLISHED_BASE="$SANDBOX/base.qcow2" VAGRANT_DOTFILE_PATH="$SANDBOX/machine/vagrant" \
-        evaluate linux-gnu x86_64 1 vagrant-qemu
+        evaluate linux-gnu "${1:-x86_64}" 1 vagrant-qemu
 }
 # Vagrant refuses a key file that is missing, whatever the command.
 published
@@ -318,6 +439,15 @@ check_contains "$(field config/$P.extra_qemu_args)" "$SANDBOX/machine/nocloud-se
 check_eq "$(field config/ssh.username)|$(field config/ssh.private_key_path)|$(field config/ssh.insert_key)" \
     "flth|$SANDBOX/machine/nocloud-seed/ssh-key|false" "Vagrant uses the fresh NoCloud key"
 check_lacks "$(field config/$P.extra_qemu_args)" '"-kernel"' "the published guest boots its own pinned GRUB entry"
+
+published aarch64
+check_eq "$(field ok)|$(field config/$P.arch)|$(field config/vm.box)" "true|aarch64|null" \
+    "a verified ARM64 disk uses the boxless ARM64 provider path"
+check_eq "$(field config/$P.qemu_dir)" "$FLTH_QEMU_DIR" "published ARM64 boots through UEFI"
+check_contains "$(field config/$P.extra_qemu_args)" 'id=flth-seed,format=raw,readonly=on' \
+    "published ARM64 presents a read-only NoCloud block device"
+check_contains "$(field config/$P.extra_qemu_args)" 'virtio-blk-pci,drive=flth-seed' \
+    "the NoCloud disk uses virtio on the ARM64 virt machine"
 
 refuse_env FLTH_VM_NAME "Bad_Name"
 refuse_env FLTH_VM_MEMORY "4G

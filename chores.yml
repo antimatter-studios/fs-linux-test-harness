@@ -44,7 +44,9 @@ tasks:
     # ever; the smoke script destroys its VM on every exit path, and this
     # is the net for the one where it never exits. The smoke consumers all
     # use the one shared machine, so one destroy covers them.
-    timeout: 60m
+    # 90m: a run takes about 42 minutes on an idle runner, and on a loaded
+    # one it had passed 232 and 247 of its 275 checks at 60.
+    timeout: 90m
     on_timeout:
       - cmd: 'FLTH_CACHE_DIR="{{.SMOKE_CACHE_DIR}}" FLTH_CONFIG=tests/smoke-consumer/fs-linux-test-harness.toml ./scripts/vm.sh destroy'
       - cmd: 'for g in $TIMEOUT_PGID; do kill -TERM -"$g" 2>/dev/null || true; done'

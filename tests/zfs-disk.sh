@@ -32,12 +32,15 @@ def sha(data):
 vagrant = harness / "vagrant"
 version = "20220101.1.0"
 box_sha = sha(b"fixture box")
+arm_box_sha = sha(b"fixture arm64 box")
 script = b"true\n"
 (vagrant / "Vagrantfile").write_text(f'"debian-13" => ["cloud-image/debian-13", "{version}"],\n')
 (vagrant / "boxes/debian-13.json").write_text(json.dumps({
     "name": "cloud-image/debian-13",
     "versions": [{"version": version, "providers": [{
         "name": "libvirt", "architecture": "amd64", "checksum_type": "sha256", "checksum": box_sha,
+    }, {
+        "name": "libvirt", "architecture": "arm64", "checksum_type": "sha256", "checksum": arm_box_sha,
     }]}],
 }))
 for name in ("apt-ready.sh", "disk-tmp.sh"):
@@ -203,6 +206,10 @@ check_eq "$(cd "${disk%/*}" && shopt -s dotglob && printf '%s ' *)" "chunks.json
 FLTH_HARNESS="$harness"
 FLTH_CACHE_DIR="$SANDBOX/cold"
 FLTH_MACHINE_DIR="$SANDBOX/machine"
+# These cases exercise the Linux boot path on either unit-test host.
+uname() {
+    if [ "$1" = -s ]; then echo Linux; else command uname "$@"; fi
+}
 FLTH_PROFILE_NAME=zfs FLTH_PROFILE_ARCH=x86_64 FLTH_PROFILE_ID="$fingerprint"
 CFG_vm_guest=debian-13 CFG_vm_disk=10G CFG_vm_ssh_port=50200
 export FLTH_VM_NAME=flth-test
@@ -289,9 +296,9 @@ chmod +x "$SANDBOX/bin/vagrant"
 stuck() (
     FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
-    HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1
+    HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1 FLTH_QEMU_TB_LIMIT_MIB=0
     for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
-    for name in boot_engine host_memory_check; do
+    for name in boot_engine host_memory_check job_guests_mib; do
         eval "$(awk -v start="$name() {" 'index($0, start) == 1 {on = 1} on {print} /^}/ {on = 0}' "$REPO/scripts/vm.sh")"
     done
     engine_vagrant_prepare_disk_tmp() { return 1; }
@@ -320,10 +327,27 @@ for way in up destroy; do
     check_contains "$(cat "$SANDBOX/vagrant-calls")" "$way" "Vagrant accepted the $way"
 done
 
-out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
-check_contains "$out" "compile boot --persist" "arm64 goes through the compile boot"
-# shellcheck disable=SC2031
+arm_id="$(awk '$1 == "fingerprint" {print $2}' <<<"$arm")"
+arm_pin="$harness/run-profiles/zfs-disk-aarch64.json"
+out="$(FLTH_PROFILE_ARCH=aarch64 FLTH_PROFILE_ID="$arm_id" profile_prepare 2>&1)"
+check_contains "$out" "compile boot --persist" "arm64 without a pin goes through the compile boot"
+# shellcheck disable=SC2031  # stuck changes this only inside its subshell
 check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "switching to compile clears the published boot record"
+
+ruby -rjson -rdigest -e '
+    pin = JSON.parse(File.read(ARGV[0]))
+    pin["architecture"] = "aarch64"
+    pin["profile_fingerprint"] = ARGV[2]
+    pin["box_sha256"] = Digest::SHA256.hexdigest("fixture arm64 box")
+    File.write(ARGV[1], JSON.generate(pin))
+' "$pin" "$arm_pin" "$arm_id"
+out="$(FLTH_PROFILE_ARCH=aarch64 FLTH_PROFILE_ID="$arm_id" profile_prepare 2>&1)"
+check_eq "$?" 0 "the matching arm64 pin prepares without starting DKMS"
+check_contains "$out" "using the verified published disk" "the arm64 profile reports the published boot"
+# shellcheck disable=SC2031  # stuck changes this only inside its subshell
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$disk" "the selected arm64 disk reaches the engine"
+out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
+check_contains "$out" "compile boot --persist" "a changed arm64 profile fingerprint bypasses its pin"
 
 chmod u+w "$disk"
 printf 'X' | dd of="$disk" bs=1 conv=notrunc 2>/dev/null
@@ -344,4 +368,99 @@ check_eq "$?" 1 "a bad cached disk with a bad replacement fails profile preparat
 check_lacks "$out" "compile boot" "the profile does not compile after an integrity error"
 check_eq "$(disk_requests)" 1 "the replacement is fetched once"
 check_eq "$([ -e "$disk" ] && echo kept)" "" "the damaged disk is gone"
+# GUEST BASE DISKS (#355, stage 2): a machine with no run profile boots its
+# guest's box disk, published unchanged and checked the same way.
+python3 - "$REPO" <<'PY2'
+import json, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+names = sorted(p.stem for p in (repo / "guest-disks").glob("*.json"))
+assert names == ["debian-12-amd64", "debian-12-arm64", "debian-13-amd64", "debian-13-arm64", "rpi-arm64"], names
+vagrantfile = (repo / "vagrant/Vagrantfile").read_text()
+for name in names:
+    pin = json.loads((repo / "guest-disks" / f"{name}.json").read_bytes())
+    assert pin["repository"] == "antimatter-studios/fs-linux-test-harness-guest-disk", name
+    assert pin["manifest_digest"] == "UNPUBLISHED" or pin["manifest_digest"].startswith("sha256:"), name
+    arch = name.rsplit("-", 1)[1]
+    assert pin["architecture"] == {"amd64": "x86_64", "arm64": "aarch64"}[arch], name
+    if pin["guest"] == "rpi":
+        source = json.loads((repo / "vagrant/boxes/rpi.json").read_bytes())
+        assert (pin["box_url"], pin["box_sha256"]) == (source["url"], source["sha256"]), name
+        assert f'"{source["url"]}"' in vagrantfile and f'"{source["name"]}"' in vagrantfile, name
+        continue
+    catalog = json.loads((repo / f"vagrant/boxes/{pin['guest']}.json").read_bytes())
+    assert f'"{pin["guest"]}" => ["{catalog["name"]}", "{pin["box_version"]}"]' in vagrantfile, name
+    providers = [p for v in catalog["versions"] if v["version"] == pin["box_version"]
+                 for p in v["providers"] if p["architecture"] == arch]
+    assert [(p["url"], p["checksum"]) for p in providers] == [(pin["box_url"], pin["box_sha256"])], name
+PY2
+check_eq "$?" 0 "every guest's checked-in pin names the box the Vagrantfile and its catalog pin"
+
+cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
+mkdir -p "$harness/guest-disks"
+guest_pin="$harness/guest-disks/debian-13-amd64.json"
+ruby -rjson -e '
+    pin = JSON.parse(File.read(ARGV[0]))
+    guest = pin.slice("repository", "guest", "architecture", "virtual_size_gib", "box_version", "box_sha256")
+    File.write(ARGV[1], JSON.generate(guest.merge("manifest_digest" => ARGV[2])))
+' "$pin" "$guest_pin" UNPUBLISHED
+guest_fetch() {
+    python3 -I "$REPO/scripts/published-disk.py" guest "$guest_pin" "$SANDBOX/guest" debian-13 "${1:-x86_64}" "${2:-10G}"
+}
+check_eq "$(guest_fetch)" "" "an unpublished guest pin selects nothing"
+ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["manifest_digest"] = ARGV[1]; File.write(ARGV[0], JSON.generate(p))' "$guest_pin" "$normal"
+guest_disk="$SANDBOX/guest/published-disks/${normal#sha256:}/disk.qcow2"
+check_eq "$(guest_fetch)" "$guest_disk" "a published guest pin fetches and verifies the box disk"
+check_eq "$(cmp "$guest_disk" "$REGISTRY/disk"; echo $?)" 0 "the guest disk has the publisher's bytes"
+check_eq "$(guest_fetch aarch64)" "" "a guest pin is not used for the other architecture"
+check_eq "$(guest_fetch x86_64 8G)" "" "a disk setting smaller than the box is refused"
+ruby -pi -e 'sub(/"checksum": "[0-9a-f]+"/, %q("checksum": "changed"))' "$box"
+check_eq "$(guest_fetch)" "" "a guest pin whose box the catalog no longer names selects nothing"
+cp "$SANDBOX/original-box" "$box"
+chmod u+w "$guest_disk"
+printf 'X' | dd of="$guest_disk" bs=1 conv=notrunc 2>/dev/null
+out="$(guest_fetch 2>&1)"
+check_contains "$out" "disk chunk 0 digest mismatch" "a damaged cached guest disk is found"
+check_eq "$(cmp "$guest_disk" "$REGISTRY/disk"; echo $?)" 0 "and fetched again"
+
+rpi_url=https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box
+printf '%s\n' '"christhomas/vagrant-rpi-bookworm-arm64"' "\"$rpi_url\"" >> "$harness/vagrant/Vagrantfile"
+rpi_sha="$(printf 'fixture rpi box' | shasum -a 256 | cut -d' ' -f1)"
+printf '{"name":"christhomas/vagrant-rpi-bookworm-arm64","url":"%s","sha256":"%s"}\n' "$rpi_url" "$rpi_sha" \
+    > "$harness/vagrant/boxes/rpi.json"
+rpi_pin="$harness/guest-disks/rpi-arm64.json"
+printf '{"manifest_digest":"%s","repository":"antimatter-studios/fs-linux-test-harness-zfs-disk","guest":"rpi","architecture":"aarch64","virtual_size_gib":10,"box_name":"christhomas/vagrant-rpi-bookworm-arm64","box_version":"1.0.0","box_url":"%s","box_sha256":"%s"}\n' \
+    "$normal" "$rpi_url" "$rpi_sha" > "$rpi_pin"
+rpi_fetch() { python3 -I "$REPO/scripts/published-disk.py" guest "$rpi_pin" "$SANDBOX/guest" rpi aarch64 10G; }
+check_eq "$(rpi_fetch)" "$guest_disk" "the Pi guest's pin fetches its disk"
+ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
+check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
+
+# The engine picks the guest's pin only with no run profile, and only on Linux.
+out="$(
+    # shellcheck disable=SC1091
+    . "$REPO/scripts/lib/engine-qemu.sh"
+    engine_qemu_guest_arch() { echo x86_64; }
+    FLTH_CACHE_DIR="$SANDBOX/guest" CFG_vm_guest=debian-13 CFG_vm_disk=10G
+    rm -f "$FLTH_MACHINE_DIR/published-base"
+    engine_qemu_guest_base 2>&1 && cat "$FLTH_MACHINE_DIR/published-base"
+    CFG_vm_guest=debian-12
+    rm -f "$FLTH_MACHINE_DIR/published-base"
+    engine_qemu_guest_base && echo "debian-12:$([ -e "$FLTH_MACHINE_DIR/published-base" ] && echo chosen)"
+)"
+check_contains "$out" "using the verified published debian-13 disk" "the engine reports the guest's base disk"
+check_contains "$out" "$guest_disk" "the guest's base disk reaches the engine"
+check_eq "${out##*debian-12:}" "" "a guest with no pin leaves the engine's refusal in place"
+
+# The publisher's chunk map is the one published-disk.py checks.
+map="$(python3 -I "$REPO/.github/guest-disk-chunks.py" "$REGISTRY/disk")"
+check_eq "$(ruby -rjson -e 'm = JSON.parse(ARGV[0]); puts [m["chunks"].size, m["disk_bytes"], m["virtual_size_gib"]].join(" ")' "$map")" \
+    "2 $(wc -c < "$REGISTRY/disk" | tr -d ' ') 10" "the chunk map covers every byte of the box disk"
+cat > "$SANDBOX/bin/qemu-img" <<'STUB'
+#!/bin/sh
+echo '{"format":"qcow2","virtual-size":1000,"backing-filename":"x"}'
+STUB
+out="$(python3 -I "$REPO/.github/guest-disk-chunks.py" "$REGISTRY/disk" 2>&1)"
+check_eq "$?" 1 "a box disk with a backing file or partial GiB is refused"
+check_contains "$out" "expected a standalone qcow2" "and the refusal says why"
 finish zfs-disk

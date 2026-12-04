@@ -38,6 +38,9 @@ problems() {
 check_eq "$(problems "$REPO/README.md" "$REPO/CHANGELOG.md")" "" \
     "the committed README names the newest CHANGELOG release and no other version"
 
+check_contains "$(cat "$REPO/README.md")" 'LINUX_HARNESS_REF: latest' \
+    "the quickstart follows the latest tag"
+
 # The refusals, on copies in the sandbox: a check that cannot fail is no check.
 LATEST="$(sed -n 's/^## \(v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$REPO/CHANGELOG.md" | head -n 1)"
 
@@ -56,7 +59,7 @@ check_contains "$(problems "$(mutated "$REPO/README.md" \
     "/badge\/release-/s#$LATEST#v0.0.1#g")" "$REPO/CHANGELOG.md")" "names v0.0.1" \
     "a badge naming an older release is refused"
 check_contains "$(problems "$(mutated "$REPO/README.md" \
-    "s#LINUX_HARNESS_REF: $LATEST#LINUX_HARNESS_REF: v0.0.1#")" "$REPO/CHANGELOG.md")" "names v0.0.1" \
+    "s#LINUX_HARNESS_REF: latest#LINUX_HARNESS_REF: v0.0.1#")" "$REPO/CHANGELOG.md")" "names v0.0.1" \
     "a quickstart pinning an older release is refused"
 NEXT="$SANDBOX/next-changelog"
 awk '{ print } /^## \[Unreleased\]$/ { print ""; print "## v99.0.0 — 2099-01-01" }' "$REPO/CHANGELOG.md" > "$NEXT"

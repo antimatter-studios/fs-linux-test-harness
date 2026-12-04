@@ -75,6 +75,7 @@ engine_console_log() { printf '%s\n' "$STUB/console.log"; }
 # The real engine's answers are held by tests/box-catalog.sh, which talks to a
 # stand-in vagrant. A stubbed boot never fails for want of a box.
 engine_box_failure() { return 1; }
+engine_ssh_boot_timeout() { return 1; }
 
 engine_state() {
     local left
@@ -295,5 +296,7 @@ engine_stop_host_daemons() { return 0; }
 
 engine_alive() {
     [ -f "$STUB/ps_unreadable" ] && return 2
+    # Another machine's QEMU, for the job budget (#314): <identity>.alive.
+    [ -f "$1.alive" ] && return 0
     [ "$(cat "$STUB/state")" = running ]
 }

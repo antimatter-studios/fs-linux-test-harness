@@ -83,26 +83,58 @@ runs:
         dir="$RUNNER_TEMP/chore"
         mkdir -p "$dir"
         release=""
+        # Pass response headers to the filter separately from the body and
+        # curl errors. Log only status and hostname, never a signed Location.
+        download() {
+          local url="$1"
+          shift
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
+            --dump-header /dev/fd/3 "$@" "$url" 3> >(awk -v start="$url" '
+              function hostname(url) {
+                sub(/^https?:/, "", url)
+                if (url !~ /^\/\//) return ""
+                sub(/^\/\//, "", url)
+                sub(/[\/?#].*$/, "", url)
+                sub(/^.*@/, "", url)
+                sub(/:[0-9]+$/, "", url)
+                return url ~ /^[A-Za-z0-9.-]+$/ ? url : ""
+              }
+              BEGIN { host = initial = hostname(start) }
+              { sub(/\r$/, "") }
+              /^HTTP\// {
+                status = $0 ~ /[Cc]onnection established$/ ? 0 : $2 + 0
+                next_host = ""
+              }
+              tolower($0) ~ /^location:/ {
+                location = $0
+                sub(/^[^:]*:[ \t]*/, "", location)
+                next_host = hostname(location)
+              }
+              /^$/ {
+                if (status >= 200 && host != "") printf "%d from %s\n", status, host
+                if (status >= 300 && status < 400) {
+                  if (next_host != "") host = next_host
+                } else if (status >= 200) host = initial
+                status = 0
+              }
+            ' >&2)
+        }
         # try <asset>: one attempt at each path. GitHub's release download
         # answers an occasional HTTP 500, and on 2026-11-09 answered 504 to
         # every attempt for minutes, so each download retries on any error and
-        # names the host that answered last. Once the release download's
+        # names the hosts that answered. Once the release download's
         # retries are spent, the same asset comes through the REST API's asset
         # endpoint, with the job's token, which curl does not pass on to the
         # storage host it redirects to. Either way the pinned hash below
         # guards what was fetched.
         try() {
-          if curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
-              --write-out '%{stderr}%{http_code} from %{urle.host}\n' \
-              -o "$dir/$1" "$base/$1"; then
+          if download "$base/$1" -o "$dir/$1"; then
             return 0
           fi
           echo "::warning::the release download of $1 failed after its retries; fetching it through the GitHub REST API" >&2
           if [ -z "$release" ]; then
-            release="$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
-              --write-out '%{stderr}%{http_code} from %{urle.host}\n' \
-              -H "Authorization: Bearer $CHORE_TOKEN" -H "Accept: application/vnd.github+json" \
-              "$api/tags/v${CHORE_VERSION}")" || { release=""; echo "the REST API lookup of release v${CHORE_VERSION} failed" >&2; return 1; }
+            release="$(download "$api/tags/v${CHORE_VERSION}" \
+              -H "Authorization: Bearer $CHORE_TOKEN" -H "Accept: application/vnd.github+json")" || { release=""; echo "the REST API lookup of release v${CHORE_VERSION} failed" >&2; return 1; }
           fi
           # The asset's own API url, which comes before its name in each asset.
           # awk reads to the end, so no writer in the pipe dies of SIGPIPE.
@@ -114,10 +146,8 @@ runs:
             /^"name": *"/ { n = $0; sub(/^"name": *"/, "", n); sub(/"$/, "", n); if (n == want && u != "" && !found) { print u; found = 1 } }
           ')"
           [ -n "$url" ] || { echo "release v${CHORE_VERSION} has no asset named $1" >&2; exit 1; }
-          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 \
-            --write-out '%{stderr}%{http_code} from %{urle.host}\n' \
-            -H "Authorization: Bearer $CHORE_TOKEN" -H "Accept: application/octet-stream" \
-            -o "$dir/$1" "$url"
+          download "$url" -H "Authorization: Bearer $CHORE_TOKEN" \
+            -H "Accept: application/octet-stream" -o "$dir/$1"
         }
         # fetch <asset>: both paths redirect to the same storage host, so an
         # outage there fails both at once (#212). curl's retries span seconds,

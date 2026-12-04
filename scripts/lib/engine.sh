@@ -36,6 +36,9 @@
 #                              may succeed. Exit 2 for a checksum mismatch,
 #                              whose hashes the engine has already shown.
 #                              Exit 1 for any other failure.
+#   engine_ssh_boot_timeout    after a failed engine_up: exit 0 if
+#                              SSH authentication was still failing when
+#                              the engine exhausted its readiness wait.
 #   engine_console_log        print the path of the file holding the
 #                              console of the latest boot, failed or
 #                              not. It may be missing or empty: a boot
@@ -86,5 +89,17 @@
 #   engine_overlay_dir         print the directory holding a disposable
 #                              boot's overlay
 
-# shellcheck source=scripts/lib/engine-vagrant.sh
-. "$FLTH_HARNESS/scripts/lib/engine-vagrant.sh"
+case "${FLTH_ENGINE:-vagrant}" in
+    vagrant)
+        # shellcheck source=scripts/lib/engine-vagrant.sh
+        . "$FLTH_HARNESS/scripts/lib/engine-vagrant.sh"
+        ;;
+    qemu)
+        # shellcheck source=scripts/lib/engine-qemu.sh
+        . "$FLTH_HARNESS/scripts/lib/engine-qemu.sh"
+        ;;
+    *)
+        echo "vm: FLTH_ENGINE must be vagrant or qemu, got '$FLTH_ENGINE'" >&2
+        return 1 2>/dev/null || exit 1
+        ;;
+esac

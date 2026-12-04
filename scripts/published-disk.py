@@ -46,22 +46,61 @@ def selected(pin_path, guest, arch, fingerprint, size):
         return None
     vagrant = pin_path.parent.parent / "vagrant"
     version = pin["box_version"]
+    # Match the checked-in release and checksum for this guest architecture.
+    box_arch = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
+    if box_checksum(vagrant, guest, version, box_arch) != pin["box_sha256"]:
+        return None
+    for script, key in (("disk-tmp.sh", "disk_tmp_sha256"), ("apt-ready.sh", "apt_ready_sha256")):
+        if sha256((vagrant / "guest" / script).read_bytes()) != pin[key]:
+            return None
+    return pin
+
+
+# A guest's base disk: the box's own disk, published unchanged. The harness
+# provisions it on every boot (lib/engine-qemu.sh), so no guest script is in it.
+GUEST_SOURCES = {
+    # name: (box name, Vagrantfile marker or None for the catalog check)
+    "rpi": ("christhomas/vagrant-rpi-bookworm-arm64",
+            "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box"),
+}
+
+
+def box_checksum(vagrant, guest, version, box_arch):
     name = f"cloud-image/{guest}"
-    # The publisher used the upstream QEMU box. Gate its use on the corresponding
-    # pinned release and the harness's repackaged libvirt box checksum.
     if f'"{guest}" => ["{name}", "{version}"]' not in (vagrant / "Vagrantfile").read_text():
         return None
     catalog = json.loads((vagrant / f"boxes/{guest}.json").read_bytes())
     boxes = [provider["checksum"] for entry in catalog["versions"]
              if entry["version"] == version
              for provider in entry["providers"]
-             if provider["name"] == "libvirt" and provider["architecture"] == "amd64"
+             if provider["name"] == "libvirt" and provider["architecture"] == box_arch
              and provider["checksum_type"] == "sha256"]
-    if catalog["name"] != name or boxes != [pin["box_sha256"]]:
+    if catalog["name"] != name or len(boxes) != 1:
         return None
-    for script, key in (("disk-tmp.sh", "disk_tmp_sha256"), ("apt-ready.sh", "apt_ready_sha256")):
-        if sha256((vagrant / "guest" / script).read_bytes()) != pin[key]:
+    return boxes[0]
+
+
+def selected_guest(pin_path, guest, arch, size):
+    """A guest's base disk when its pin still names the box the Vagrantfile boots."""
+    pin = json.loads(pin_path.read_bytes())
+    if (pin["manifest_digest"] == "UNPUBLISHED" or int(size[:-1]) < pin["virtual_size_gib"]
+            or guest != pin["guest"] or arch != pin["architecture"]):
+        return None
+    vagrant = pin_path.parent.parent / "vagrant"
+    box_arch = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
+    if pin["guest"] == "rpi":
+        box, url = GUEST_SOURCES["rpi"]
+        text = (vagrant / "Vagrantfile").read_text()
+        if (box_arch != "arm64" or pin["box_name"] != box or pin["box_url"] != url
+                or f'"{box}"' not in text or f'"{url}"' not in text):
             return None
+        # The release's own recorded digest, checked in beside the pin.
+        source = json.loads((vagrant / "boxes/rpi.json").read_bytes())
+        if source.get("url") != url or source.get("sha256") != pin["box_sha256"]:
+            return None
+        return pin
+    if box_checksum(vagrant, guest, pin["box_version"], box_arch) != pin["box_sha256"]:
+        return None
     return pin
 
 
@@ -253,6 +292,13 @@ def cached_disk(cache, pin):
 
 
 def main():
+    if sys.argv[1:2] == ["guest"]:
+        # guest PIN CACHE GUEST ARCH SIZE: a guest's base disk, with no profile.
+        pin_path, cache, guest, arch, size = sys.argv[2:]
+        pin = selected_guest(Path(pin_path), guest, arch, size)
+        if pin:
+            print(cached_disk(Path(cache).resolve() / "published-disks", pin))
+        return
     pin_path, cache, guest, arch, fingerprint, size = sys.argv[1:]
     pin = selected(Path(pin_path), guest, arch, fingerprint, size)
     if pin:

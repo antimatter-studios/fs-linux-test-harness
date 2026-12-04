@@ -255,7 +255,8 @@ flth_config_validate() {
     # stricter of the two.
     [ -n "$CFG_project_name" ] ||
         { flth_config_error "$file: [project] name is required"; return 1; }
-    [[ "$CFG_project_name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] ||
+    local hostname_pattern='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+    [[ "$CFG_project_name" =~ $hostname_pattern ]] ||
         { flth_config_error "$file: [project] name must be lowercase letters, digits and inner hyphens, at most 63 characters"; return 1; }
 
     [[ "$CFG_vm_memory" =~ ^[1-9][0-9]{0,5}[MG]$ ]] ||

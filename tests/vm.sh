@@ -16,7 +16,7 @@ VM="$STUB_HARNESS/scripts/vm.sh"
 C="$SANDBOX/consumer"
 make_consumer "$C" vm-test '[test]' 'command = "./work.sh"' 'guest_command = "./in-guest.sh"'
 export SETUP_LOG="$SANDBOX/setup.log"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 IDENTITY="$MACHINE/stub"
 GUEST_STAMP="$FLTH_TEST_STUB/guest-lib/setup-vm-test.sha256"
 
@@ -189,9 +189,17 @@ check_eq "$(stub_calls | grep -vc '^prepare$' | tr -d ' ')" 0 "reap with nothing
 # --- run, put, share, config -------------------------------------------
 
 stub_state absent
-out="$(vm run 'echo from-guest; exit 3' 2>/dev/null)"
+out="$(vm run 'echo from-guest; exit 3' 2>"$SANDBOX/run.err")"
 check_eq "$?" 3 "run passes the guest command's exit status through"
 check_eq "$out" "from-guest" "and its stdout, without setup or boot chatter"
+check_eq "$(grep -c '^flth-memory:' "$SANDBOX/run.err")" 1 "a standalone run reports memory once after booting"
+check_eq "$(find "$MACHINE/sessions" -type f | wc -l | tr -d ' ')" 0 "a standalone run removes its marker on exit"
+# Use the profile default even when tests/run.sh exports its worker count.
+out="$(FLTH_TEST_JOBS='' FLTH_RESOURCE_PROFILE=low vm exec 'kill -KILL $$' 2>&1)"
+check_eq "$?" 137 "a killed guest command retains its SIGKILL status"
+check_contains "$out" 'guest command status 137 is consistent with SIGKILL' "the run identifies the signal"
+check_contains "$out" 'build_jobs=1 test_jobs=1' "the SIGKILL diagnostic shows the active low-profile concurrency limits"
+
 out="$(vm run 'echo a && echo b | tr b c' 2>/dev/null)"
 check_eq "$out" "a
 c" "operators in the command belong to the guest's shell"

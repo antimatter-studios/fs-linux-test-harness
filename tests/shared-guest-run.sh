@@ -189,7 +189,7 @@ for kind in 'guest_command' 'command'; do
     (cd "$SRC/one" && FLTH_CONFIG="$SRC/one/signal.toml" exec "$VM" "$task") >/dev/null 2>&1 &
     runner=$!
     tries=0
-    until [ -f "$FLTH_CACHE_DIR/machines/shared-debian-12/sessions/$runner" ] || [ "$tries" -ge 100 ]; do
+    until [ -f "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/sessions/$runner" ] || [ "$tries" -ge 100 ]; do
         /bin/sleep 0.1
         tries=$((tries + 1))
     done

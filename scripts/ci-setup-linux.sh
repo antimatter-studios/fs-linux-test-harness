@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ci-setup-linux.sh — make a hosted x86_64 Linux CI runner able to boot
-# the VM: read-write /dev/kvm, QEMU, Vagrant from HashiCorp's apt
+# the VM: accelerator access, QEMU, Vagrant from HashiCorp's apt
 # repository, and the stock vagrant-qemu plugin, all pinned.
 #
 #   ci-setup-linux.sh                    set the runner up
@@ -37,6 +37,7 @@
 # cache is never restored for a different box.
 #
 # Environment (defaults are the pins the harness is tested with):
+#   FLTH_ACCELERATOR            tcg to opt into software emulation
 #   FLTH_VAGRANT_VERSION        2.4.9
 #   FLTH_VAGRANT_QEMU_VERSION   0.6.3
 #   FLTH_APT_TIMEOUT            240: the seconds each apt-get attempt may take
@@ -90,19 +91,27 @@ box_version() {
     printf '%s\n' "$version"
 }
 
+box_arch() {
+    case "${FLTH_GUEST_ARCH:-x86_64}" in
+        aarch64) echo arm64 ;;
+        *) echo amd64 ;;
+    esac
+}
+
 box_cache_key() {
     local guest version
     guest="$(ci_guest)"
     version="$(box_version "$guest")" || return 1
-    printf 'vagrant-box-cloud-image-%s-%s-amd64\n' "$guest" "$version"
+    printf 'vagrant-box-cloud-image-%s-%s-%s\n' "$guest" "$version" "$(box_arch)"
 }
 
 add_box() {
-    local guest version output rc=0
+    local guest version arch output rc=0
     guest="$(ci_guest)"
     version="$(box_version "$guest")" || return
+    arch="$(box_arch)"
     output="$(VAGRANT_NO_COLOR=1 vagrant box add --box-version "$version" --provider libvirt \
-        --architecture amd64 "$HARNESS/vagrant/boxes/$guest.json" 2>&1)" || rc=$?
+        --architecture "$arch" "$HARNESS/vagrant/boxes/$guest.json" 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ]; then
         printf '%s\n' "$output"
         return 0
@@ -111,7 +120,7 @@ add_box() {
     # Vagrant checks name, version, provider and architecture before fetching.
     # This error also covers another process installing the same box first.
     if grep -Fq "The box you're attempting to add already exists." <<<"$output"; then
-        printf 'The pinned %s box %s (libvirt, amd64) is already installed.\n' "$guest" "$version"
+        printf 'The pinned %s box %s (libvirt, %s) is already installed.\n' "$guest" "$version" "$arch"
         return 0
     fi
     printf '%s\n' "$output" >&2
@@ -138,31 +147,39 @@ fi
 group() { [ -n "${GITHUB_ACTIONS:-}" ] && echo "::group::$1" || echo "== $1"; }
 endgroup() { [ -z "${GITHUB_ACTIONS:-}" ] || echo "::endgroup::"; }
 
-group "KVM access"
-# The hosted image ships /dev/kvm as root:kvm 0660. The udev rule covers a
-# later re-creation of the node; on the 2026-09 image the trigger did not
-# change the existing node (and /etc/udev/rules did not exist), so the
-# mode is also set directly. Checked afterwards rather than assumed.
-if [ ! -e /dev/kvm ]; then
-    echo "ci-setup-linux: this runner has no /dev/kvm; the VM needs KVM." >&2
-    exit 1
-fi
-# A runner pod that already gets a read-write /dev/kvm (our self-hosted runners) has no udevd, a
-# read-only /sys and no right to chmod device nodes, and needs none of it.
-if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-    sudo mkdir -p /etc/udev/rules
-    echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
-        sudo tee /etc/udev/rules/99-kvm4all.rules >/dev/null
-    sudo udevadm control --reload-rules
-    sudo udevadm trigger --name-match=kvm
-    sudo chmod 0666 /dev/kvm
-fi
-ls -l /dev/kvm
-if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-    echo "ci-setup-linux: /dev/kvm is not read-write for $(id -un)" >&2
-    exit 1
-fi
-endgroup
+configure_kvm() {
+    group "KVM access"
+    # The hosted image ships /dev/kvm as root:kvm 0660. The udev rule covers a
+    # later re-creation of the node; on the 2026-09 image the trigger did not
+    # change the existing node (and /etc/udev/rules did not exist), so the
+    # mode is also set directly. Checked afterwards rather than assumed.
+    if [ ! -e /dev/kvm ]; then
+        echo "ci-setup-linux: this runner has no /dev/kvm; use FLTH_ACCELERATOR=tcg for software emulation." >&2
+        exit 1
+    fi
+    # A runner pod that already gets a read-write /dev/kvm (our self-hosted runners) has no udevd, a
+    # read-only /sys and no right to chmod device nodes, and needs none of it.
+    if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+        sudo mkdir -p /etc/udev/rules
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules/99-kvm4all.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        sudo chmod 0666 /dev/kvm
+    fi
+    ls -l /dev/kvm
+    if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+        echo "ci-setup-linux: /dev/kvm is not read-write for $(id -un)" >&2
+        exit 1
+    fi
+    endgroup
+}
+
+case "${FLTH_ACCELERATOR:-}" in
+    tcg) ;;
+    '') configure_kvm ;;
+    *) echo "ci-setup-linux: set FLTH_ACCELERATOR=tcg or leave it unset for KVM." >&2; exit 1 ;;
+esac
 
 group "QEMU"
 # The runner image carries other vendors' source lists. Give apt a directory
@@ -191,9 +208,16 @@ done <<< "$ubuntu_sources"
 #
 # A runner image that already has them reads no index: it is 23 s and a
 # hundred megabytes of a job for an install with nothing to do.
+if [ "$(box_arch)" = arm64 ]; then
+    qemu="qemu-system-aarch64"
+    qemu_packages=(qemu-system-arm qemu-efi-aarch64 qemu-utils)
+else
+    qemu="qemu-system-x86_64"
+    qemu_packages=(qemu-system-x86 qemu-utils)
+fi
 qemu_installed() {
     local package
-    for package in qemu-system-x86 qemu-utils; do
+    for package in "${qemu_packages[@]}"; do
         [ "$(dpkg-query -W -f '${db:Status-Abbrev}' "$package" 2>/dev/null)" = "ii " ] || return 1
     done
 }
@@ -202,13 +226,16 @@ qemu_installed() {
 # extended attribute name that is not UTF-8 (#274). The install-virtiofsd
 # action installs upstream's 1.14.0 before this runs, and the host check at the
 # end refuses anything older.
-if ! qemu_installed; then
+if ! qemu_installed || ! command -v ruby >/dev/null 2>&1; then
     flth_apt "the package index" update -qq
-    # The guest uses SeaBIOS, a headless VGA device and local disk images.
-    # QEMU's required dependencies include SeaBIOS and the std VGA ROM.
-    flth_apt "QEMU" install -y -qq --no-install-recommends qemu-system-x86 qemu-utils
+    if ! command -v ruby >/dev/null 2>&1; then
+        flth_apt "Ruby" install -y -qq ruby
+    fi
+    if ! qemu_installed; then
+        flth_apt "QEMU" install -y -qq --no-install-recommends "${qemu_packages[@]}"
+    fi
 fi
-qemu-system-x86_64 --version | sed -n 1p   # not head: SIGPIPE under pipefail
+"$qemu" --version | sed -n 1p   # not head: SIGPIPE under pipefail
 endgroup
 
 group "Vagrant $VAGRANT_VERSION and vagrant-qemu $VAGRANT_QEMU_VERSION"

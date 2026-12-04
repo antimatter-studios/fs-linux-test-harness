@@ -61,6 +61,11 @@ check_true 'kill -0 "$profile_pid_two"' "the second suite stays alive after the 
 : > "$CONTENDER/profile-two/.vm-share/release"
 wait "$profile_pid_two"
 check_eq "$?" 0 "the second profile's suite finishes successfully"
+for profile_consumer in one two; do
+    profile_log="$CONTENDER/profile-$profile_consumer.log"
+    check_eq "$(grep -Ec '^flth-memory: guest_ram_mib=[1-9][0-9]* guest_peak_mib=[0-9]+ host_peak_mib=([0-9]+|unknown)$' "$profile_log" || true)" 1 \
+        "the $profile_consumer session reports its guest and host memory once"
+done
 profile_pids=""
 for profile_consumer in one two; do
     profile_vm "$profile_consumer" destroy
