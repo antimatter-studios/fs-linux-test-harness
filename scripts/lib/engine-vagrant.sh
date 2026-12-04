@@ -426,10 +426,7 @@ engine_vagrant_boot() {
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
     if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
-        local seed="$FLTH_MACHINE_DIR/nocloud-seed"
-        rm -rf "$seed" && mkdir -m 700 "$seed" || return 1
-        ssh-keygen -q -t ed25519 -N '' -C flth-boot -f "$seed/ssh-key" || return 1
-        python3 -I "$FLTH_HARNESS/scripts/nocloud-seed.py" "$seed" "$FLTH_VM_NAME" || return 1
+        engine_vagrant_seed || return 1
     fi
     # A new guest has no device attached, whatever an earlier one left on record.
     engine_vagrant_forget_attached
@@ -440,6 +437,20 @@ engine_vagrant_boot() {
         FLTH_VM_BOOT_CMDLINE="$cmdline" \
         FLTH_VM_DISPOSABLE="$disposable" TMPDIR="$tmp" engine_vagrant_up || return
     engine_ssh_config >/dev/null
+}
+
+# A fresh key and NoCloud seed. Made aside, so a failure keeps the last ones.
+engine_vagrant_seed() {
+    local seed="$FLTH_MACHINE_DIR/nocloud-seed"
+    rm -rf "$seed.new" && mkdir -m 700 "$seed.new" || return 1
+    if ssh-keygen -q -t ed25519 -N '' -C flth-boot -f "$seed.new/ssh-key" &&
+        chmod 600 "$seed.new/ssh-key" &&
+        python3 -I "$FLTH_HARNESS/scripts/nocloud-seed.py" "$seed.new" "$FLTH_VM_NAME"; then
+        rm -rf "$seed" && mv "$seed.new" "$seed"
+        return
+    fi
+    rm -rf "$seed.new"
+    return 1
 }
 
 # A HALT DOES NOT STOP THE FORWARDER'S WATCHERS, SO THIS DOES (#130). The macOS
@@ -518,7 +529,7 @@ engine_destroy() {
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
     engine_vagrant_retrying destroy -f >&2 || return
     rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" &&
-        rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" || return 1
+        rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" "$FLTH_MACHINE_DIR/nocloud-seed.new" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return
     # The disk that authorized this key has gone; a fresh box starts with its own.
     rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key

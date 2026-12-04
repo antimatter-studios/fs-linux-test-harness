@@ -959,8 +959,9 @@ prebuilt disk from the public GitHub Container Registry package
 manifest digest, chunk map, every disk chunk and the whole disk. The first boot
 writes one compressed qcow2 into the cache. Later boots read and verify it locally
 and write only their temporary overlay and fresh NoCloud seed. All suites
-continue to run their own setup inside the guest. Download or verification errors
-stop the boot. An unpublished pin, changed profile or box inputs, Linux arm64,
+continue to run their own setup inside the guest. Network
+errors are retried, and a damaged cache entry is deleted and downloaded again
+once. A download that still fails, or whose bytes are wrong, stops the boot. An unpublished pin, changed profile or box inputs, Linux arm64,
 or a requested disk smaller than 10 GiB uses the existing preparation process.
 
 Set these variables for the whole session, then run the consumer's guest suite.

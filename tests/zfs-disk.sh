@@ -84,20 +84,42 @@ cat > "$SANDBOX/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 url="${!#}"
+args=("$@")
+out=/dev/stdout
+for ((i = 0; i < $#; i++)); do [ "${args[i]}" != -o ] || out="${args[i+1]}"; done
+# One dropped connection, which curl's own retry options would hide.
+blip() {
+    [ "${ZFS_REGISTRY_FAIL:-}" = "$1-blip" ] || return 0
+    [[ "$*" == *"--retry 5 --retry-delay 2 --retry-connrefused"* ]] || exit 7
+}
 case "$url" in
     https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-zfs-disk:pull)
         printf 'token\n' >> "$REGISTRY/requests"
         [[ "$*" != *Authorization:* ]]
         [ "${ZFS_REGISTRY_FAIL:-}" != token ] || exit 22
-        echo '{"token":"fixture-token"}'
+        blip token "$@"
+        echo '{"token":"fixture-token"}' > "$out"
         ;;
     https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-zfs-disk/*)
         printf '%s\n' "${url#*/fs-linux-test-harness-zfs-disk/}" >> "$REGISTRY/requests"
         [[ "$*" == *"Authorization: Bearer fixture-token"* ]]
         case "${ZFS_REGISTRY_FAIL:-}:${url%/*}" in
-            manifest:*/manifests) echo 'corrupt manifest'; exit 0 ;;
+            manifest:*/manifests) echo 'corrupt manifest' > "$out"; exit 0 ;;
+            manifest-blip:*/manifests) blip manifest "$@" ;;
         esac
-        cat "$REGISTRY/${url##*/}"
+        if [ "$out" = /dev/stdout ]; then
+            # The disk, the only request that streams.
+            printf '%s\n' "$*" > "$REGISTRY/disk-args"
+            if [ "${ZFS_REGISTRY_FAIL:-}" = disk-blip ] && [ ! -e "$REGISTRY/blipped" ]; then
+                : > "$REGISTRY/blipped"
+                head -c 1048580 "$REGISTRY/${url##*/}"
+                exit 56
+            fi
+            cat "$REGISTRY/${url##*/}"
+        else
+            blip map "$@"
+            cat "$REGISTRY/${url##*/}" > "$out"
+        fi
         ;;
     *) echo "unexpected request $url" >&2; exit 99 ;;
 esac
@@ -153,11 +175,27 @@ set_pin "$(cat "$REGISTRY/wrong-whole")"
 failure "a wrong whole-disk digest with correct chunks" "whole disk digest mismatch"
 set_pin "$normal"
 disk_blob="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["layers"][0]["digest"]' "$REGISTRY/$normal")"
+disk_requests() { grep -c "blobs/$disk_blob" "$REGISTRY/requests"; }
 printf 'short' > "$REGISTRY/$disk_blob"
+: > "$REGISTRY/requests"
 failure "a truncated disk transfer" "ended at chunk 0"
+check_eq "$(disk_requests)" 3 "a transfer that keeps ending early is tried three times"
 cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
 printf 'X' | dd of="$REGISTRY/$disk_blob" bs=1 seek=1048576 conv=notrunc 2>/dev/null
+: > "$REGISTRY/requests"
 failure "a corrupt second chunk" "disk chunk 1 digest mismatch"
+check_eq "$(disk_requests)" 1 "a wrong digest is never retried"
+cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
+for what in token manifest map disk; do
+    : > "$REGISTRY/requests"
+    ZFS_REGISTRY_FAIL="$what-blip" fetch "$SANDBOX/blip-$what" > "$SANDBOX/out" 2> "$SANDBOX/err"
+    check_eq "$?" 0 "one network error on the $what request does not fail the job"
+done
+check_eq "$(disk_requests)|$(grep -c '^token$' "$REGISTRY/requests")" "2|2" "a second disk transfer asks for a fresh token"
+check_eq "$(cmp "$(cat "$SANDBOX/out")" "$REGISTRY/disk"; echo $?)" 0 "the second transfer starts from an empty file"
+check_contains "$(cat "$REGISTRY/disk-args")" "--speed-limit 100000 --speed-time 60" "a stalled disk transfer is cut off"
+check_lacks "$(cat "$REGISTRY/disk-args")" "--max-time" "a slow disk transfer is not"
+check_eq "$(ls -A "${disk%/*}" | tr '\n' ' ')" "chunks.json disk.qcow2 manifest.json " "no registry answer stays in the cache entry"
 
 # Drive the boot handoff with the real profile and engine functions, stopping
 # at the Vagrant boundary. Each boot attempt stamps its own key and seed.
@@ -192,8 +230,93 @@ cp "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" "$SANDBOX/seed-first"
 check_eq "$(engine_up)" '1|' "the engine can boot disposable again"
 cmp -s "$SANDBOX/key-first" "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key.pub"
 check_eq "$?" 1 "a new boot generates a distinct SSH key"
+check_eq "$(find "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key" -perm 600 | wc -l | tr -d ' ')" 1 "only the owner can read the key"
 cmp -s "$SANDBOX/seed-first" "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso"
 check_eq "$?" 1 "a new boot writes a fresh NoCloud seed"
+seed_before="$(cat "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key" | shasum)"
+for tool in ssh-keygen python3; do
+    (eval "$tool() { return 1; }"; engine_up) >/dev/null 2>&1
+    check_eq "$?" 1 "a failed $tool fails the boot"
+    check_eq "$(cat "$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key" | shasum)" \
+        "$seed_before" "a failed $tool keeps the last key and seed"
+    check_eq "$([ -e "$FLTH_MACHINE_DIR/nocloud-seed.new" ] && echo left)" "" "a failed $tool leaves nothing half made"
+done
+(mv() { return 1; }; profile_prepare) >/dev/null 2>&1
+check_eq "$?" 1 "a marker that cannot be written fails the preparation"
+check_eq "$([ -e "$FLTH_MACHINE_DIR/published-base.new" ] && echo left)" "" "and leaves no half-written marker"
+
+# A refused memory check, then each way out of it, with the engine's real state
+# and destroy functions and a vagrant that reads the real Vagrantfile and refuses
+# a missing key file for every command, as Vagrant does.
+cat > "$SANDBOX/vagrant.rb" <<'RUBY'
+require "rbconfig"
+RbConfig::CONFIG.update("host_os" => "linux-gnu", "host_cpu" => "x86_64")
+class File
+  class << self
+    %i[exist? readable? writable?].each do |name|
+      real = File.method(name)
+      define_method(name) { |path| path == "/dev/kvm" || real.call(path) }
+    end
+  end
+end
+class Config
+  def initialize(name, seen) ; @name, @seen = name, seen ; end
+  def respond_to_missing?(*) ; true ; end
+  def method_missing(name, *args, **_)
+    key = "#{@name}.#{name}"
+    return @seen[key.chomp("=")] = args.first if key.end_with?("=")
+    yield Config.new(key, @seen) if block_given?
+    Config.new(key, @seen)
+  end
+end
+module Vagrant
+  def self.has_plugin?(name) ; name == "vagrant-qemu" ; end
+  def self.configure(_) ; yield Config.new("config", SEEN) ; end
+end
+SEEN = {}
+load ARGV[0]
+key = SEEN["config.ssh.private_key_path"]
+abort "private_key_path file must exist: #{key}" if key && !File.file?(key)
+RUBY
+cat > "$SANDBOX/bin/vagrant" <<STUB
+#!/usr/bin/env bash
+ruby "$SANDBOX/vagrant.rb" "$REPO/vagrant/Vagrantfile" || exit 1
+echo "\$1" >> "$SANDBOX/vagrant-calls"
+[ "\$1" != status ] || echo "0,default,state,not_created"
+STUB
+chmod +x "$SANDBOX/bin/vagrant"
+stuck() (
+    FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
+    FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
+    HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1
+    for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
+    for name in boot_engine host_memory_check; do
+        eval "$(sed -n "/^$name() {/,/^}/p" "$REPO/scripts/vm.sh")"
+    done
+    engine_vagrant_prepare_disk_tmp() { return 1; }
+    engine_vagrant_ssh_port() { echo "$1"; }
+    engine_ssh_config() { :; }
+    watchdog_start() { :; }
+    engine_prepare
+    host_memory_mib() { echo 100; }
+    profile_prepare && boot_engine && { echo "the memory check let a boot through"; return 1; }
+    [ -s "$FLTH_MACHINE_DIR/published-base" ] && [ ! -e "$FLTH_MACHINE_DIR/nocloud-seed" ] ||
+        { echo "the refusal did not leave a base with no key"; return 1; }
+    : > "$SANDBOX/vagrant-calls"
+    host_memory_mib() { echo 999999; }
+    if [ "$1" = up ]; then
+        profile_prepare && boot_engine && [ -f "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key" ]
+    else
+        engine_destroy && [ ! -e "$FLTH_MACHINE_DIR/published-base" ]
+    fi
+)
+for way in up destroy; do
+    out="$(stuck "$way" 2>&1)"
+    check_eq "$?" 0 "after a refused memory check, $way works (${out##*$'\n'})"
+    check_contains "$out" "not enough host memory" "the memory check refused the boot before $way"
+    check_contains "$(cat "$SANDBOX/vagrant-calls")" "$way" "Vagrant accepted the $way"
+done
+
 out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
 check_contains "$out" "compile boot --persist" "arm64 goes through the compile boot"
 check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "switching to compile clears the published boot record"
@@ -201,9 +324,20 @@ check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "sw
 chmod u+w "$disk"
 printf 'X' | dd of="$disk" bs=1 conv=notrunc 2>/dev/null
 out="$(fetch "$SANDBOX/cold" 2>&1)"
-check_eq "$?" 1 "a changed cached disk fails closed"
+check_eq "$?" 0 "a changed cached disk is fetched again"
 check_contains "$out" "disk chunk 0 digest mismatch" "cache integrity is checked before reuse"
+check_eq "$(cmp "$disk" "$REGISTRY/disk"; echo $?)" 0 "the new copy has the publisher's bytes"
+rm -f "${disk%/*}/chunks.json"
+out="$(fetch "$SANDBOX/cold" 2>&1)"
+check_eq "$?|$([ -f "${disk%/*}/chunks.json" ] && echo whole)" "0|whole" "an incomplete cache entry is fetched again"
+
+chmod u+w "$disk"
+printf 'X' | dd of="$disk" bs=1 conv=notrunc 2>/dev/null
+printf 'X' | dd of="$REGISTRY/$disk_blob" bs=1 conv=notrunc 2>/dev/null
+: > "$REGISTRY/requests"
 out="$(profile_prepare 2>&1)"
-check_eq "$?" 1 "a bad cached digest fails profile preparation"
+check_eq "$?" 1 "a bad cached disk with a bad replacement fails profile preparation"
 check_lacks "$out" "compile boot" "the profile does not compile after an integrity error"
+check_eq "$(disk_requests)" 1 "the replacement is fetched once"
+check_eq "$([ -e "$disk" ] && echo kept)" "" "the damaged disk is gone"
 finish zfs-disk

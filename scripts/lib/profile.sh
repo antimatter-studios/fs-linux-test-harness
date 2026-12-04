@@ -58,8 +58,9 @@ profile_prepare() {
         engine_destroy && confirmed_stopped || return 1
         rm -f "$ready" || return 1
         echo "[vm] using the verified published disk (${disk%/disk.qcow2})" >&2
-        printf '%s\n' "$disk" > "$published.new" && mv -f "$published.new" "$published"
-        return
+        printf '%s\n' "$disk" > "$published.new" && mv -f "$published.new" "$published" && return
+        rm -f "$published.new"
+        return 1
     fi
     if [ -f "$ready" ] && [ ! -f "$published" ] && [ "$state" != absent ]; then
         if ! seal="$(profile_seal)" || [ "$(cat "$ready")" != "$FLTH_PROFILE_ID $seal" ]; then

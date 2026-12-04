@@ -4,15 +4,23 @@
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import time
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.antimatter-studios.vm-disk.v1"
 CHUNK_BYTES = 1 << 20
+DISK_ATTEMPTS = 3
+DISK_RETRY_WAIT = 2
+
+
+class TransferEnded(ValueError):
+    """The bytes stopped early. Unlike wrong bytes, this is worth another try."""
 
 
 def sha256(data):
@@ -57,11 +65,34 @@ def selected(pin_path, guest, arch, fingerprint, size):
     return pin
 
 
-def curl(url, *args, timeout=30):
+def curl(url, *args):
     # The token is issued anonymously. curl drops Authorization when a blob
     # redirects to another host. Ignore ~/.curlrc and require HTTPS throughout.
     return ["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "10", "--max-time", str(timeout), *args, url]
+            "--connect-timeout", "10", *args, url]
+
+
+def request(directory, url, *args):
+    # Into a file: curl empties it before each retry, where a pipe would keep the
+    # part an interrupted try had already sent. The directory is private, and the
+    # token does not stay in it.
+    answer = directory / "answer"
+    # --retry-all-errors adds what --retry leaves out, such as a connection reset.
+    try:
+        subprocess.run(curl(url, "--max-time", "30", "--retry", "5", "--retry-delay", "2",
+                            "--retry-connrefused", "--retry-all-errors",
+                            "-o", str(answer), *args), check=True)
+        return answer.read_bytes()
+    finally:
+        answer.unlink(missing_ok=True)
+
+
+def authorization(directory, repo):
+    token_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull"
+    token = json.loads(request(directory, token_url))["token"]
+    require(isinstance(token, str) and token and not any(char.isspace() for char in token),
+            "invalid anonymous registry token")
+    return ["-H", f"Authorization: Bearer {token}"]
 
 
 def checked_json(data, expected, label, size=None):
@@ -107,38 +138,59 @@ def verify_disk(stream, spec, output=None):
     for index, chunk_hash in enumerate(hashes):
         size = min(remaining, CHUNK_BYTES)
         data = stream.read(size)
-        require(len(data) == size, f"disk download or cache entry ended at chunk {index}")
+        if len(data) != size:
+            raise TransferEnded(f"disk download or cache entry ended at chunk {index}")
         require(sha256(data) == chunk_hash, f"disk chunk {index} digest mismatch")
         if output is not None:
             output.write(data)
-        whole.update(data)
+            whole.update(data)
         remaining -= size
     require(not stream.read(1), "disk exceeds the manifest size")
-    require(f"sha256:{whole.hexdigest()}" == expected, f"whole disk digest mismatch (expected {expected})")
+    # A cached disk needs no second hash: the pinned manifest vouches for the chunk
+    # map, and the map's hashes cover every byte.
+    require(output is None or f"sha256:{whole.hexdigest()}" == expected,
+            f"whole disk digest mismatch (expected {expected})")
+
+
+def transfer_disk(disk, url, auth, spec):
+    # Slow is allowed, stopped is not: a fixed limit would fail a working slow link.
+    with disk.open("wb") as output, subprocess.Popen(
+            curl(url, "--speed-limit", "100000", "--speed-time", "60", *auth),
+            stdout=subprocess.PIPE) as fetch:
+        try:
+            verify_disk(fetch.stdout, spec, output)
+        except TransferEnded as error:
+            fetch.stdout.close()
+            raise TransferEnded(f"{error} (curl exit {fetch.wait()})") from None
+        except BaseException:
+            fetch.kill()
+            raise
+        # Every byte arrived and matched, so curl's own status adds nothing to that.
+        fetch.wait()
 
 
 def download(directory, pin, expected):
     repo = pin["repository"]
     registry = f"https://ghcr.io/v2/{repo}"
-    token_url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull"
-    token = json.loads(subprocess.check_output(curl(token_url)))["token"]
-    require(isinstance(token, str) and token and not any(char.isspace() for char in token),
-            "invalid anonymous registry token")
-    auth = ["-H", f"Authorization: Bearer {token}"]
-    manifest_bytes = subprocess.check_output(curl(
-        f"{registry}/manifests/{expected}", *auth, "-H", f"Accept: {MANIFEST_TYPE}"))
+    auth = authorization(directory, repo)
+    manifest_bytes = request(
+        directory, f"{registry}/manifests/{expected}", *auth, "-H", f"Accept: {MANIFEST_TYPE}")
     disk_layer, chunk_layer = manifest_layers(manifest_bytes, expected)
-    chunk_bytes = subprocess.check_output(curl(f"{registry}/blobs/{chunk_layer[0]}", *auth))
+    chunk_bytes = request(directory, f"{registry}/blobs/{chunk_layer[0]}", *auth)
     spec = disk_spec(disk_layer, chunk_layer, chunk_bytes)
     disk = directory / "disk.qcow2"
-    with disk.open("wb") as output, subprocess.Popen(
-            curl(f"{registry}/blobs/{spec[0]}", *auth, timeout=300), stdout=subprocess.PIPE) as fetch:
+    for attempt in range(1, DISK_ATTEMPTS + 1):
         try:
-            verify_disk(fetch.stdout, spec, output)
-        except BaseException:
-            fetch.kill()
-            raise
-        require(fetch.wait() == 0, "registry disk transfer failed")
+            transfer_disk(disk, f"{registry}/blobs/{spec[0]}", auth, spec)
+            break
+        except TransferEnded as error:
+            disk.unlink()
+            if attempt == DISK_ATTEMPTS:
+                raise
+            print(f"[vm] published disk: {error}; trying again", file=sys.stderr)
+            time.sleep(DISK_RETRY_WAIT)
+            # The last token may have expired during a long transfer.
+            auth = authorization(directory, repo)
     info = json.loads(subprocess.check_output(
         ["qemu-img", "info", "-f", "qcow2", "--output=json", disk], timeout=30))
     require(info["format"] == "qcow2" and info["virtual-size"] == pin["virtual_size_gib"] << 30
@@ -148,6 +200,25 @@ def download(directory, pin, expected):
     disk.chmod(0o444)
     (directory / "manifest.json").write_bytes(manifest_bytes)
     (directory / "chunks.json").write_bytes(chunk_bytes)
+    # On disk before the rename makes the entry visible, so a crash cannot leave a
+    # complete-looking entry with missing bytes.
+    for path in (disk, directory / "manifest.json", directory / "chunks.json", directory):
+        sync(path)
+
+
+def sync(path):
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+
+
+def verify_cached(dest, expected):
+    disk_layer, chunk_layer = manifest_layers((dest / "manifest.json").read_bytes(), expected)
+    spec = disk_spec(disk_layer, chunk_layer, (dest / "chunks.json").read_bytes())
+    with (dest / "disk.qcow2").open("rb") as stream:
+        verify_disk(stream, spec)
 
 
 def cached_disk(cache, pin):
@@ -164,17 +235,17 @@ def cached_disk(cache, pin):
             shutil.rmtree(stage)
         if dest.exists():
             try:
-                disk_layer, chunk_layer = manifest_layers((dest / "manifest.json").read_bytes(), expected)
-                spec = disk_spec(disk_layer, chunk_layer, (dest / "chunks.json").read_bytes())
-                with (dest / "disk.qcow2").open("rb") as stream:
-                    verify_disk(stream, spec)
-            except ValueError as error:
-                raise ValueError(f"{dest}: {error}") from error
-        else:
+                verify_cached(dest, expected)
+            except (ValueError, FileNotFoundError) as error:
+                print(f"[vm] published disk: deleting a damaged cache entry ({dest}: {error})",
+                      file=sys.stderr)
+                shutil.rmtree(dest)
+        if not dest.exists():
             stage.mkdir(mode=0o700)
             try:
                 download(stage, pin, expected)
                 stage.rename(dest)
+                sync(cache)
             finally:
                 if stage.exists():
                     shutil.rmtree(stage)
