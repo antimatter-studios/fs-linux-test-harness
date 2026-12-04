@@ -70,6 +70,13 @@ vars:
 #   fs-linux-test-harness https://github.com/antimatter-studios/fs-linux-test-harness.git '{{.LINUX_HARNESS_REF}}'
 ```
 
+For an existing checkout, the `siblings` task must fetch the moving tag
+before comparing it with `HEAD`.
+
+```sh
+git -C ../fs-linux-test-harness fetch origin +refs/tags/latest:refs/tags/latest
+```
+
 **2. Include the VM tasks, install the reaper, and run the tests inside a session.**
 
 ```yaml
