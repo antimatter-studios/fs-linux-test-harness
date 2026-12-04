@@ -149,6 +149,13 @@ engine_state() {
         echo running
         return 0
     fi
+    # A guest the qemu engine booted for this machine (lib/engine-qemu.sh) is
+    # not one Vagrant knows of, and must not be booted beside.
+    if engine_alive "$FLTH_MACHINE_DIR/qemu"; then
+        echo "vm: a guest the qemu engine booted is running for this machine; stop it with FLTH_ENGINE=qemu first." >&2
+        echo unknown
+        return 0
+    fi
     out="$(engine_vagrant_retrying status --machine-readable || true)"
     state="$(printf '%s\n' "$out" | sed -n 's/^[^,]*,[^,]*,state,//p' | head -1)"
     case "$state" in

@@ -87,4 +87,13 @@ tools_order="$(sed -n '/^engine_virtiofsd() {/,/^}/p' "$REPO/scripts/host-tools.
 check_contains "$engine_order" '"${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/dev/null || true)" /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd' "the engine's order of choice is FLTH_VIRTIOFSD, PATH, then the distribution's paths"
 check_contains "$tools_order" '"${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/dev/null || true)" /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd' "and host-tools.sh checks the virtiofsd in that same order"
 
+# The qemu engine (#355) runs QEMU itself: no Vagrant is asked for, and with no
+# KVM it boots under TCG rather than being refused.
+echo "virtiofsd 1.14.0" > "$SANDBOX/virtiofsd-version"
+printf '#!/bin/sh\necho "Vagrant 2.2.0"\n' > "$BIN/vagrant"
+check_contains "$(host_tools)" "vagrant 2.4 or newer" "an old Vagrant is refused for the Vagrant engine"
+out="$(FLTH_ENGINE=qemu host_tools)"
+check_lacks "$out" "vagrant" "and not asked for under FLTH_ENGINE=qemu"
+check_lacks "$out" "/dev/kvm" "nor KVM, which the qemu engine can do without"
+
 finish host-tools-linux
