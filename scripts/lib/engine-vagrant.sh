@@ -152,7 +152,7 @@ engine_state() {
     fi
     # A guest the qemu engine booted for this machine (lib/engine-qemu.sh) is
     # not one Vagrant knows of, and must not be booted beside.
-    if engine_alive "$FLTH_MACHINE_DIR/qemu"; then
+    if engine_alive "$(engine_qemu_state_dir)"; then
         echo "vm: a guest the qemu engine booted is running for this machine; stop it with FLTH_ENGINE=qemu first." >&2
         echo unknown
         return 0
@@ -912,6 +912,9 @@ engine_overlay_dir() {
 # daemon is started in a session of its own, where no signal to a suite reaches it,
 # and it is only ever stopped after its device has gone: it ends by itself when QEMU
 # lets go of its socket, and is signalled only if it has not.
+# The qemu engine's record of this machine, which its QEMU's pidfile names
+# (lib/engine-qemu.sh): here, so this engine can tell a guest that one booted.
+engine_qemu_state_dir() { printf '%s/qemu/%s\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_vagrant_qmp_socket() { printf '%s/qmp/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_vagrant_attached_dir() { printf '%s/attached\n' "$FLTH_MACHINE_DIR"; }
 engine_vagrant_vfs_socket() { printf '%s/vfs/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR/$1")"; }
