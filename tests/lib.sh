@@ -32,6 +32,11 @@ check_lacks() {
     esac
 }
 
+# Keep output assertions strict apart from the documented memory summary.
+without_memory_report() {
+    sed -E '/^flth-memory: guest_ram_mib=([0-9]+|unknown) guest_peak_mib=([0-9]+|unknown) host_peak_mib=([0-9]+|unknown)$/d' "$@"
+}
+
 require_guest_bash() {
     export FLTH_TEST_GUEST_BASH="${FLTH_TEST_GUEST_BASH:-bash}"
     if ! "$FLTH_TEST_GUEST_BASH" -c 'printf -v now "%(%s)T" -1' >/dev/null 2>&1; then
@@ -147,7 +152,8 @@ new_sandbox() {
     unset FLTH_CONFIG
     # What a guest or a person's shell leaves set, which sends a test somewhere else.
     unset FLTH_GUEST FLTH_SHARED_ROOT FLTH_SHARED_MEMORY FLTH_SHARED_CPUS FLTH_SHARED_DISK FLTH_SHARED_DEADLINE
-    unset FLTH_HOST_MEMORY_LIMIT_MIB FLTH_TCG_TB_SIZE_MIB
+    unset FLTH_HOST_MEMORY_LIMIT_MIB FLTH_TCG_TB_SIZE_MIB FLTH_ACCELERATOR
+    unset FLTH_VM_MEM FLTH_GUEST_MEM FLTH_VM_TB_MIB
     unset FLTH_PROFILE FLTH_PROFILE_DIR FLTH_VM_PROFILE FLTH_VM_PROFILE_DIR
     unset FLTH_RESOURCE_PROFILE FLTH_BUILD_JOBS CARGO_BUILD_JOBS RUST_TEST_THREADS FLTH_SHARED_SLOTS
     # Keep sandbox boots within the CI admission budget on every host.
@@ -201,6 +207,9 @@ make_stub_harness() {
     mkdir -p "$STUB_HARNESS"
     cp -R "$REPO/scripts" "$STUB_HARNESS/"
     cp "$REPO/tests/stubs/engine.sh" "$STUB_HARNESS/scripts/lib/engine.sh"
+    # The stub's sleep does not wait. Keep the sampler from spinning on the
+    # real host and logging calls into fixtures for guest mount operations.
+    printf '#!/bin/sh\nif [ "$1" = stop ]; then echo 128; fi\n' > "$STUB_HARNESS/scripts/lib/guest-memory.sh"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_HARNESS/scripts/host-tools.sh"
     chmod +x "$STUB_HARNESS/scripts/host-tools.sh"
     export FLTH_TEST_STUB="$SANDBOX/stub"

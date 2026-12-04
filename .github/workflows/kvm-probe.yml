@@ -142,6 +142,13 @@ jobs:
           run parallel-none -parallel none
           run vga-none-then-std -vga none -vga std
           run vga-none-plus-device -vga none -device VGA
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
 
   # Runtime virtiofs attach on a real KVM host (#222): the gate for building on it.
   # Upstream's virtiofsd (the install-virtiofsd action; the distribution's 1.10.0
@@ -316,3 +323,10 @@ jobs:
           detach run-b
           g 'sudo dmesg | grep -iE "pcie|hotplug|acpiphp|virtio_fs|virtiofs" | tail -n 20' || true
           echo "ALL STEPS PASSED"
+      - name: Record job memory peak
+        if: always()
+        env:
+          FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
+        run: |
+          source scripts/lib/host-memory-peak.sh
+          flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"

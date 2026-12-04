@@ -61,4 +61,91 @@ check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "only the admitted native
 vm down > "$SANDBOX/down" 2>&1
 check_eq "$?" 0 "the admitted native guest stops"
 
+# A CI job's guests share one budget (#314): smoke's second half runs two guests
+# at once, and each was admitted as though it were alone.
+other="$FLTH_CACHE_DIR/machines/other"
+mkdir -p "$other"
+echo 1920 > "$other/qemu-memory-mib"
+: > "$other/stub.alive"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 1 "CI refuses a guest that fits alone but not beside the job's running guest"
+check_contains "$output" 'QEMU memory estimate of 1920 MiB, with 1920 MiB for the guests this job already runs, exceeds the CI QEMU budget of 3072 MiB (a 4096 MiB job, 1024 MiB kept for the runner)' \
+    "the refusal names both estimates, the budget and the job ceiling"
+check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "the refused boot never calls the engine"
+echo 1408 > "$other/qemu-memory-mib"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1G vm up 2>&1)"
+check_eq "$?" 0 "smoke's two 1 GiB guests fit the CI budget together"
+check_eq "$(cat "$FLTH_CACHE_DIR"/machines/shared-*/qemu-memory-mib 2>/dev/null | head -1)" 1408 \
+    "an admitted boot records its estimate for the job's next guest"
+vm down > "$SANDBOX/down" 2>&1
+echo 1920 > "$other/qemu-memory-mib"
+rm -f "$other/stub.alive"
+output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 0 "a guest that has stopped no longer counts against the job"
+vm down > "$SANDBOX/down" 2>&1
+: > "$other/stub.alive"
+output="$(GITHUB_ACTIONS='' FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
+check_eq "$?" 0 "off CI the job budget does not apply"
+vm down > "$SANDBOX/down" 2>&1
+check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB kept for the runner)' \
+    "a guest alone over the budget names the job ceiling too"
+
+output="$(FLTH_ACCELERATOR=tcg FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
+check_eq "$?" 1 "TCG guest refuses a budget that only covers native boot"
+check_contains "$output" 'ram_mib=2048 tb_mib=128 overhead_mib=384 total_mib=2560 limit_mib=2432' "Vagrant admission uses the same default TCG cache as the standalone helper"
+output="$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=0 FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
+check_eq "$?" 1 "an explicit automatic cache still counts toward admission"
+check_contains "$output" 'ram_mib=2048 tb_mib=1024 overhead_mib=384 total_mib=3456 limit_mib=2432' "TCG admission budgets for QEMU's automatic cache when explicitly requested"
+output="$(FLTH_ACCELERATOR=tcg FLTH_TCG_TB_SIZE_MIB=64 FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 vm up 2>&1)"
+check_contains "$output" 'ram_mib=2048 tb_mib=64 overhead_mib=384 total_mib=2496 limit_mib=2432' "the shared cache override reaches Vagrant admission without clamping RAM"
+check_contains "$(FLTH_ACCELERATOR=tcg FLTH_TCG_TB_SIZE_MIB=64 vm config)" 'vm.tcg_cache_limit_mib=64' "the shared cache override is also used for the launch"
+check_contains "$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=512 FLTH_TCG_TB_SIZE_MIB=64 vm config)" 'vm.tcg_cache_limit_mib=512' "an explicit Vagrant cache setting keeps precedence"
+check_contains "$(FLTH_ACCELERATOR=tcg vm config)" 'machines/shared-debian-12-disk-tmp-tcg' "TCG selects its own shared guest state"
+# The guest's architecture is exported to every script vm.sh starts, so naming
+# the host's own must not name another machine.
+host_arch="$(uname -m)"
+case "$host_arch" in arm64) host_arch=aarch64 ;; esac
+check_eq "$(FLTH_GUEST_ARCH="$host_arch" vm config)" "$(vm config)" "a guest of the host's own architecture, named or not, is the same machine"
+check_eq "$(FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH="$host_arch" vm config)" "$(FLTH_ACCELERATOR=tcg vm config)" "  and so under TCG"
+# The machine's name is the guest's hostname (FLTH_VM_NAME, which the
+# Vagrantfile checks), so a guest of either architecture, on any host, has a
+# name that is a hostname label: no underscore from x86_64.
+hostname_pattern='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+for arch in x86_64 aarch64; do
+    name="$(FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH="$arch" vm config | sed -n 's|^machine=.*/||p')"
+    if [[ "$name" =~ $hostname_pattern ]]; then
+        ok "a TCG $arch guest's machine name '$name' is a hostname label"
+    else
+        bad "a TCG $arch guest's machine name '$name' is not a hostname label"
+    fi
+done
+
+output="$(FLTH_ACCELERATOR=tcg FLTH_VM_MEM=512 FLTH_GUEST_MEM=256 FLTH_HOST_MEMORY_LIMIT_MIB=1151 vm up 2>&1)"
+check_eq "$?" 1 "TCG guest refuses a budget below the two selected sizes plus overhead"
+check_contains "$output" 'ram_mib=256 tb_mib=512 overhead_mib=384 total_mib=1152 limit_mib=1151' "both new sizes reach preflight"
+
+check_contains "$(FLTH_VM_MEM=129 vm config)" 'vm.memory=96M' "an unset guest size is capped at 75% of the configured cache, rounded down"
+check_contains "$(FLTH_VM_MEM=8192 FLTH_RESOURCE_PROFILE=low vm config)" 'vm.memory=1536M' "a profile size already below the ceiling is kept"
+check_contains "$(FLTH_VM_MEM=1024 FLTH_SHARED_MEMORY=256M vm config)" 'vm.memory=256M' "the legacy size still works as a fallback"
+check_contains "$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=192 FLTH_SHARED_MEMORY=2G vm config)" 'vm.memory=192M' "the explicit guest size overrides the legacy size and can equal 75% of the limit"
+out="$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=193 vm config 2>&1)"
+check_eq "$?" 1 "an explicit guest size over 75% is rejected"
+check_contains "$out" 'FLTH_GUEST_MEM=193 exceeds 75% of FLTH_VM_MEM=256 (192 MiB)' "the rejection names both settings and the maximum"
+for cap in '' 0; do
+    out="$(FLTH_VM_MEM="$cap" FLTH_GUEST_MEM=4096 vm config)"
+    check_contains "$out" 'vm.memory=4096M' "cache limit '$cap' leaves guest RAM unrestricted by the ratio"
+    check_contains "$out" 'vm.tcg_cache_limit_mib=0' "cache limit '$cap' selects automatic sizing"
+done
+check_contains "$(FLTH_GUEST_MEM=4096 vm config)" 'vm.memory=4096M' "an unset cap leaves guest RAM unrestricted by the ratio"
+for cap in 127 128M -1 4294967296; do
+    out="$(FLTH_VM_MEM="$cap" vm config 2>&1)"
+    check_eq "$?" 1 "invalid cache limit '$cap' is rejected"
+    check_contains "$out" 'FLTH_VM_MEM' "the rejection names the cache setting"
+done
+for guest in '' 0 2G -1; do
+    out="$(FLTH_GUEST_MEM="$guest" vm config 2>&1)"
+    check_eq "$?" 1 "invalid explicit guest size '$guest' is rejected"
+    check_contains "$out" 'FLTH_GUEST_MEM' "the rejection names the guest setting"
+done
+
 finish qemu-memory

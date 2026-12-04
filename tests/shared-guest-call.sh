@@ -12,7 +12,7 @@ SRC="$(cd "$SANDBOX" && pwd -P)/src"
 make_consumer "$SRC/one" call-one
 make_consumer "$SRC/two" call-two
 mkdir -p "$FLTH_TEST_STUB/guest-repo/one" "$FLTH_TEST_STUB/guest-repo/two" "$FLTH_TEST_STUB/guest-proc"
-SESSIONS="$FLTH_CACHE_DIR/machines/shared-debian-12/sessions"
+SESSIONS="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/sessions"
 GO="$SANDBOX/go"
 STARTED="$SANDBOX/started"
 one() { (cd "$SRC/one" && "$VM" "$@"); }

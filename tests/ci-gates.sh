@@ -13,7 +13,8 @@
 # ZFS profile on an explicit hosted leg to cover both runner classes. A job that only calls a reusable workflow (`uses:`) has no
 # runner of its own and no gate.
 #
-# The class is the job's: a job that boots a VM needs KVM. Our runner's image
+# The class is the job's: a job that boots a VM needs KVM, unless it sets
+# FLTH_ACCELERATOR=tcg for software emulation. Our runner's image
 # carries less than GitHub's, so a Linux job installs on it what it calls.
 # The per-run picker (scripts/pick-ci-runner.sh) and its reservation are gone.
 set -uo pipefail
@@ -25,7 +26,11 @@ require_tool ruby 'install ruby / brew install ruby' || { finish ci-gates; exit 
 # Our runner may have no locale (LANG unset), where Ruby reads files as
 # US-ASCII; the test runs under that locale on every host, and reads the
 # workflows as UTF-8 whatever the locale.
-results="$(LC_ALL=C LANG=C ruby -E UTF-8:UTF-8 -ryaml - "$REPO/.github" <<'RUBY' 2>&1
+# The Ruby is a here-document in a function, not inside "$( )": bash 3.2
+# (macOS) reads quotes in a here-document within a command substitution,
+# so one apostrophe in a Ruby comment there ends the file early.
+gates_ruby() {
+LC_ALL=C LANG=C ruby -E UTF-8:UTF-8 -ryaml - "$REPO/.github" <<'RUBY'
 github = ARGV[0]
 GATE_LABEL = "antimatter-vps-gate"
 OUTPUT = "${{ steps.pick.outputs.runner }}"
@@ -33,17 +38,20 @@ FALLBACK = "ubuntu-latest"
 CLASSES = %w[linux-x64 linux-x64-kvm linux-arm64 macos-arm64 windows-x64 windows-arm64]
 # The class each job asks for. A job added, renamed or moved to another class
 # is added here, on purpose.
+DISK_BUILDER = "${{ inputs.architecture == 'arm64' && 'linux-arm64' || 'linux-x64-kvm' }}"
 EXPECTED = {
   "ci.yml" => { "changes" => "linux-x64", "unit-linux" => "linux-x64", "unit-macos" => "macos-arm64",
-                "smoke-x86_64" => "linux-x64-kvm", "ci-ok" => "linux-x64", "release" => "linux-x64" },
+                "smoke-x86_64" => "linux-x64-kvm", "layer-x86_64" => "linux-x64-kvm", "smoke-tcg" => "linux-x64", "ci-ok" => "linux-x64", "release" => "linux-x64" },
   "box-cache.yml" => { "save" => "linux-x64-kvm" },
   "kvm-probe.yml" => { "probe-arm64" => "linux-arm64", "probe-x64" => "linux-x64-kvm",
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
+  "zfs-vm-disk-trial.yml" => { "trial" => DISK_BUILDER, "publish" => "linux-x64" },
 }
 # What a job's own steps call that our runner's image may not carry.
-TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "ci-ok" => %w[jq], "release" => %w[gh jq] } }
+TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "smoke-tcg" => %w[ruby perl jq lsb-release],
+                        "ci-ok" => %w[jq], "release" => %w[gh jq] } }
 KVM = /ci-setup-linux\.sh|accel=kvm/
 
 def ok(msg) puts "ok\t#{msg}" end
@@ -88,8 +96,8 @@ files.each do |wf|
     check g["outputs"] == { "runner" => OUTPUT }, "#{wf}: #{id}-gate outputs the pick as runner"
     steps = g["steps"] || []
     run = steps.size == 1 && steps[0].keys.sort == %w[id run] && steps[0]["id"] == "pick" ? steps[0]["run"].to_s : ""
-    asked = run[/\Arunner-gate pick ([\w-]+)\z/, 1]
-    check CLASSES.include?(asked), "#{wf}: #{id}-gate's one step is `runner-gate pick <class>` (#{run.inspect})"
+    asked = run[/\Arunner-gate pick (.+)\z/, 1]
+    check CLASSES.include?(asked) || (wf == "zfs-vm-disk-trial.yml" && id == "trial" && asked == DISK_BUILDER), "#{wf}: #{id}-gate's one step is `runner-gate pick <class>` (#{run.inspect})"
     check asked == expected[id], "#{wf}: #{id}-gate asks for #{expected[id].inspect} (#{asked.inspect})"
     check g.to_s !~ /secrets\.|github\.token|_TOKEN/, "#{wf}: #{id}-gate is handed no secret"
     check needs(g) + ["#{id}-gate"] == needs(job), "#{wf}: #{id} needs what #{id}-gate needs, then #{id}-gate"
@@ -114,7 +122,10 @@ files.each do |wf|
             "#{wf}: #{id} uses one gate without a strategy"
     end
     body = (job["steps"] || []).map { |s| s["run"].to_s }.join("\n")
-    check asked == "linux-x64-kvm", "#{wf}: #{id} boots a VM, so its gate asks for KVM" if body =~ KVM
+    # A job that boots its VM with software emulation needs no KVM.
+    tcg = (job["env"] || {})["FLTH_ACCELERATOR"] == "tcg"
+    check asked == "linux-x64-kvm", "#{wf}: #{id} boots a VM, so its gate asks for KVM" if body =~ KVM && !tcg
+    check body !~ /accel=kvm/, "#{wf}: #{id} boots with TCG, so it asks for no KVM" if tcg
     ((TOOLS[wf] || {})[id] || []).each do |tool|
       ours = (job["steps"] || []).select { |s| s["if"].to_s.include?("runner.environment == 'self-hosted'") }
       check ours.any? { |s| s["run"].to_s =~ /apt-get install[^\n]*\b#{tool}\b/ }, "#{wf}: #{id} installs #{tool} on our runner"
@@ -123,14 +134,45 @@ files.each do |wf|
   check (expected.keys - jobs.keys).empty?, "#{wf}: every job listed here exists (#{(expected.keys - jobs.keys).join(' ')})"
 end
 
+# The draft switch (the rollout of rust-fs-ext4#723): a draft pull request
+# takes no runner, and marking it ready for review starts its full pipeline.
+# GitHub's default pull_request types leave out ready_for_review, so a draft
+# turned ready would start nothing. Every job that could take a runner on its
+# own (no needs, or a condition that overrides success()) is false for a draft
+# and true on every other event, so push, merge_group and dispatch runs, and
+# ci-ok, are unchanged. A workflow that runs only on close is left alone.
+READY_PR = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+files.each do |wf|
+  doc = YAML.load(File.read(File.join(github, "workflows", wf)))
+  on = doc.key?("on") ? doc["on"] : doc[true]
+  pr = on.is_a?(Hash) ? (on.key?("pull_request") ? (on["pull_request"] || {}) : nil) :
+       (Array(on).include?("pull_request") ? {} : nil)
+  next if pr.nil?
+  types = Array(pr["types"])
+  next if !types.empty? && (types - %w[closed]).empty?
+  check (%w[opened synchronize reopened ready_for_review] - types).empty?,
+        "#{wf}: pull requests start it when opened, pushed, reopened and marked ready (#{types.inspect})"
+  doc["jobs"].each do |id, job|
+    cond = job["if"].to_s.strip
+    next unless needs(job).empty? || cond.gsub(/\s/, "") =~ /always\(\)|cancelled\(\)|failure\(\)|success\(\)/
+    check cond == READY_PR || cond.start_with?("(#{READY_PR}) && "), "#{wf}: #{id} takes no runner for a draft"
+  end
+end
+
 ci = YAML.load_file(File.join(github, "workflows", "ci.yml"))
 jobs = ci["jobs"]
+%w[smoke-x86_64 layer-x86_64 smoke-tcg].each do |id|
+  peak = jobs.fetch(id).fetch("steps").find { |step| step["run"].to_s.include?("flth_report_ci_job_memory") }
+  check peak && peak["if"] == "always()" && peak.fetch("env", {}).fetch("FLTH_REQUIRE_JOB_PEAK", "").include?("runner.environment == 'self-hosted'"),
+        "ci.yml: #{id} always reports measured job memory and enforces 4 GiB on runner pods"
+end
 judged = jobs.keys.reject { |id| %w[ci-ok ci-ok-gate].include?(id) || needs(jobs[id]).include?("ci-ok") || needs(jobs[id]).include?("ci-ok-gate") }
 check (judged - needs(jobs["ci-ok"])).empty?, "ci-ok judges every job before it (#{(judged - needs(jobs['ci-ok'])).join(' ')})"
-check jobs["ci-ok"]["if"] == "always()", "ci-ok runs whatever became of the jobs before it"
+check jobs["ci-ok"]["if"] == "(#{READY_PR}) && always()", "ci-ok runs whatever became of the jobs before it, but not for a draft"
 check File.read(File.join(github, "workflows", "ci.yml")) =~ /^  merge_group:$/, "ci.yml runs for the merge queue"
 RUBY
-)"
+}
+results="$(gates_ruby 2>&1)"
 while IFS="$(printf '\t')" read -r verdict what; do
     case "$verdict" in
         ok) ok "$what" ;;

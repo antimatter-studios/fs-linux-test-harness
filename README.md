@@ -15,7 +15,7 @@ a Linux laptop should not run as root against test images. This harness
 gives a driver repository a disposable Debian VM to run them in, and
 takes care of everything around it:
 
-- booting the VM (Vagrant + QEMU, hardware-accelerated on every host),
+- booting the VM with Vagrant and QEMU,
 - running the repository's own setup script inside it to install its tooling,
 - running commands as root in the guest and handing back their output and exit status,
 - a directory shared between host and guest for images and results,
@@ -58,17 +58,23 @@ one, which is how an oracle goes unnoticed running against nothing.
 
 In a filesystem driver repository:
 
-**1. Check the harness out as a sibling, pinned by tag.** Like every
-other sibling in the family (see `fs-windows-test-harness`), it is not a
-submodule: one copy on the machine, moved to the pinned ref by the
-consumer's `siblings` task.
+**1. Check the harness out as a sibling and follow the `latest` tag.**
+The consumer's `siblings` task moves the sibling checkout to that ref.
+Use an explicit `vX.Y.Z` tag to reproduce an older run.
 
 ```yaml
 # chores.yml
 vars:
-  LINUX_HARNESS_REF: v0.13.0
+  LINUX_HARNESS_REF: latest
 # ... and add to the siblings task's list:
 #   fs-linux-test-harness https://github.com/antimatter-studios/fs-linux-test-harness.git '{{.LINUX_HARNESS_REF}}'
+```
+
+For an existing checkout, the `siblings` task must fetch the moving tag
+before comparing it with `HEAD`.
+
+```sh
+git -C ../fs-linux-test-harness fetch origin +refs/tags/latest:refs/tags/latest
 ```
 
 **2. Include the VM tasks, install the reaper, and run the tests inside a session.**
@@ -482,7 +488,7 @@ chose.
 | `[vm] test_jobs` | integer | resource profile | Consumer test limit; host `FLTH_TEST_JOBS` overrides it. Positive, at most six digits. |
 | *(no key)* | | | **The consumer repository itself is mounted at `/repo` in the guest, read-write, on every boot.** It is what makes `[test] guest_command` possible, and it means a file a test wrote under the checkout is already visible in the guest — nothing to copy. |
 | `[vm] memory`, `[vm] cpus`, `[vm] disk`, `[vm] ssh_port`, `[vm] deadline_minutes` | | | **Read and validated, and not used.** They described the VM of its own a consumer had before the shared guest was the only one. The shared guest's size and deadline are the host's: `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` and `FLTH_SHARED_DEADLINE` (see [Environment](#environment)). They may be removed from a consumer's config. |
-| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
+| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>-disk-tmp/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
 | `[vm] profile` | string | none | A named VM environment from `run-profiles/<name>.toml`. The profile selects the base guest, pinned preparation script and optional exact kernel release and modules. Suites with identical resolved profiles share one VM. `FLTH_VM_PROFILE` overrides this key for an individual suite. See [Run profiles](#run-profiles). |
 
 Paths may contain only letters, digits, `.`, `_`, `-` and `/`, must be
@@ -518,7 +524,7 @@ relative, and must not leave the repository.
 | Task | What it does |
 | --- | --- |
 | `chore check` | The VM-free self-test: `bash -n`, shellcheck, every unit test. CI job `unit`. |
-| `chore smoke` | Boot a real VM and drive every command through it (`tests/smoke.sh`). CI job `smoke-x86_64`. Needs KVM or HVF. |
+| `chore smoke` | Boot a real VM and drive every command through it (`tests/smoke.sh`). CI job `smoke-x86_64`. Set `FLTH_ACCELERATOR=tcg` to run it on x86_64 Linux without KVM. |
 | `chore smoke:destroy` | Delete the smoke run's shared guest, which lives in a cache directory of its own. |
 | `chore host:check` | Check this host. |
 
@@ -532,13 +538,21 @@ relative, and must not leave the repository.
 | `FLTH_TEST_JOBS` | selected resource profile | Test limit described above; positive, at most six digits. |
 | `CARGO_BUILD_JOBS` | none | Read on the host when `FLTH_BUILD_JOBS` is unset, and overrides `[vm] build_jobs` the same way. |
 | `FLTH_TEST_MEMINFO` | `/proc/meminfo` on Linux | Explicit Linux host-memory fixture for stub-engine tests. It must contain a `MemAvailable:` field in KiB; missing or unreadable input refuses the boot. Leave unset for real host admission. |
-| `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
+| `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>-disk-tmp/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
 | `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and Vagrant's temporary directory, on a path short enough for a socket. |
+| `FLTH_ENGINE` | `vagrant` | The engine that runs the VM: `vagrant`, or `qemu`, which runs QEMU without Vagrant and boots only a run profile's published disk on an x86_64 Linux host for now (#355). `FLTH_QEMU_ACCEL` (`kvm` or `tcg`) overrides its accelerator probe. |
 | `FLTH_SHARED_SLOTS` | `32` | How many runs' trees can be attached to the shared guest at once: the free PCIe root ports it boots with, 1–64. A run past it is refused, naming the setting. |
 | `FLTH_VIRTIOFSD` | `virtiofsd` on PATH, then `/usr/libexec/virtiofsd`, then `/usr/lib/qemu/virtiofsd` | The virtiofsd that serves a run's tree. On Linux it must be upstream's 1.14.0 or newer; `chore vm:host:check` refuses an older one (#274). On macOS it must print a port release of 1.14.0.1 or newer for `--port-version`; `chore vm:host:check` refuses one that does not (#276). |
 | `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` | selected resource profile | Shared guest memory, virtual CPU count and disk size. Explicit values override the selected resource profile. |
 | `FLTH_HOST_MEMORY_LIMIT_MIB` | unset | Per-guest QEMU admission limit, a positive integer in MiB (at most six digits). Refuses estimates above the limit before boot. |
-| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for standalone TCG launches that use `scripts/qemu-tcg-accel.sh`. No effect on shared KVM/HVF guests. |
+| `FLTH_HOST_MEMORY_WAIT_SECONDS` | `0` | How long a guest boot waits, checking every 30 s, for the memory it needs to become free before it is refused. On a shared CI node other jobs' guests finish and give theirs back. |
+| `FLTH_HOST_MEMORY_RESERVE_MIB` | `2048` | Memory a guest boot leaves free for the host, in MiB. A boot is refused when the guest's RAM, TCG cache and QEMU overhead plus this do not fit in the available memory, which on Linux is capped by the cgroup's limit (a container or CI runner pod). |
+| `FLTH_GUEST_ARCH` | the host's | `x86_64` or `aarch64`. With `FLTH_ACCELERATOR=tcg` it picks the emulated guest on any host (see [The VM](#the-vm)), so a runner without KVM can test a build for either architecture. `ci-setup-linux.sh` installs `qemu-system-arm` and `qemu-efi-aarch64` for `aarch64`. Without TCG, any other architecture than the host's is refused. |
+| `FLTH_BUILD_PREBUILT` | unset | `1` makes `guest-test` skip the [build] step and test what is already in the share's `build/` directory, for a pipeline whose build job hands its output to a separate test job. An empty build directory fails. |
+| `FLTH_ACCELERATOR` | KVM on Linux, HVF on Apple Silicon | Set to `tcg` on any host to use QEMU software emulation of the guest `FLTH_GUEST_ARCH` names. Export it for all VM commands, including `down` and `destroy`. |
+| `FLTH_VM_MEM` | unset | Vagrant TCG cache override in MiB. When unset, use `FLTH_TCG_TB_SIZE_MIB`. Set it to empty or `0` for QEMU automatic sizing, or to at least `128` to apply the guest RAM ratio below. |
+| `FLTH_GUEST_MEM` | `FLTH_SHARED_MEMORY` or the resource profile | Guest RAM in whole MiB. With a configured `FLTH_VM_MEM` cap, guest RAM can be at most 75% of the cap, rounded down. If unset, the fallback is limited to that ceiling. Both settings take effect at boot. |
+| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for Vagrant TCG and standalone launches using `scripts/qemu-tcg-accel.sh`. |
 | `FLTH_SHARED_DEADLINE` | `480` | Minutes the shared guest stays up **with nothing asking anything of it**, unless held. Every `run` and `exec` re-arms it when the call starts and when it ends, so a suite of many calls is never cut off however long it runs; only a single call longer than this is. The setup call re-arms it too. The guest takes new logins until it powers off. Re-arming happens at most once in a sixth of this, and at most once a minute, so the poweroff can fall up to that much early. |
 | `FLTH_SHARED_MIN_AVAILABLE` | `2048` | MiB of the shared guest's available memory below which a suite joining it is told the numbers and who is using it. At most a quarter of the guest's total memory counts, so a small guest is not warned for its size. |
 | `FLTH_WATCHDOG` | on | `off` starts no [watchdog](#what-stops-a-vm) with a guest. |
@@ -556,14 +570,11 @@ relative, and must not leave the repository.
 
 ## The VM
 
-The guest architecture is the host's, and hardware acceleration is
-required: a VM emulated in software is a suite that takes an hour and
-times out somewhere unhelpful, so the harness refuses rather than
-falling back.
+With a hardware accelerator, the default, the guest architecture matches the host:
 
 | Host | Accelerator | Box | Vagrant provider plugin | Firmware | Shared directory |
 | --- | --- | --- | --- | --- | --- |
-| macOS, Apple Silicon | HVF | `christhomas/vagrant-rpi-bookworm-arm64` | `vagrant-qemu-christhomas` + `vagrant-notify-forwarder-christhomas` (forks that fix Mac-specific problems) | Homebrew QEMU's | virtiofs, attached per run |
+| macOS, Apple Silicon | HVF | `christhomas/vagrant-rpi-bookworm-arm64` | `vagrant-qemu-christhomas` + `vagrant-notify-forwarder-christhomas` (forks that fix Mac-specific problems) | none (direct kernel boot) | virtiofs, attached per run |
 | Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
 | Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `vagrant-qemu` | none (SeaBIOS) | virtiofs, attached per run |
 
@@ -572,6 +583,19 @@ Vagrant verifies their SHA-256 checksums against the catalog checked into `vagra
 The box name, version and architecture still identify the cached copy.
 The [package source instructions](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914#user-content-debian-package-sources)
 show how to list the exact source versions in each disk and get them from Debian Snapshot.
+
+`export FLTH_ACCELERATOR=tcg` selects software emulation on any of these hosts, and
+then the host no longer chooses the guest: `FLTH_GUEST_ARCH` does, the host's
+architecture by default. Every host boots the same Debian cloud box, provisioned,
+attached and tested the same way; only the emulated CPU differs. The provider
+plugins stay the host's. Each TCG guest has a machine directory of its own, ending
+in `-tcg`, and in `-tcg-aarch64` or `-tcg-x86-64` for the architecture that is
+not the host's (the name is the guest's hostname, which takes no underscore).
+
+| `FLTH_GUEST_ARCH` | Box | Machine | CPU | Firmware |
+| --- | --- | --- | --- | --- |
+| `x86_64` | `cloud-image/debian-12` (amd64), pinned | `q35` | `max` | none (SeaBIOS) |
+| `aarch64` | `cloud-image/debian-12` (arm64), pinned | `virt,highmem=on` | `max,pauth-impdef=on` | UEFI: Homebrew QEMU's `edk2-aarch64-code.fd` on a Mac (or `FLTH_QEMU_DIR`), `FLTH_FIRMWARE_*` on Linux |
 
 **Apple Silicon smoke runs have been recorded.** The latest, on
 2026-11-20 (#162, #164), ran `tests/smoke.sh` from `main` at e0458d2 with
@@ -630,10 +654,12 @@ The Linux aarch64 path is untested: its guest boots UEFI with ACPI, so it takes 
 same `device_del` as x86_64.
 
 **Where state lives:** there is one machine for each guest release,
-`FLTH_CACHE_DIR/machines/shared-<guest>/`, outside every repository; the
+`FLTH_CACHE_DIR/machines/shared-<guest>-disk-tmp/`, outside every repository; the
 harness checkout is never written to. Every consumer on the host uses it
 (see [One guest for every consumer](#one-guest-for-every-consumer)). Boxes
-are shared in Vagrant's own box store.
+are shared in Vagrant's own box store. Before upgrading from a version that uses
+`machines/shared-<guest>/`, stop any held default guest with that version. The
+first boot after upgrading prepares a separate disk and SSH key.
 
 **Every run starts from the same disk.** The machine's prepared base disk
 carries nobody's setup. Every test boot is **disposable**: QEMU opens the
@@ -663,6 +689,18 @@ changed page is written out after 10 minutes instead of 30 s, its root commits
 every 10 minutes, and writing starts early when 30% of the available memory is
 changed pages. A file deleted before that never reaches the host's drive. `fsync`,
 `sync`, `O_SYNC` and `O_DIRECT` write at once, as before.
+
+**`FLTH_DIRECT_OVERLAY=1` keeps those writes out of the host's page cache (off
+by default).** QEMU's own `snapshot=on` overlay is an ordinary buffered file, so
+every block the guest writes also sits in the host's page cache, charged to the
+memory cgroup that started the boot. With `FLTH_DIRECT_OVERLAY=1` a disposable
+boot starts QEMU through `scripts/qemu-boot-overlay.sh`, which gives each disk a
+per-boot qcow2 overlay backed by it, made beside it in the machine's directory,
+attached with `discard=unmap,detect-zeroes=unmap,cache=none` (O_DIRECT) and
+unlinked once QEMU has daemonized; a boot that fails first removes it too. On an
+xfs suite's CI job the job's cgroup peak fell from the 4 GiB ceiling to 0.98 GiB,
+and its host file cache from 2191 MiB to 25 MiB. A provisioning boot is not
+affected. The overlay's filesystem must take O_DIRECT: not tmpfs.
 
 Each consumer's setup script runs when it joins a boot, on that boot, and
 goes with it: after the guest stops, each consumer's setup runs again when
@@ -722,9 +760,14 @@ Everything the harness decides is written against a small interface
 **unknown**), `engine_up`, `engine_down [--force]`, `engine_destroy`,
 `engine_run`, `engine_copy`, `engine_alive`, `engine_console_log`,
 `engine_box_failure`,
-`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. Vagrant is the only
-implementation ([`engine-vagrant.sh`](./scripts/lib/engine-vagrant.sh));
-another engine is one file. Two properties an engine must keep: a state
+`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. Vagrant is the default
+implementation ([`engine-vagrant.sh`](./scripts/lib/engine-vagrant.sh)).
+`FLTH_ENGINE=qemu` chooses [`engine-qemu.sh`](./scripts/lib/engine-qemu.sh) instead,
+which runs `qemu-system-$(uname -m)` itself, with KVM or else TCG, and the same QEMU
+command line Vagrant built (#355). For now it boots only a run profile's published
+disk on an x86_64 Linux host: the read-only base, under a qcow2 overlay for each boot
+that is gone when QEMU exits, or kept with `--persist`. Neither engine boots beside a
+guest the other one is running for the same machine: each reads it as `unknown`. Two properties an engine must keep: a state
 it could not read is `unknown`, never `stopped`; and `engine_alive` is a
 process check that costs milliseconds, because the reaper runs it on
 every chore invocation.
@@ -944,16 +987,15 @@ runtime boot. Profiles do not reserve a machine-wide slot.
 
 Set `FLTH_VM_PROFILE_DIR` to a common catalog directory when several repositories
 use the same definitions. Without a profile, the existing pinned guest and
-`machines/shared-<guest>/` identity are unchanged.
+`machines/shared-<guest>-disk-tmp/` identity are unchanged.
 
-### ZFS on Linux KVM
+### ZFS on Linux
 
 The bundled `zfs` profile prepares a Debian 13 guest with the kernel, matching
 headers, and OpenZFS DKMS module and tools pinned to a signed Debian snapshot.
-The harness loads the module inside the guest before admitting a suite. The host
-needs KVM access. The module and utilities are installed only inside the guest.
+The harness loads the module inside the guest before admitting a suite. Select KVM or set `FLTH_ACCELERATOR=tcg` to emulate the guest. The module and utilities are installed only inside the guest.
 
-On Debian 13 amd64, a matching [disk pin](run-profiles/zfs-disk.json) selects a
+On Linux, a matching disk pin for the Debian 13 guest architecture selects a
 prebuilt disk from the public GitHub Container Registry package
 `antimatter-studios/fs-linux-test-harness-zfs-disk`. The host checks the OCI
 manifest digest, chunk map, every disk chunk and the whole disk. The first boot
@@ -961,8 +1003,8 @@ writes one compressed qcow2 into the cache. Later boots read and verify it local
 and write only their temporary overlay and fresh NoCloud seed. All suites
 continue to run their own setup inside the guest. Network
 errors are retried, and a damaged cache entry is deleted and downloaded again
-once. A download that still fails, or whose bytes are wrong, stops the boot. An unpublished pin, changed profile or box inputs, Linux arm64,
-or a requested disk smaller than 10 GiB uses the existing preparation process.
+once. A download that still fails, or whose bytes are wrong, stops the boot. The harness prepares ZFS with DKMS when it has no matching pin, when the profile
+or box inputs change, or when the requested disk is smaller than 10 GiB.
 
 Set these variables for the whole session, then run the consumer's guest suite.
 
@@ -981,6 +1023,14 @@ remove its directory before the guest command returns. The
 [smoke fixture](tests/smoke-zfs/guest.sh) shows the create, write, export,
 import and destroy sequence. For suites that also compile on the runner,
 finish the build before starting the guest.
+
+To publish a prepared disk, run the **Publish verified ZFS VM disk** workflow on
+`main` and select `arm64` or `amd64`. It builds from the pinned Debian catalog,
+inspects the sealed disk, and boots it to check the pinned kernel and OpenZFS.
+The publish job verifies the OCI layers by digest before it hands back a profile
+pin. Download its `zfs-disk-pin-arm64` artifact and add the enclosed
+`zfs-disk-aarch64.json` to `run-profiles/` in the release PR. For amd64, use
+`zfs-disk-pin-amd64` and save its pin as `run-profiles/zfs-disk.json`.
 
 The Debian OpenZFS packages are used only by the opt-in guest profile. See
 the [OpenZFS license](https://github.com/openzfs/zfs/blob/zfs-2.3.9/LICENSE) and
@@ -1092,7 +1142,7 @@ Every consumer joining one boot needs the same harness version: a join from anot
 is refused, because the guest was given the version's `guest-run.sh` when it booted.
 
 **One boot, each consumer's own setup.** The first suite boots the guest. The machine
-is `machines/shared-<guest>/`, so a consumer naming another `[vm] guest` gets a guest
+is `machines/shared-<guest>-disk-tmp/`, so a consumer naming another `[vm] guest` gets a guest
 of that release. Its size comes from `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS` and
 `FLTH_SHARED_DISK`, and its idle deadline from `FLTH_SHARED_DEADLINE`, not from a
 consumer's `[vm]` section. Each consumer's `[setup]` script runs when that consumer
@@ -1106,7 +1156,8 @@ these disposable boots.
 
 **The host's memory is checked before every boot attempt.** The per-guest QEMU
 estimate is **guest RAM + TCG translation cache + 384 MiB overhead**. The cache
-term is zero on KVM and HVF, the only accelerators the shared guest uses. The
+term is zero on KVM and HVF. When TCG sizes its own cache, admission budgets
+1 GiB for it. The
 overhead is an allowance for QEMU itself, not a measured maximum. A boot needs
 the estimate plus **2048 MiB left for the host** in what the host has available: Linux's
 `MemAvailable`, or macOS's free, inactive and speculative pages at the page size
@@ -1120,9 +1171,34 @@ ceiling or a cgroup limit; budget separately for disk cache, helper processes,
 the runner and other jobs. It does not resize an already-running VM.
 
 On GitHub Actions the estimate must also fit within 3072 MiB, reserving
-1024 MiB of a 4096 MiB job budget for the runner and other processes. This
-admission estimate is not a measurement of peak pod memory; CI must measure
-the full job to establish that its workload fits.
+1024 MiB of a 4096 MiB job budget for the runner and other processes. The
+3072 MiB is the job's, not each guest's: a boot counts the estimates of the
+guests the job already runs, so the smoke's two 1 GiB profile guests (1408 MiB
+each) fit, and a second 1536 MiB guest beside one is refused, naming both
+estimates. Each admitted boot leaves its estimate in its machine directory as
+`qemu-memory-mib`, and a machine whose QEMU has left the process table no
+longer counts. This admission estimate is not a measurement of peak pod
+memory; CI must measure the full job to establish that its workload fits.
+
+Each standalone `run` or `exec` and each VM session prints a summary to
+stderr when it ends, including on command failure:
+
+```text
+flth-memory: guest_ram_mib=<total> guest_peak_mib=<used> host_peak_mib=<peak>
+```
+
+The guest supplies its usable RAM from `MemTotal` and its peak of
+`MemTotal - MemAvailable`, sampled once per second and at both ends of
+the run. Guest usage includes concurrent runs on the same VM. Host peak
+comes from the job's cgroup v2 `memory.peak` and covers the entire job.
+Unavailable values read `unknown`. Linux guests can return free pages
+from their shared memory backing to the host without changing their RAM
+allocation.
+
+The harness's smoke and KVM boot and virtiofs probe jobs also report
+`flth-job-memory` with the exact cgroup peak in bytes. Dedicated runner
+pods require a readable peak at or below 4 GiB. GitHub-hosted jobs report
+the cgroup they can read.
 
 A standalone TCG runner can use the same preflight before launching QEMU:
 
@@ -1345,6 +1421,14 @@ that need Unix sockets use a short directory under `/tmp` by default;
 set `FLTH_TEST_SOCKET_ROOT` to another short scratch root to keep those
 directories elsewhere. The production 103-byte socket limit is unchanged.
 
+After publishing a stable release, CI advances the `latest` Git tag if the
+published version is at least as high as the version it currently names.
+Older hotfix releases keep their own version tags and leave `latest` in place.
+
+To initialize `latest` after this workflow lands on `main`, manually run
+`ci.yml` on `main` with `latest_release` set to the current published version
+shown in the release badge. This uses the existing release.
+
 Every pull request, merge-queue group, main push and version-tag push runs
 [`.github/workflows/ci.yml`](./.github/workflows/ci.yml):
 
@@ -1456,13 +1540,119 @@ Vagrantfile under real Vagrant and the forked provider. It records whether
 the runner can start an HVF guest, and warns if one ever can. It is not
 part of `ci-ok`.
 
+## Tool objects: what a script installs, built once
+
+Anything a script installs (a toolchain, packages, a built tool) can be an **object**,
+keyed by what goes into it, so that runners use it instead of installing it again. Every
+repository has this one beside it:
+
+```bash
+key="$(../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)"
+TOOL_OBJECT_CACHE="$RUNNER_TEMP/tool-objects" \
+    ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+```
+
+In a workflow, `actions/cache` carries the cache directory between runners:
+
+```yaml
+- id: rust-key
+  run: echo "key=$(bash ../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)" >> "$GITHUB_OUTPUT"
+# Pin actions to exact commits: whoever can move a tag can run code beside the objects.
+- uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+  id: rust-object
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    # The newest save for this key. Each save has a name of its own, since GitHub never
+    # overwrites an entry: that is how a damaged copy gets replaced.
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: tool-object-${{ steps.rust-key.outputs.key }}-
+- name: Rust
+  id: rust
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+  run: |
+    bash ../fs-linux-test-harness/scripts/tool-object.sh get ../fs-linux-test-harness/recipes/rust-1.95.0.sh "$RUNNER_TEMP/rust"
+    echo "RUSTUP_HOME=$RUNNER_TEMP/rust/rustup" >> "$GITHUB_ENV"
+    echo "$(echo "$RUNNER_TEMP"/rust/rustup/toolchains/1.95.0-*/bin)" >> "$GITHUB_PATH"
+# Only a push to main publishes. `publish` builds the object itself.
+- name: Publish the Rust object
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
+  env:
+    TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
+    TOOL_OBJECT_PUBLISH: '1'
+  run: bash ../fs-linux-test-harness/scripts/tool-object.sh publish ../fs-linux-test-harness/recipes/rust-1.95.0.sh
+- uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
+  with:
+    path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
+    key: tool-object-${{ steps.rust-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+```
+
+**The trust comes from who may write, not from the seal.** A seal shows that an object was
+damaged; whoever can write an object can seal what they like. So:
+
+- A mounted object is used only from a read-only mount (Linux), owned by root, with no
+  write bit anywhere in it and nothing mounted inside.
+- A cache folder is used only if the job cannot write it, or it is under `RUNNER_TEMP`,
+  the job's own and writable by nobody else. The same is asked of the object's folder, its
+  seal and its archive, none of which may be a link. With `actions/cache`, the writers are those
+  GitHub lets save to that cache scope: anything a push to main runs can publish.
+
+- `get` takes the object from a read-only mount (`TOOL_OBJECT_MOUNTS`, default
+  `/opt/tool-objects`; no server provides one yet), else from `TOOL_OBJECT_CACHE`, else runs
+  the recipe, and says which and how many bytes it wrote. A restored object is written to
+  the runner's disk: it saves the download and the installer's work, not that write.
+- `publish` builds the object and publishes what it built. It needs `TOOL_OBJECT_PUBLISH=1`
+  and a push to `refs/heads/main`; any other event, or either unset, publishes nothing. It
+  never overwrites a key.
+- An object with no seal, another key's seal, an archive or contents that are not the sealed
+  ones, a setuid or setgid file, a pipe or device, or a link leading outside it is refused,
+  and the recipe runs.
+- A recipe is `bash <recipe> <dest>` installing into `<dest>` only, with a fixed `PATH` and a clean environment;
+  its header (`# tool-object: name|version|file|env`, `weekly`) names what else the key
+  covers.
+
+## The prepared guest layer (off unless one is there)
+
+A **layer** is a qcow2 over the box image holding what a setup script installs, so a new
+machine starts with it installed. A machine uses one only when both of these are set and
+the layer for them passes every check; otherwise it is made over the box, as before.
+
+- `FLTH_LAYER_DIR`: the folder of layers.
+- `FLTH_LAYER_SETUP`: the script the layer is built from. It runs as root in a guest of its own with no
+  `/repo` or `/share`. Your `[setup] script` still runs on every join, as before.
+
+`scripts/layer-build.sh`, run from the consumer, builds it: boot a new machine over the box,
+run the setup (a setup that changes a kernel makes no layer), scrub (machine id, host id,
+iSCSI initiator name, SSH host keys, cloud-init's instance data, random seed,
+apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
+hosts only, and not with a run profile. The box must already be downloaded.
+
+- **Key:** box and version, disk size, architecture, setup, the harness's setup and scrub
+  scripts, and the ISO week, so security updates arrive weekly. A job keeps the week it first
+  chose. **The key does not hold what the setup downloads:** packages can change within the
+  week, so two layers with one key can differ.
+- **Chain:** box, layer, machine image, disposable overlay. Nothing of the layer is copied.
+- **Changed layer:** the machine records the key and the layer's SHA-256. If either differs,
+  or the layer is gone, the next boot destroys the machine and makes it again.
+- A layer that names an external data file is refused.
+- **Path:** the layer names the box image by absolute path; on a host that keeps the box
+  elsewhere it is refused and the box is used.
+- **Trust comes from who may write**, as for tool objects: the folder must be unwritable to
+  the job, or the job's own under `RUNNER_TEMP`. A build writes only to such a folder, or on
+  a push to main with `TOOL_OBJECT_PUBLISH=1`. A layer on a workstation, in a folder you can
+  write that is not under `RUNNER_TEMP`, is therefore not used.
+
+Nothing publishes or shares a layer yet. CI builds a throwaway one and boots from it
+(`tests/smoke-layer/run.sh`). Whether GPL tools may be in a published layer is undecided.
+
 ## Relation to fs-windows-test-harness
 
 [`fs-windows-test-harness`](https://github.com/antimatter-studios/fs-windows-test-harness)
 is the same idea for drivers that must run on Windows: a Mac-side
 orchestrator driving a Windows VM over SSH with a scenario matrix. This
 harness is the Linux counterpart and follows the same family rules —
-consumed as a sibling checkout pinned by tag, configured by a TOML file
+consumed as a sibling checkout, configured by a TOML file
 at the consumer's root named after the harness, filesystem knowledge
 kept in the consumer. It is deliberately smaller: it provides the
 environment and leaves the tests to the consumer, with no matrix or

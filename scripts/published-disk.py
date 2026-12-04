@@ -47,15 +47,15 @@ def selected(pin_path, guest, arch, fingerprint, size):
     vagrant = pin_path.parent.parent / "vagrant"
     version = pin["box_version"]
     name = f"cloud-image/{guest}"
-    # The publisher used the upstream QEMU box. Gate its use on the corresponding
-    # pinned release and the harness's repackaged libvirt box checksum.
+    # Match the checked-in release and checksum for this guest architecture.
+    box_arch = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
     if f'"{guest}" => ["{name}", "{version}"]' not in (vagrant / "Vagrantfile").read_text():
         return None
     catalog = json.loads((vagrant / f"boxes/{guest}.json").read_bytes())
     boxes = [provider["checksum"] for entry in catalog["versions"]
              if entry["version"] == version
              for provider in entry["providers"]
-             if provider["name"] == "libvirt" and provider["architecture"] == "amd64"
+             if provider["name"] == "libvirt" and provider["architecture"] == box_arch
              and provider["checksum_type"] == "sha256"]
     if catalog["name"] != name or boxes != [pin["box_sha256"]]:
         return None

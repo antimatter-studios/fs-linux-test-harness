@@ -27,7 +27,7 @@ STUB="$FLTH_TEST_STUB"
 C="$SANDBOX/consumer"
 make_consumer "$C" treed
 C="$(cd "$C" && pwd -P)"
-MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12"
+MACHINE="$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp"
 ENDED=75
 
 vm() { (cd "$C" && "$VM" "$@"); }

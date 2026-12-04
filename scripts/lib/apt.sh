@@ -199,10 +199,23 @@ flth_apt() {
                 incomplete=1
             fi
         fi
-        [ "$rc" -ne 0 ] ||
+        if [ "$rc" -eq 0 ] && [ "$1" = install ]; then
+            # Only the download is bounded: a mirror can stall, but unpacking
+            # and configuring are local work, and a timeout that cuts dpkg off
+            # leaves it interrupted, which no later attempt recovers from when
+            # the killed dpkg outlives the sudo that started it.
+            timeout --kill-after=30 "$limit" \
+                sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" "$@" --download-only >> "$log" 2>&1 ||
+                rc=$?
+            # shellcheck disable=SC2024  # the log is this script's, written as its user, not root's
+            [ "$rc" -ne 0 ] ||
+                sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" "$@" >> "$log" 2>&1 ||
+                rc=$?
+        elif [ "$rc" -eq 0 ]; then
             timeout --kill-after=30 "$limit" \
                 sudo DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" "$@" >> "$log" 2>&1 ||
-            rc=$?
+                rc=$?
+        fi
         if [ "$1" = update ] && { [ "$rc" -eq 0 ] || [ "$rc" -eq 100 ]; } && flth_apt_index_incomplete "$log"; then
             rc=100
             incomplete=1

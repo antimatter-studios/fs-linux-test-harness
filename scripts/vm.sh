@@ -11,7 +11,7 @@
 #   vm.sh reload           restart the shared guest in place, if nobody else is using it
 #   vm.sh test [args...]   boot if needed, run the consumer's [test] command as a run of its own
 #   vm.sh build [args...]  run the [build] command in a container on the host; the guest runs its output
-#   vm.sh guest-test [args...]  build if [build] says so, boot if needed, run the [test] guest_command INSIDE the guest
+#   vm.sh guest-test [args...]  build if [build] says so (FLTH_BUILD_PREBUILT=1: use the existing build), boot if needed, run the [test] guest_command INSIDE the guest
 #   vm.sh session <cmd...> run a command on the host inside a session: the VM comes down when it ends
 #   vm.sh down             stop the shared guest and confirm it stopped, if nobody is using it
 #   vm.sh status           exit 0 when the VM is running, 1 otherwise
@@ -46,13 +46,15 @@ set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=lib/common.sh
 . "$(dirname "$SELF")/lib/common.sh"
-# shellcheck source=scripts/lib/qemu-memory.sh
-. "$(dirname "$SELF")/lib/qemu-memory.sh"
-# shellcheck source=scripts/lib/build.sh
+# shellcheck source=lib/host-memory-peak.sh
+. "$(dirname "$SELF")/lib/host-memory-peak.sh"
+# shellcheck source=lib/build.sh
 . "$(dirname "$SELF")/lib/build.sh"
 
 HOST_TOOLS="$FLTH_HARNESS/scripts/host-tools.sh"
 BOOT_ATTEMPTS=3
+# An emulated boot is given 1200 s each (the Vagrantfile), so it gets two.
+[ "${FLTH_ACCELERATOR:-}" != tcg ] || BOOT_ATTEMPTS=2
 BOOT_RETRY_WAIT=5
 # How long a box that will not arrive is waited for, in seconds (boot_engine).
 BOX_RETRY_BOUND=900
@@ -266,7 +268,7 @@ up_lock_try() {
     echo "$$" > "$lock/pid"
     exec 4>&-
     UP_LOCK_HELD=1
-    trap 'rm -rf "$FLTH_MACHINE_DIR/up.lock"' EXIT
+    trap vm_exit_cleanup EXIT
 }
 
 # Held only while up decides and boots: `run` comes through up on every
@@ -275,7 +277,6 @@ up_lock_try() {
 up_lock_drop() {
     rm -rf "$FLTH_MACHINE_DIR/up.lock"
     UP_LOCK_HELD=0
-    trap - EXIT
 }
 
 # A BOOT THAT DID NOT FINISH IS NOT A VM (#134). QEMU daemonizes early in a boot
@@ -809,6 +810,12 @@ boot_engine() {
         fi
         [ "$attempt" -lt "$BOOT_ATTEMPTS" ] ||
         show_console || true
+        if engine_ssh_boot_timeout; then
+            echo "vm: SSH authentication timed out during guest boot. Check that the prepared disk and its Vagrant SSH key belong to the same machine." >&2
+            engine_down --force >/dev/null 2>&1 || true
+            confirmed_stopped || true
+            return 1
+        fi
         if [ "$attempt" -ge "$BOOT_ATTEMPTS" ]; then
             echo "vm: the VM would not boot after $BOOT_ATTEMPTS attempts." >&2
             confirmed_stopped || true
@@ -867,12 +874,35 @@ halt_settled() {
 # available: MemAvailable on Linux, free, inactive and speculative pages on macOS.
 # A measurement that could not be made refuses too, since a guess is how a full
 # machine starts.
-HOST_MEMORY_RESERVE_MIB=2048
+# FLTH_HOST_MEMORY_RESERVE_MIB changes it: a CI runner pod that runs nothing
+# else beside the guest needs less kept back than a workstation does.
+HOST_MEMORY_RESERVE_MIB="${FLTH_HOST_MEMORY_RESERVE_MIB:-2048}"
 
 host_memory_mib() {
     case "$(uname -s)" in
         Linux)
-            awk '/^MemAvailable:/ {print int($2 / 1024); found=1} END {if (!found) exit 1}' "${FLTH_TEST_MEMINFO:-/proc/meminfo}" ;;
+            # The machine's available memory, or less when this process runs in
+            # a cgroup with a memory limit (a container, a CI runner pod): the
+            # limit minus what the group already uses. Its inactive file cache
+            # is not counted as used: the kernel reclaims that before it kills
+            # anything (the same working set the kubelet measures).
+            local machine cgroup max current inactive
+            machine="$(awk '/^MemAvailable:/ {print int($2 / 1024); found=1} END {if (!found) exit 1}' "${FLTH_TEST_MEMINFO:-/proc/meminfo}")" || return 1
+            cgroup="${FLTH_TEST_CGROUP:-}"
+            [ -n "$cgroup" ] || [ -n "${FLTH_TEST_MEMINFO:-}" ] || cgroup=/sys/fs/cgroup
+            if [ -n "$cgroup" ]; then
+                max="$(cat "$cgroup/memory.max" 2>/dev/null || true)"
+                current="$(cat "$cgroup/memory.current" 2>/dev/null || true)"
+                inactive="$(awk '$1 == "inactive_file" {print $2}' "$cgroup/memory.stat" 2>/dev/null || true)"
+                if [[ "$current" =~ ^[0-9]+$ && "$inactive" =~ ^[0-9]+$ ]]; then
+                    current=$((inactive < current ? current - inactive : 0))
+                fi
+                if [[ "$max" =~ ^[0-9]+$ && "$current" =~ ^[0-9]+$ ]] && [ "$max" -gt "$current" ] &&
+                    [ $(((max - current) / 1048576)) -lt "$machine" ]; then
+                    machine=$(((max - current) / 1048576))
+                fi
+            fi
+            printf '%s\n' "$machine" ;;
         Darwin)
             local stats
             stats="$(vm_stat)" || return 1
@@ -884,19 +914,63 @@ host_memory_mib() {
     esac
 }
 
+# THE GUESTS A CI JOB ALREADY RUNS share its QEMU budget with the one booting
+# (#314). Each admitted boot leaves its estimate in its machine directory, as
+# qemu-memory-mib; a machine whose QEMU is still in the process table counts,
+# and this one does not. The process table of a CI job is the job's own.
+job_guests_mib() {
+    local dir mib identity own="$FLTH_MACHINE_DIR" total=0
+    for dir in "$FLTH_CACHE_DIR"/machines/*/; do
+        dir="${dir%/}"
+        [ "$dir" != "$own" ] || continue
+        mib="$(cat "$dir/qemu-memory-mib" 2>/dev/null)" || continue
+        case "$mib" in '' | *[!0-9]*) continue ;; esac
+        FLTH_MACHINE_DIR="$dir"
+        identity="$(engine_identity)"
+        FLTH_MACHINE_DIR="$own"
+        engine_alive "$identity" || continue
+        total=$((total + mib))
+    done
+    printf '%s\n' "$total"
+}
+
 host_memory_check() {
-    local available
-    flth_qemu_memory_check native "$CFG_vm_memory" || return
-    available="$(host_memory_mib)" || available=""
-    case "$available" in
-        '' | *[!0-9]*)
-            echo "vm: the host's free memory could not be measured, so the shared guest is not booted." >&2
-            return 1 ;;
-    esac
-    if [ "$available" -lt "$((FLTH_QEMU_TOTAL_MIB + HOST_MEMORY_RESERVE_MIB))" ]; then
+    local available others=0
+    [[ "$HOST_MEMORY_RESERVE_MIB" =~ ^[0-9]{1,6}$ ]] || {
+        echo "vm: FLTH_HOST_MEMORY_RESERVE_MIB must be a whole number of MiB, got $HOST_MEMORY_RESERVE_MIB" >&2
+        return 1
+    }
+    # FLTH_HOST_MEMORY_WAIT_SECONDS: how long a boot waits for the memory to
+    # become free before it is refused (0, the default, refuses at once). On a
+    # shared CI node, other jobs' guests finish and give theirs back.
+    local wait="${FLTH_HOST_MEMORY_WAIT_SECONDS:-0}" waited=0 needed
+    [[ "$wait" =~ ^[0-9]{1,6}$ ]] || {
+        echo "vm: FLTH_HOST_MEMORY_WAIT_SECONDS must be a whole number of seconds, got $wait" >&2
+        return 1
+    }
+    [ "${GITHUB_ACTIONS:-}" != true ] || others="$(job_guests_mib)"
+    flth_qemu_memory_check "${FLTH_ACCELERATOR:-native}" "$CFG_vm_memory" "$others" "$FLTH_QEMU_TB_LIMIT_MIB" || return
+    mkdir -p "$FLTH_MACHINE_DIR" && printf '%s\n' "$FLTH_QEMU_TOTAL_MIB" > "$FLTH_MACHINE_DIR/qemu-memory-mib" || return
+    needed=$((FLTH_QEMU_TOTAL_MIB + HOST_MEMORY_RESERVE_MIB))
+    while :; do
+        available="$(host_memory_mib)" || available=""
+        case "$available" in
+            '' | *[!0-9]*)
+                echo "vm: the host's free memory could not be measured, so the shared guest is not booted." >&2
+                return 1 ;;
+        esac
+        if [ "$available" -ge "$needed" ] || [ "$waited" -ge "$wait" ]; then
+            break
+        fi
+        echo "[vm] waiting for host memory: $available MiB available, $needed MiB needed (${waited}s of ${wait}s)" >&2
+        sleep 30
+        waited=$((waited + 30))
+    done
+    if [ "$available" -lt "$needed" ]; then
         echo "vm: not enough host memory for the shared guest: $available MiB available, and it needs" >&2
-        echo "    $FLTH_QEMU_GUEST_MIB MiB for the guest and $HOST_MEMORY_RESERVE_MIB MiB left for the host, plus $FLTH_QEMU_OVERHEAD_MIB MiB of QEMU overhead." >&2
-        echo "    FLTH_SHARED_MEMORY asks for less." >&2
+        echo "    $FLTH_QEMU_GUEST_MIB MiB for the guest, $FLTH_QEMU_TB_MIB MiB of TCG cache and $FLTH_QEMU_OVERHEAD_MIB MiB of QEMU overhead," >&2
+        echo "    and $HOST_MEMORY_RESERVE_MIB MiB left for the host (FLTH_HOST_MEMORY_RESERVE_MIB)." >&2
+        echo "    FLTH_GUEST_MEM, FLTH_VM_MEM or FLTH_SHARED_MEMORY can request less." >&2
         return 1
     fi
 }
@@ -1019,9 +1093,17 @@ vm_session_begin() {
 
 # A SESSION'S END STOPS NOTHING BUT ITS RUN: the guest is there for the next one.
 vm_session_end() {
-    local pid="$1" run
+    local pid="$1" run marker
     run="$(cut -f4 "$(sessions_dir)/$pid" 2>/dev/null || true)"
     rm -f "$(sessions_dir)/$pid"
+    for marker in "$(sessions_dir)"/*; do
+        [ -f "$marker" ] || continue
+        if [ -n "$run" ] && [ "$(cut -f4 "$marker" 2>/dev/null || true)" = "$run" ]; then
+            shared_session_ended "$pid" "$run"
+            return
+        fi
+    done
+    memory_report "$run"
     shared_session_ended "$pid" "$run"
     shared_tell_oops
 }
@@ -1042,7 +1124,7 @@ shared_tell_room() {
     [ "$floor" -le $((total / 4)) ] || floor=$((total / 4))
     [ "$available" -lt "$floor" ] || return 0
     echo "vm: the shared guest has $available MiB of $total MiB available, in use by: $(shared_suites)." >&2
-    echo "    A suite that needs more may be killed for memory. FLTH_SHARED_MEMORY sizes the guest at its next boot." >&2
+    echo "    A suite that needs more may be killed for memory. FLTH_GUEST_MEM or FLTH_SHARED_MEMORY sizes the guest at its next boot." >&2
 }
 
 # A KERNEL THAT HAS OOPSED KEEPS ANSWERING (#196), so a suite on it goes on and reports
@@ -1135,11 +1217,12 @@ shared_attach() {
     run="$(shared_run_id)"
     engine_tree_attached "$run" || rc=$?
     case "$rc" in
-        0) return 0 ;;
+        0) memory_start; return 0 ;;
         3) shared_tree_lost "$run" ;;
     esac
     if [ "$UP_LOCK_HELD" = 1 ]; then
-        engine_attach_tree "$run" "$FLTH_ROOT"
+        engine_attach_tree "$run" "$FLTH_ROOT" || return
+        memory_start
         return
     fi
     up_lock_take
@@ -1150,6 +1233,52 @@ shared_attach() {
         return 1
     fi
     up_lock_drop
+    memory_start
+}
+
+# Sessions share a sampler across calls; standing calls use their process id.
+memory_id() {
+    case "$(shared_run_id)" in
+        *-worktree) printf 'call-%s\n' "$$" ;;
+        *) shared_run_id ;;
+    esac
+}
+
+memory_start() {
+    local id
+    case "$(shared_run_id)" in
+        *-worktree) [ -n "$SHARED_CALL_ENTRY" ] || return 0 ;;
+    esac
+    id="$(memory_id)"
+    engine_run "bash $FLTH_GUEST_RUNS/memory.sh start $FLTH_GUEST_RUNS/memory-$id" >/dev/null 2>&1 || true
+}
+
+memory_report() {
+    local id="$1" values ram=unknown peak=unknown host
+    if [ -n "$id" ] && engine_alive "$(engine_identity)"; then
+        values="$(engine_run "awk '\$1 == \"MemTotal:\" { printf \"%.0f\\n\", \$2 / 1024 }' /proc/meminfo; bash $FLTH_GUEST_RUNS/memory.sh stop $FLTH_GUEST_RUNS/memory-$id" 2>/dev/null)" || values=""
+        ram="$(printf '%s\n' "$values" | sed -n '1p')"
+        peak="$(printf '%s\n' "$values" | sed -n '2p')"
+    fi
+    case "$ram" in '' | *[!0-9]*) ram=unknown ;; esac
+    case "$peak" in '' | *[!0-9]*) peak=unknown ;; esac
+    host="$(flth_host_memory_peak /proc/self/cgroup /proc/self/mountinfo)"
+    printf 'flth-memory: guest_ram_mib=%s guest_peak_mib=%s host_peak_mib=%s\n' "$ram" "$peak" "$host" >&2
+}
+
+# Boot and attach can take the lock during a standalone call. Keep both
+# cleanups on the same trap so releasing the lock preserves the call cleanup.
+vm_exit_cleanup() {
+    local status=$?
+    trap - EXIT
+    if [ "$UP_LOCK_HELD" = 1 ]; then
+        up_lock_drop
+    fi
+    if [ -n "$SHARED_CALL_ENTRY" ]; then
+        memory_report "call-$$"
+        rm -f "$SHARED_CALL_ENTRY"
+    fi
+    exit "$status"
 }
 
 # A RUN WHOSE virtiofsd HAS GONE. A request the guest sends to a device whose daemon
@@ -1187,6 +1316,9 @@ shared_prepare_guest() {
 cat > $FLTH_GUEST_RUNS/run.sh <<'FLTH_GUEST_RUN_END'
 $(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")
 FLTH_GUEST_RUN_END
+cat > $FLTH_GUEST_RUNS/memory.sh <<'FLTH_GUEST_MEMORY_END'
+$(cat "$FLTH_HARNESS/scripts/lib/guest-memory.sh")
+FLTH_GUEST_MEMORY_END
 bash $FLTH_GUEST_RUNS/run.sh prepare" >&2
 }
 
@@ -1203,12 +1335,12 @@ shared_call_begin() {
     mkdir -p "$(sessions_dir)"
     SHARED_CALL_ENTRY="$(sessions_dir)/$$"
     printf '%s\t%s\t%s\n' "$$" "$(process_start "$$")" "$CFG_project_name" > "$SHARED_CALL_ENTRY"
+    trap vm_exit_cleanup EXIT
 }
 
 guest_run_listed() {
     local rc=0
     guest_run "$1" || rc=$?
-    [ -z "$SHARED_CALL_ENTRY" ] || rm -f "$SHARED_CALL_ENTRY"
     return "$rc"
 }
 
@@ -1220,6 +1352,7 @@ shared_boot_record() { printf '%s/shared-boot\n' "$FLTH_MACHINE_DIR"; }
 
 shared_boot_identity() {
     flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-run.sh")"
+    flth_hash8 "$(cat "$FLTH_HARNESS/scripts/lib/guest-memory.sh")"
     [ -z "$FLTH_PROFILE_ID" ] || printf '%s\n' "$FLTH_PROFILE_ID"
 }
 
@@ -1583,6 +1716,7 @@ if [ "\$flth_status" -ne 0 ]; then
     fi
     if [ "\$flth_status" -eq 137 ]; then
         printf '%s\n' 'vm: guest command status 137 is consistent with SIGKILL. A status alone does not establish an OOM kill.' >&2
+        printf 'vm: guest command limits: build_jobs=%s test_jobs=%s\n' "$CFG_vm_build_jobs" "$CFG_vm_test_jobs" >&2
     fi
 fi
 exit "\$flth_status"
@@ -1600,6 +1734,7 @@ EOF
 # It also skips the setup check: the suite's task brought the VM up, and
 # the setup script cannot change while it runs.
 vm_exec() {
+    shared_call_begin
     if [ -s "$(shared_kernel_record)" ]; then
         shared_kernel_explain "$(cat "$(shared_kernel_record)")" "the kernel it booted with"
         exit 1
@@ -1615,7 +1750,6 @@ vm_exec() {
         exit 1
     fi
     refuse_unfinished_boot
-    shared_call_begin
     guest_run_listed "$*"
 }
 
@@ -1634,12 +1768,24 @@ vm_exec() {
 # A consumer with a [build] section builds first, in a container on the host
 # (lib/build.sh), and the guest is booted only for a build that succeeded. The
 # guest command finds what it built at FLTH_BUILD_DIR.
+#
+# FLTH_BUILD_PREBUILT=1 skips the build and tests what is already in the
+# share's build directory: a pipeline whose build job ran `vm.sh build` and
+# handed its output to a separate test job. An empty or missing build
+# directory fails rather than testing nothing.
 vm_guest_test() {
     [ -n "$CFG_test_guest_command" ] ||
         flth_die "$FLTH_CONFIG has no [test] guest_command"
     local script arg build_env=""
     if build_configured; then
-        (vm_build) || exit
+        if [ "${FLTH_BUILD_PREBUILT:-}" = 1 ]; then
+            if [ ! -d "$FLTH_SHARE_HOST/build" ] || [ -z "$(ls -A "$FLTH_SHARE_HOST/build")" ]; then
+                flth_die "FLTH_BUILD_PREBUILT=1, and $FLTH_SHARE_HOST/build holds no build; run 'vm.sh build' or copy one there"
+            fi
+            echo "[vm] testing the prebuilt $FLTH_SHARE_HOST/build (FLTH_BUILD_PREBUILT=1); no build" >&2
+        else
+            (vm_build) || exit
+        fi
         build_env="export FLTH_BUILD_DIR=$(quote_for_guest "$FLTH_SHARE_GUEST/build") && "
     fi
     script="cd $(quote_for_guest "$FLTH_REPO_GUEST") && $build_env$CFG_test_guest_command"
@@ -1666,6 +1812,7 @@ config=$FLTH_CONFIG
 root=$FLTH_ROOT
 project.name=$CFG_project_name
 vm.memory=$CFG_vm_memory
+vm.tcg_cache_limit_mib=$FLTH_QEMU_TB_LIMIT_MIB
 vm.cpus=$CFG_vm_cpus
 vm.build_jobs=$CFG_vm_build_jobs
 vm.test_jobs=$CFG_vm_test_jobs

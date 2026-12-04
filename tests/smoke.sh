@@ -266,7 +266,8 @@ check_true '[ -n "$boot_tmp_type" ] && [ "$boot_tmp_type" != tmpfs ] && [ "$boot
     "the guest's boot namespace has disk-backed /tmp" "findmnt reported '${boot_tmp_type:-nothing}'"
 memory="$(qemu_memory)"
 smoke_config="$("$VM" config)"
-check_contains "$smoke_config" "machine=$FLTH_CACHE_DIR/machines/shared-$SMOKE_GUEST" "the machine is the shared guest's, named for its release"
+smoke_machine="shared-$SMOKE_GUEST-disk-tmp"
+check_contains "$smoke_config" "machine=$FLTH_CACHE_DIR/machines/$smoke_machine" "the machine is the shared guest's, named for its release"
 check_contains "$(qemu_process)" "share=on" "guest memory is a shared backend, which a virtiofsd can reach"
 # The forwarder plugin starts a host watcher for each synced folder that is not
 # disabled, and the shared guest has none: a run's tree is attached by the harness
@@ -298,8 +299,8 @@ check_true '! devices | grep "\"fs-$session_run\"" >/dev/null' "and when it ende
 attach_pid="$(cat "$attach_dir/pid" 2>/dev/null)"
 check_true '[ -n "$attach_pid" ] && ! kill -0 "$attach_pid" 2>/dev/null' "and its virtiofsd ($attach_pid) is gone" "its virtiofsd is still running"
 check_contains "$(devices)" "\"fs-$standing\"" "while the standing run keeps its own"
-check_eq "$("$VM" run hostname 2>/dev/null)" "shared-$SMOKE_GUEST" "the guest's hostname is the shared machine's name"
-check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux shared-$SMOKE_GUEST" "uname -a runs in the guest"
+check_eq "$("$VM" run hostname 2>/dev/null)" "$smoke_machine" "the guest's hostname is the shared machine's name"
+check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux $smoke_machine" "uname -a runs in the guest"
 check_contains "$("$VM" run 'mkfs.ext4 -V 2>&1 | head -1' 2>/dev/null)" "mke2fs" "the consumer's setup installed its tooling inside the VM"
 # The guest's serial console is logged in the machine directory, for a
 # failed boot to show (#61). The oracle is the guest's own kernel: the
@@ -313,6 +314,17 @@ check_eq "$("$VM" run 'test -r /run/systemd/shutdown/scheduled && echo armed' 2>
 check_eq "$("$VM" run 'test -r /run/systemd/shutdown/scheduled && echo armed' 2>/dev/null)" armed \
     "a call re-arms the deadline as it ends, on the guest's real logind (cancelled, then re-armed by the same call)"
 "$VM" run 'uname -a; cat /etc/debian_version; nproc; free -m | sed -n 2p; df -h / | tail -1' 2>/dev/null | sed 's/^/  guest: /'
+
+if [ "$(uname -s)" = Linux ]; then
+step "memory: Linux returns freed pages with virtiofs attached"
+balloon_pid="$(qemu_process | awk 'NR == 1 {print $1}')"
+balloon_share="$(printf '%s\n' "$smoke_config" | sed -n 's/^share.host=//p')"
+if python3 "$REPO/tests/smoke-memory/return.py" "$VM" "$balloon_pid" "$balloon_share" "$repo_guest"; then
+    ok "QEMU returned resident memory and punched holes in the shared memfd"
+else
+    bad "the Linux guest did not demonstrate return of its shared memory"
+fi
+fi
 
 step "watchdog: the guest's own tools answer it (#190)"
 probe_out="$("$VM" run "$(cat "$REPO/vagrant/guest/watchdog-probe.sh")" 2>/dev/null)"
