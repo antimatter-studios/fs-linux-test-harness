@@ -291,7 +291,7 @@ stuck() (
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
     HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1
     for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
-    for name in boot_engine host_memory_check; do
+    for name in boot_engine host_memory_check job_guests_mib; do
         eval "$(awk -v start="$name() {" 'index($0, start) == 1 {on = 1} on {print} /^}/ {on = 0}' "$REPO/scripts/vm.sh")"
     done
     engine_vagrant_prepare_disk_tmp() { return 1; }
