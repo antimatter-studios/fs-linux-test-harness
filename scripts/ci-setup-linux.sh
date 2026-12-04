@@ -209,10 +209,10 @@ done <<< "$ubuntu_sources"
 # A runner image that already has them reads no index: it is 23 s and a
 # hundred megabytes of a job for an install with nothing to do.
 if [ "$(box_arch)" = arm64 ]; then
-    qemu=qemu-system-aarch64
+    qemu="qemu-system-aarch64"
     qemu_packages=(qemu-system-arm qemu-efi-aarch64 qemu-utils)
 else
-    qemu=qemu-system-x86_64
+    qemu="qemu-system-x86_64"
     qemu_packages=(qemu-system-x86 qemu-utils)
 fi
 qemu_installed() {

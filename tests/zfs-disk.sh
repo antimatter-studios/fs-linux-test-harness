@@ -32,12 +32,15 @@ def sha(data):
 vagrant = harness / "vagrant"
 version = "20220101.1.0"
 box_sha = sha(b"fixture box")
+arm_box_sha = sha(b"fixture arm64 box")
 script = b"true\n"
 (vagrant / "Vagrantfile").write_text(f'"debian-13" => ["cloud-image/debian-13", "{version}"],\n')
 (vagrant / "boxes/debian-13.json").write_text(json.dumps({
     "name": "cloud-image/debian-13",
     "versions": [{"version": version, "providers": [{
         "name": "libvirt", "architecture": "amd64", "checksum_type": "sha256", "checksum": box_sha,
+    }, {
+        "name": "libvirt", "architecture": "arm64", "checksum_type": "sha256", "checksum": arm_box_sha,
     }]}],
 }))
 for name in ("apt-ready.sh", "disk-tmp.sh"):
@@ -203,6 +206,10 @@ check_eq "$(cd "${disk%/*}" && shopt -s dotglob && printf '%s ' *)" "chunks.json
 FLTH_HARNESS="$harness"
 FLTH_CACHE_DIR="$SANDBOX/cold"
 FLTH_MACHINE_DIR="$SANDBOX/machine"
+# These cases exercise the Linux boot path on either unit-test host.
+uname() {
+    if [ "$1" = -s ]; then echo Linux; else command uname "$@"; fi
+}
 FLTH_PROFILE_NAME=zfs FLTH_PROFILE_ARCH=x86_64 FLTH_PROFILE_ID="$fingerprint"
 CFG_vm_guest=debian-13 CFG_vm_disk=10G CFG_vm_ssh_port=50200
 export FLTH_VM_NAME=flth-test
@@ -289,7 +296,7 @@ chmod +x "$SANDBOX/bin/vagrant"
 stuck() (
     FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
-    HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1
+    HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1 FLTH_QEMU_TB_LIMIT_MIB=0
     for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
     for name in boot_engine host_memory_check job_guests_mib; do
         eval "$(awk -v start="$name() {" 'index($0, start) == 1 {on = 1} on {print} /^}/ {on = 0}' "$REPO/scripts/vm.sh")"
@@ -320,10 +327,27 @@ for way in up destroy; do
     check_contains "$(cat "$SANDBOX/vagrant-calls")" "$way" "Vagrant accepted the $way"
 done
 
-out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
-check_contains "$out" "compile boot --persist" "arm64 goes through the compile boot"
-# shellcheck disable=SC2031
+arm_id="$(awk '$1 == "fingerprint" {print $2}' <<<"$arm")"
+arm_pin="$harness/run-profiles/zfs-disk-aarch64.json"
+out="$(FLTH_PROFILE_ARCH=aarch64 FLTH_PROFILE_ID="$arm_id" profile_prepare 2>&1)"
+check_contains "$out" "compile boot --persist" "arm64 without a pin goes through the compile boot"
+# shellcheck disable=SC2031  # stuck changes this only inside its subshell
 check_eq "$([ -f "$FLTH_MACHINE_DIR/published-base" ] && echo published)" "" "switching to compile clears the published boot record"
+
+ruby -rjson -rdigest -e '
+    pin = JSON.parse(File.read(ARGV[0]))
+    pin["architecture"] = "aarch64"
+    pin["profile_fingerprint"] = ARGV[2]
+    pin["box_sha256"] = Digest::SHA256.hexdigest("fixture arm64 box")
+    File.write(ARGV[1], JSON.generate(pin))
+' "$pin" "$arm_pin" "$arm_id"
+out="$(FLTH_PROFILE_ARCH=aarch64 FLTH_PROFILE_ID="$arm_id" profile_prepare 2>&1)"
+check_eq "$?" 0 "the matching arm64 pin prepares without starting DKMS"
+check_contains "$out" "using the verified published disk" "the arm64 profile reports the published boot"
+# shellcheck disable=SC2031  # stuck changes this only inside its subshell
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$disk" "the selected arm64 disk reaches the engine"
+out="$(FLTH_PROFILE_ARCH=aarch64 profile_prepare 2>&1)"
+check_contains "$out" "compile boot --persist" "a changed arm64 profile fingerprint bypasses its pin"
 
 chmod u+w "$disk"
 printf 'X' | dd of="$disk" bs=1 conv=notrunc 2>/dev/null

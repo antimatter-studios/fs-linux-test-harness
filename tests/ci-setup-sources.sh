@@ -90,8 +90,6 @@ check_eq "$rc" 0 "a preinstalled source that answers 403 cannot block setup"
 check_eq "$calls" "update: archive.ubuntu.com
 install: archive.ubuntu.com
 install: archive.ubuntu.com
-install: archive.ubuntu.com
-install: archive.ubuntu.com
 update: apt.releases.hashicorp.com
 install: archive.ubuntu.com apt.releases.hashicorp.com
 install: archive.ubuntu.com apt.releases.hashicorp.com" "QEMU uses Ubuntu alone and only Vagrant uses HashiCorp (each install a download, then the install)"
@@ -110,6 +108,7 @@ export QEMU_INSTALLED=1
 run_setup ""
 check_eq "$rc" 0 "a runner that already has QEMU is set up"
 check_eq "$calls" "update: apt.releases.hashicorp.com
+install: archive.ubuntu.com apt.releases.hashicorp.com
 install: archive.ubuntu.com apt.releases.hashicorp.com" "without reading Ubuntu's package index, for which there is nothing to install"
 unset QEMU_INSTALLED
 

@@ -965,14 +965,13 @@ Set `FLTH_VM_PROFILE_DIR` to a common catalog directory when several repositorie
 use the same definitions. Without a profile, the existing pinned guest and
 `machines/shared-<guest>-disk-tmp/` identity are unchanged.
 
-### ZFS on Linux KVM
+### ZFS on Linux
 
 The bundled `zfs` profile prepares a Debian 13 guest with the kernel, matching
 headers, and OpenZFS DKMS module and tools pinned to a signed Debian snapshot.
-The harness loads the module inside the guest before admitting a suite. The host
-needs KVM access. The module and utilities are installed only inside the guest.
+The harness loads the module inside the guest before admitting a suite. Select KVM or set `FLTH_ACCELERATOR=tcg` to emulate the guest. The module and utilities are installed only inside the guest.
 
-On Debian 13 amd64, a matching [disk pin](run-profiles/zfs-disk.json) selects a
+On Linux, a matching disk pin for the Debian 13 guest architecture selects a
 prebuilt disk from the public GitHub Container Registry package
 `antimatter-studios/fs-linux-test-harness-zfs-disk`. The host checks the OCI
 manifest digest, chunk map, every disk chunk and the whole disk. The first boot
@@ -980,8 +979,8 @@ writes one compressed qcow2 into the cache. Later boots read and verify it local
 and write only their temporary overlay and fresh NoCloud seed. All suites
 continue to run their own setup inside the guest. Network
 errors are retried, and a damaged cache entry is deleted and downloaded again
-once. A download that still fails, or whose bytes are wrong, stops the boot. An unpublished pin, changed profile or box inputs, Linux arm64,
-or a requested disk smaller than 10 GiB uses the existing preparation process.
+once. A download that still fails, or whose bytes are wrong, stops the boot. The harness prepares ZFS with DKMS when it has no matching pin, when the profile
+or box inputs change, or when the requested disk is smaller than 10 GiB.
 
 Set these variables for the whole session, then run the consumer's guest suite.
 
@@ -1000,6 +999,14 @@ remove its directory before the guest command returns. The
 [smoke fixture](tests/smoke-zfs/guest.sh) shows the create, write, export,
 import and destroy sequence. For suites that also compile on the runner,
 finish the build before starting the guest.
+
+To publish a prepared disk, run the **Publish verified ZFS VM disk** workflow on
+`main` and select `arm64` or `amd64`. It builds from the pinned Debian catalog,
+inspects the sealed disk, and boots it to check the pinned kernel and OpenZFS.
+The publish job verifies the OCI layers by digest before it hands back a profile
+pin. Download its `zfs-disk-pin-arm64` artifact and add the enclosed
+`zfs-disk-aarch64.json` to `run-profiles/` in the release PR. For amd64, use
+`zfs-disk-pin-amd64` and save its pin as `run-profiles/zfs-disk.json`.
 
 The Debian OpenZFS packages are used only by the opt-in guest profile. See
 the [OpenZFS license](https://github.com/openzfs/zfs/blob/zfs-2.3.9/LICENSE) and

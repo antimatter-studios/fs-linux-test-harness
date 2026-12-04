@@ -1,0 +1,148 @@
+name: Publish verified ZFS VM disk
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: Debian architecture to build and publish
+        type: choice
+        options: [arm64, amd64]
+        default: arm64
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zfs-vm-disk-publication
+  cancel-in-progress: false
+
+env:
+  DISK_ARCH: ${{ inputs.architecture }}
+
+jobs:
+  trial-gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick ${{ inputs.architecture == 'arm64' && 'linux-arm64' || 'linux-x64-kvm' }}
+
+  trial:
+    needs: trial-gate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ needs.trial-gate.outputs.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      digest: ${{ steps.key.outputs.digest }}
+      manifest_sha256: ${{ steps.build.outputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install what the key check calls on our runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ruby jq curl
+      - name: Find the content key
+        id: key
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash .github/zfs-vm-disk-publish.sh key "$RUNNER_TEMP/zfs-disk"
+      - name: Check host, build, seal, inspect and smoke-test one disk
+        id: build
+        if: steps.key.outputs.exists == 'false'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          ZFS_DISK_OUT: ${{ runner.temp }}/zfs-disk
+        run: bash .github/zfs-vm-disk-trial.sh
+      - name: Hand off the verified layers
+        if: steps.key.outputs.exists == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-vm-disk-verified
+          path: ${{ runner.temp }}/zfs-disk/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Save measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-vm-disk-report
+          path: |
+            ${{ runner.temp }}/zfs-vm-disk-report.txt
+            ${{ runner.temp }}/zfs-disk/SOURCES.md
+            ${{ runner.temp }}/zfs-disk/PACKAGES.tsv
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish-gate:
+    needs: trial
+    if: needs.trial.outputs.manifest_sha256 != '' || needs.trial.outputs.digest != ''
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  publish:
+    needs: [trial, publish-gate]
+    if: needs.trial.outputs.manifest_sha256 != '' || needs.trial.outputs.digest != ''
+    runs-on: ${{ needs.publish-gate.outputs.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install inspection and registry tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils jq curl python3 ruby
+      - uses: actions/download-artifact@v4
+        if: needs.trial.outputs.digest == ''
+        with:
+          name: zfs-vm-disk-verified
+          path: ${{ runner.temp }}/zfs-disk-verified
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+        if: needs.trial.outputs.digest == ''
+        with:
+          version: 1.2.3
+      - name: Verify the handoff, publish it and read it back
+        if: needs.trial.outputs.digest == ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          DISK_KEY: ${{ needs.trial.outputs.key }}
+          LAYER_MANIFEST_SHA256: ${{ needs.trial.outputs.manifest_sha256 }}
+        run: bash .github/zfs-vm-disk-publish.sh push "$RUNNER_TEMP/zfs-disk-verified" "$DISK_KEY" "$LAYER_MANIFEST_SHA256"
+      - name: Write the pin for an existing verified disk
+        if: needs.trial.outputs.digest != ''
+        env:
+          DISK_DIGEST: ${{ needs.trial.outputs.digest }}
+        run: bash .github/zfs-vm-disk-publish.sh pin "$RUNNER_TEMP/zfs-disk-verified" "$DISK_DIGEST"
+      - name: Save the profile pin for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-disk-pin-${{ inputs.architecture }}
+          path: ${{ runner.temp }}/zfs-disk-verified/zfs-disk-*.json
+          if-no-files-found: error
+      - name: Save publication measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zfs-vm-disk-publication
+          path: ${{ runner.temp }}/zfs-vm-disk-published.txt
+          if-no-files-found: ignore
+          retention-days: 7

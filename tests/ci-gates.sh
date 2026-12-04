@@ -34,6 +34,7 @@ FALLBACK = "ubuntu-latest"
 CLASSES = %w[linux-x64 linux-x64-kvm linux-arm64 macos-arm64 windows-x64 windows-arm64]
 # The class each job asks for. A job added, renamed or moved to another class
 # is added here, on purpose.
+DISK_BUILDER = "${{ inputs.architecture == 'arm64' && 'linux-arm64' || 'linux-x64-kvm' }}"
 EXPECTED = {
   "ci.yml" => { "changes" => "linux-x64", "unit-linux" => "linux-x64", "unit-macos" => "macos-arm64",
                 "smoke-x86_64" => "linux-x64-kvm", "layer-x86_64" => "linux-x64-kvm", "smoke-tcg" => "linux-x64", "ci-ok" => "linux-x64", "release" => "linux-x64" },
@@ -42,6 +43,7 @@ EXPECTED = {
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
+  "zfs-vm-disk-trial.yml" => { "trial" => DISK_BUILDER, "publish" => "linux-x64" },
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "smoke-tcg" => %w[ruby perl jq lsb-release],
@@ -90,8 +92,8 @@ files.each do |wf|
     check g["outputs"] == { "runner" => OUTPUT }, "#{wf}: #{id}-gate outputs the pick as runner"
     steps = g["steps"] || []
     run = steps.size == 1 && steps[0].keys.sort == %w[id run] && steps[0]["id"] == "pick" ? steps[0]["run"].to_s : ""
-    asked = run[/\Arunner-gate pick ([\w-]+)\z/, 1]
-    check CLASSES.include?(asked), "#{wf}: #{id}-gate's one step is `runner-gate pick <class>` (#{run.inspect})"
+    asked = run[/\Arunner-gate pick (.+)\z/, 1]
+    check CLASSES.include?(asked) || (wf == "zfs-vm-disk-trial.yml" && id == "trial" && asked == DISK_BUILDER), "#{wf}: #{id}-gate's one step is `runner-gate pick <class>` (#{run.inspect})"
     check asked == expected[id], "#{wf}: #{id}-gate asks for #{expected[id].inspect} (#{asked.inspect})"
     check g.to_s !~ /secrets\.|github\.token|_TOKEN/, "#{wf}: #{id}-gate is handed no secret"
     check needs(g) + ["#{id}-gate"] == needs(job), "#{wf}: #{id} needs what #{id}-gate needs, then #{id}-gate"

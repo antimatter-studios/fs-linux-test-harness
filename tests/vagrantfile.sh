@@ -399,7 +399,7 @@ refuse_env() {
 published() {
     FLTH_VM_GUEST=debian-13 FLTH_VM_DISK=10G FLTH_VM_CPUS=1 \
         FLTH_VM_PUBLISHED_BASE="$SANDBOX/base.qcow2" VAGRANT_DOTFILE_PATH="$SANDBOX/machine/vagrant" \
-        evaluate linux-gnu x86_64 1 vagrant-qemu
+        evaluate linux-gnu "${1:-x86_64}" 1 vagrant-qemu
 }
 # Vagrant refuses a key file that is missing, whatever the command.
 published
@@ -417,6 +417,15 @@ check_contains "$(field config/$P.extra_qemu_args)" "$SANDBOX/machine/nocloud-se
 check_eq "$(field config/ssh.username)|$(field config/ssh.private_key_path)|$(field config/ssh.insert_key)" \
     "flth|$SANDBOX/machine/nocloud-seed/ssh-key|false" "Vagrant uses the fresh NoCloud key"
 check_lacks "$(field config/$P.extra_qemu_args)" '"-kernel"' "the published guest boots its own pinned GRUB entry"
+
+published aarch64
+check_eq "$(field ok)|$(field config/$P.arch)|$(field config/vm.box)" "true|aarch64|null" \
+    "a verified ARM64 disk uses the boxless ARM64 provider path"
+check_eq "$(field config/$P.qemu_dir)" "$FLTH_QEMU_DIR" "published ARM64 boots through UEFI"
+check_contains "$(field config/$P.extra_qemu_args)" 'id=flth-seed,format=raw,readonly=on' \
+    "published ARM64 presents a read-only NoCloud block device"
+check_contains "$(field config/$P.extra_qemu_args)" 'virtio-blk-pci,drive=flth-seed' \
+    "the NoCloud disk uses virtio on the ARM64 virt machine"
 
 refuse_env FLTH_VM_NAME "Bad_Name"
 refuse_env FLTH_VM_MEMORY "4G
