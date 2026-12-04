@@ -336,6 +336,9 @@ jobs:
     timeout-minutes: 45
     env:
       FLTH_VM_GUEST: debian-12
+      # Both layer preparation and disposable boots must fit the 4 GiB runner.
+      FLTH_RESOURCE_PROFILE: low
+      FLTH_GUEST_MEM: "1536"
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
       - uses: actions/checkout@v4
