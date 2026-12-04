@@ -62,6 +62,8 @@ fi
 [ -f "$SANDBOX/hang" ] && exec sleep 30
 if [ -f "$SANDBOX/hang-once" ]; then rm -f "$SANDBOX/hang-once"; exec sleep 30; fi
 if [ -f "$SANDBOX/fail" ]; then echo "E: the stub mirror refused" >&2; exit 100; fi
+# \$SANDBOX/slow-install makes the install itself, not its download, outlast the bound.
+if [ -f "$SANDBOX/slow-install" ] && [[ " \$* " = *" install "* && " \$* " != *" --download-only "* ]]; then sleep 4; fi
 exit 0
 STUB
 # apt-cache policy names a candidate for every package, except from a mirror whose
@@ -112,7 +114,9 @@ check_contains "$calls" "frontend=noninteractive" "apt-get runs noninteractive"
 check_contains "$out" "QEMU" "a line names the call before it starts"
 check_contains "$out" "attempt 1 of 3" "and which attempt it is, of how many"
 check_contains "$out" "done in" "a line reports that it finished"
-check_eq "$(grep -c '^apt-get ' <<<"$calls")" 1 "a call that finishes is made once"
+check_eq "$(grep -c '^apt-get ' <<<"$calls")" 2 "a finished install is one download and one install"
+check_eq "$(grep '^apt-get ' <<<"$calls" | sed -n 1p | grep -c -- '--download-only')" 1 "the download comes first"
+check_eq "$(grep '^apt-get ' <<<"$calls" | sed -n 2p | grep -c -- '--download-only')" 0 "and the install after it"
 check_lacks "$calls" "dpkg" "and configures nothing"
 
 # A stall on one attempt is cut off and tried again, after dpkg is
@@ -121,10 +125,19 @@ touch "$SANDBOX/hang-once"
 export FLTH_APT_TIMEOUT=2
 run_apt "QEMU" install -y -qq qemu-utils
 check_eq "$rc" 0 "an install that stalls once succeeds on its next attempt"
-check_eq "$(grep -c '^apt-get ' <<<"$calls")" 2 "the stalled attempt is made again"
+check_eq "$(grep -c '^apt-get ' <<<"$calls")" 3 "the stalled download is made again, then the install"
 check_contains "$calls" "dpkg --configure -a" "dpkg is configured before the next attempt"
 check_contains "$out" "did not finish within 2 s" "the stalled attempt is reported with its bound"
 check_contains "$out" "attempt 2 of 3" "and the next attempt is named"
+
+# Unpacking and configuring are not cut off: only the download is bounded,
+# since a dpkg killed partway leaves every later attempt "interrupted".
+touch "$SANDBOX/slow-install"
+run_apt "QEMU" install -y -qq qemu-utils
+rm -f "$SANDBOX/slow-install"
+check_eq "$rc" 0 "an install that takes longer than the bound after its download finishes"
+check_eq "$(grep -c '^apt-get ' <<<"$calls")" 2 "in one attempt"
+check_lacks "$out" "did not finish" "and nothing is reported as stalled"
 
 # A call that stalls every time is cut off at each bound and names what
 # stalled, after the attempts it was given.
@@ -183,7 +196,7 @@ check_contains "$sources" "URIs: http://security.ubuntu.com/ubuntu/" "security u
 check_contains "$out" "azure.archive.ubuntu.com" "the stalled mirror is named"
 check_contains "$out" "mirror-two.example" "and so is the one the next attempt uses"
 check_eq "$(grep '^apt-get ' <<<"$calls" | sed -n 2,3p | sed 's/ -o [^ ]*//g')" "apt-get update -qq frontend=noninteractive
-apt-get install -y -qq qemu-utils frontend=noninteractive" "the next mirror's package index is fetched before the install is tried again"
+apt-get install -y -qq qemu-utils --download-only frontend=noninteractive" "the next mirror's package index is fetched before the install is tried again"
 
 # A stall on every mirror fails naming each one it tried.
 printf '%s\n' http://mirror-two.example/ubuntu/ http://mirror-three.example/ubuntu/ >> "$SANDBOX/stalled-mirrors"
@@ -276,7 +289,7 @@ check_eq "$rc" 0 "an install whose packages have no candidate in the index succe
 check_contains "$out" "has no candidate for qemu-system-x86" "saying which package the index did not know"
 check_contains "$calls" "apt-cache policy qemu-system-x86 qemu-utils" "which apt-cache policy was asked before the install"
 check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* update' | tr -d ' ')" 1 "the next mirror's index is fetched before the install"
-check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* install' | tr -d ' ')" 1 "and the install is run once, from there"
+check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* install' | tr -d ' ')" 2 "and the install is downloaded and run once, from there"
 fresh_sources
 rm -f "$SANDBOX/incomplete-mirrors"
 run_apt "Vagrant" install -y -qq "vagrant=2.4.9-*"
@@ -313,9 +326,9 @@ unset FLTH_APT_RETRY_WAIT
 export FLTH_APT_SOURCES="$SANDBOX/no-such.sources"
 
 # ci-setup-linux.sh calls apt-get only through the bounded call: the
-# package index and QEMU, then HashiCorp's index and Vagrant.
+# package index, Ruby and QEMU, then HashiCorp's index and Vagrant.
 direct="$(grep -nE '(^|[^-_[:alnum:]])apt-get ' "$SETUP" | grep -vE '^[0-9]+: *#' || true)"
 check_eq "$direct" "" "ci-setup-linux.sh runs no apt-get of its own"
-check_eq "$(grep -cE '^ *flth_apt ' "$SETUP" | tr -d ' ')" 4 "ci-setup-linux.sh bounds all four of its apt-get calls"
+check_eq "$(grep -cE '^ *flth_apt ' "$SETUP" | tr -d ' ')" 5 "ci-setup-linux.sh bounds all five of its apt-get calls"
 
 finish ci-setup-apt
