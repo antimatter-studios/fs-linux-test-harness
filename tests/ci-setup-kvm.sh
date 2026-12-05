@@ -7,11 +7,15 @@ new_sandbox
 setup="$SANDBOX/setup"
 sed -n '/^    group "KVM access"$/,/^    endgroup$/p' "$REPO/scripts/ci-setup-linux.sh" | sed 's/^    //' > "$setup"
 
+# The stubs below are called by the sourced setup, which shellcheck cannot see.
+# shellcheck disable=SC2329
 run_setup() {
     out="$(
         exec 2>&1
         set -e
-        local attempts=0
+        # A plain variable: the command substitution is already a subshell, and
+        # macOS's bash leaves a local here unset inside the stubs.
+        attempts=0
         group() { :; }
         endgroup() { :; }
         function [ {
