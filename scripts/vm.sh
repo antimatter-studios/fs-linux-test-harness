@@ -874,9 +874,14 @@ halt_settled() {
 # available: MemAvailable on Linux, free, inactive and speculative pages on macOS.
 # A measurement that could not be made refuses too, since a guess is how a full
 # machine starts.
-# FLTH_HOST_MEMORY_RESERVE_MIB changes it: a CI runner pod that runs nothing
-# else beside the guest needs less kept back than a workstation does.
-HOST_MEMORY_RESERVE_MIB="${FLTH_HOST_MEMORY_RESERVE_MIB:-2048}"
+# The reserve is 2048 MiB on a workstation, and 1024 MiB when a cgroup's memory
+# limit is what caps the figure (a container or CI runner pod, which runs
+# nothing else beside the guest): measured CI jobs peak near 930 MiB for the
+# whole job, so 2048 refused a 1664 MiB guest in a 4096 MiB pod that had room.
+# FLTH_HOST_MEMORY_RESERVE_MIB sets it either way.
+HOST_MEMORY_RESERVE_MIB="${FLTH_HOST_MEMORY_RESERVE_MIB:-}"
+HOST_MEMORY_RESERVE_DEFAULT_MIB=2048
+HOST_MEMORY_RESERVE_CGROUP_MIB=1024
 
 host_memory_mib() {
     case "$(uname -s)" in
@@ -885,8 +890,9 @@ host_memory_mib() {
             # a cgroup with a memory limit (a container, a CI runner pod): the
             # limit minus what the group already uses. Its inactive file cache
             # is not counted as used: the kernel reclaims that before it kills
-            # anything (the same working set the kubelet measures).
-            local machine cgroup max current inactive
+            # anything (the same working set the kubelet measures). The figure is
+            # followed by "cgroup" when the limit is what capped it.
+            local machine cgroup max current inactive source=
             machine="$(awk '/^MemAvailable:/ {print int($2 / 1024); found=1} END {if (!found) exit 1}' "${FLTH_TEST_MEMINFO:-/proc/meminfo}")" || return 1
             cgroup="${FLTH_TEST_CGROUP:-}"
             [ -n "$cgroup" ] || [ -n "${FLTH_TEST_MEMINFO:-}" ] || cgroup=/sys/fs/cgroup
@@ -900,9 +906,10 @@ host_memory_mib() {
                 if [[ "$max" =~ ^[0-9]+$ && "$current" =~ ^[0-9]+$ ]] && [ "$max" -gt "$current" ] &&
                     [ $(((max - current) / 1048576)) -lt "$machine" ]; then
                     machine=$(((max - current) / 1048576))
+                    source=' cgroup'
                 fi
             fi
-            printf '%s\n' "$machine" ;;
+            printf '%s%s\n' "$machine" "$source" ;;
         Darwin)
             local stats
             stats="$(vm_stat)" || return 1
@@ -935,8 +942,8 @@ job_guests_mib() {
 }
 
 host_memory_check() {
-    local available others=0
-    [[ "$HOST_MEMORY_RESERVE_MIB" =~ ^[0-9]{1,6}$ ]] || {
+    local available others=0 source reserve
+    [ -z "$HOST_MEMORY_RESERVE_MIB" ] || [[ "$HOST_MEMORY_RESERVE_MIB" =~ ^[0-9]{1,6}$ ]] || {
         echo "vm: FLTH_HOST_MEMORY_RESERVE_MIB must be a whole number of MiB, got $HOST_MEMORY_RESERVE_MIB" >&2
         return 1
     }
@@ -951,9 +958,14 @@ host_memory_check() {
     [ "${GITHUB_ACTIONS:-}" != true ] || others="$(job_guests_mib)"
     flth_qemu_memory_check "${FLTH_ACCELERATOR:-native}" "$CFG_vm_memory" "$others" "$FLTH_QEMU_TB_LIMIT_MIB" || return
     mkdir -p "$FLTH_MACHINE_DIR" && printf '%s\n' "$FLTH_QEMU_TOTAL_MIB" > "$FLTH_MACHINE_DIR/qemu-memory-mib" || return
-    needed=$((FLTH_QEMU_TOTAL_MIB + HOST_MEMORY_RESERVE_MIB))
     while :; do
-        available="$(host_memory_mib)" || available=""
+        read -r available source < <(host_memory_mib || true) || true
+        reserve="$HOST_MEMORY_RESERVE_MIB"
+        if [ -z "$reserve" ]; then
+            reserve="$HOST_MEMORY_RESERVE_DEFAULT_MIB"
+            [ "${source:-}" != cgroup ] || reserve="$HOST_MEMORY_RESERVE_CGROUP_MIB"
+        fi
+        needed=$((FLTH_QEMU_TOTAL_MIB + reserve))
         case "$available" in
             '' | *[!0-9]*)
                 echo "vm: the host's free memory could not be measured, so the shared guest is not booted." >&2
@@ -969,7 +981,7 @@ host_memory_check() {
     if [ "$available" -lt "$needed" ]; then
         echo "vm: not enough host memory for the shared guest: $available MiB available, and it needs" >&2
         echo "    $FLTH_QEMU_GUEST_MIB MiB for the guest, $FLTH_QEMU_TB_MIB MiB of TCG cache and $FLTH_QEMU_OVERHEAD_MIB MiB of QEMU overhead," >&2
-        echo "    and $HOST_MEMORY_RESERVE_MIB MiB left for the host (FLTH_HOST_MEMORY_RESERVE_MIB)." >&2
+        echo "    and $reserve MiB left for the host (FLTH_HOST_MEMORY_RESERVE_MIB)." >&2
         echo "    FLTH_GUEST_MEM, FLTH_VM_MEM or FLTH_SHARED_MEMORY can request less." >&2
         return 1
     fi

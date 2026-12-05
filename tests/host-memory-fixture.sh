@@ -37,7 +37,9 @@ for contents in 'MemAvailable: 0 kB' 'MemTotal: 67108864 kB'; do
     check_eq "$rc" 1 'insufficient or malformed fixture memory refuses a boot'
     check_eq "$(grep -c '^up' "$FLTH_TEST_STUB/calls" || true)" 0 'fixture refusal never asks the engine to boot'
     case "$contents" in
-        *MemAvailable*) check_contains "$out" '0 MiB available' 'the low-memory fixture is measured exactly' ;;
+        *MemAvailable*)
+            check_contains "$out" '0 MiB available' 'the low-memory fixture is measured exactly'
+            check_contains "$out" '2048 MiB left for the host' 'a workstation keeps the 2048 MiB reserve' ;;
         *) check_contains "$out" 'free memory could not be measured' 'a missing MemAvailable field refuses safely' ;;
     esac
 done
@@ -55,6 +57,17 @@ printf 'active_file %s\ninactive_file %s\n' $((5 * 1048576)) $((1000 * 1048576))
 out="$(cd "$C" && "$VM" up 2>&1)"; rc=$?
 check_eq "$rc" 1 'a cgroup still short after its cache is discounted refuses a boot'
 check_contains "$out" '1096 MiB available' 'the inactive file cache is not counted as used'
+check_contains "$out" '1024 MiB left for the host' 'a cgroup-capped figure keeps the smaller CI reserve'
+out="$(cd "$C" && FLTH_HOST_MEMORY_RESERVE_MIB=300 "$VM" up 2>&1)"; rc=$?
+check_contains "$out" '300 MiB left for the host' 'FLTH_HOST_MEMORY_RESERVE_MIB overrides the cgroup reserve'
+# The CI pod of rust-fs-btrfs run 47459972583: 3890 MiB free under a 4096 MiB
+# limit, which the 2048 MiB reserve refused for a 1664 MiB guest.
+rm -f "$FLTH_TEST_CGROUP/memory.stat"
+echo $((206 * 1048576)) > "$FLTH_TEST_CGROUP/memory.current"
+stub_state absent
+out="$(cd "$C" && FLTH_SHARED_MEMORY=1664M "$VM" up 2>&1)"; rc=$?
+check_eq "$rc" 0 'a 1664 MiB guest boots in a 4096 MiB pod with 3890 MiB free'
+(cd "$C" && "$VM" down) > "$SANDBOX/down.log" 2>&1
 unset FLTH_TEST_CGROUP
 out="$(FLTH_TEST_MEMINFO="$SANDBOX/missing" "$VM" up 2>&1)"; rc=$?
 check_eq "$rc" 1 'an unreadable explicit fixture refuses rather than using real RAM'
