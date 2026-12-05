@@ -1,0 +1,18 @@
+{
+  "name": "cloud-image/debian-11",
+  "versions": [
+    {
+      "version": "20260618.2513.0",
+      "providers": [
+        {
+          "name": "libvirt",
+          "architecture": "amd64",
+          "default_architecture": true,
+          "url": "https://vagrantcloud.com/cloud-image/boxes/debian-11/versions/20260618.2513.0/providers/libvirt/amd64/vagrant.box",
+          "checksum_type": "sha256",
+          "checksum": "56e17f251a7e3d13f7b71c4d810174c44b0c92a7b2069947acbef699a8d567d2"
+        }
+      ]
+    }
+  ]
+}

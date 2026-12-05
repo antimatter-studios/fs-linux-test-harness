@@ -55,7 +55,7 @@ begin
     values = sections["profile"].merge(sections.fetch(arch, {}))
     guest = values.fetch("guest", "debian-12")
     release = values.fetch("release", "")
-    raise "#{file}: guest must be debian-12 or debian-13" unless %w[debian-12 debian-13].include?(guest)
+    raise "#{file}: guest must be debian-11, debian-12 or debian-13" unless %w[debian-11 debian-12 debian-13].include?(guest)
     if sections.values.any? { |fields| fields.key?("release") }
       raise "#{file}: release must name an exact kernel release for #{arch}" unless release.match?(/\A[a-zA-Z0-9][a-zA-Z0-9._+\-]{0,127}\z/)
     end

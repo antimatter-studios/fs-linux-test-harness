@@ -488,7 +488,7 @@ chose.
 | `[vm] test_jobs` | integer | resource profile | Consumer test limit; host `FLTH_TEST_JOBS` overrides it. Positive, at most six digits. |
 | *(no key)* | | | **The consumer repository itself is mounted at `/repo` in the guest, read-write, on every boot.** It is what makes `[test] guest_command` possible, and it means a file a test wrote under the checkout is already visible in the guest — nothing to copy. |
 | `[vm] memory`, `[vm] cpus`, `[vm] disk`, `[vm] ssh_port`, `[vm] deadline_minutes` | | | **Read and validated, and not used.** They described the VM of its own a consumer had before the shared guest was the only one. The shared guest's size and deadline are the host's: `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` and `FLTH_SHARED_DEADLINE` (see [Environment](#environment)). They may be removed from a consumer's config. |
-| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>-disk-tmp/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
+| `[vm] guest` | string | `"debian-12"` | Which pinned guest boots: `"debian-11"` (kernel 5.10, x86_64 Linux hosts only, for research on kernels before 5.17), `"debian-12"` (kernel 6.1) or `"debian-13"` (kernel 6.12, xfsprogs 6.13). The harness pins each release's box and version; a consumer names the release, never a box. Each release is a shared guest of its own (`machines/shared-<guest>-disk-tmp/`). A consumer needing both runs a second config with its own `[project] name` through `FLTH_CONFIG`. `"debian-13"` is Linux hosts only: the macOS guest is Debian 12. |
 | `[vm] profile` | string | none | A named VM environment from `run-profiles/<name>.toml`. The profile selects the base guest, pinned preparation script and optional exact kernel release and modules. Suites with identical resolved profiles share one VM. `FLTH_VM_PROFILE` overrides this key for an individual suite. See [Run profiles](#run-profiles). |
 
 Paths may contain only letters, digits, `.`, `_`, `-` and `/`, must be
@@ -578,7 +578,7 @@ With a hardware accelerator, the default, the guest architecture matches the hos
 | Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
 | Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `vagrant-qemu` | none (SeaBIOS) | virtiofs, attached per run |
 
-Linux Debian 12 and 13 boxes come from the [Debian VM disks release](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914).
+Linux Debian 11 (amd64 only) is pinned by checksum to the upstream `cloud-image/debian-11` box. Debian 12 and 13 boxes come from the [Debian VM disks release](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914).
 Vagrant verifies their SHA-256 checksums against the catalog checked into `vagrant/boxes/`.
 The box name, version and architecture still identify the cached copy.
 The [package source instructions](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914#user-content-debian-package-sources)

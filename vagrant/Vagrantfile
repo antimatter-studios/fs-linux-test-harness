@@ -121,7 +121,7 @@ platform =
   end
 
 vm_name   = flth_env("FLTH_VM_NAME", /\A[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\z/, "a hostname label")
-guest     = flth_env("FLTH_VM_GUEST", /\Adebian-1[23]\z/, "debian-12 or debian-13")
+guest     = flth_env("FLTH_VM_GUEST", /\Adebian-1[123]\z/, "debian-11, debian-12 or debian-13")
 memory    = flth_env("FLTH_VM_MEMORY", /\A[1-9][0-9]{0,5}[MG]\z/, "a size like 4G or 2048M")
 cpus      = flth_env("FLTH_VM_CPUS", /\A[1-9][0-9]?\z/, "an integer from 1 to 99")
 disk      = flth_env("FLTH_VM_DISK", /\A[1-9][0-9]{0,4}G\z/, "a size like 32G")
@@ -303,6 +303,9 @@ Vagrant.configure("2") do |config|
     # The local catalog pins their GitHub Release URLs and SHA-256 checksums.
     # Keep the existing names and versions so Vagrant can reuse installed boxes.
     box, version = {
+      # Kernel 5.10: the last Debian release before 5.17, for research on what
+      # older kernels write. amd64 only, pinned to the upstream box by checksum.
+      "debian-11" => ["cloud-image/debian-11", "20260618.2513.0"],
       "debian-12" => ["cloud-image/debian-12", "20260909.2596.0"],
       "debian-13" => ["cloud-image/debian-13", "20260914.2601.0"],
     }.fetch(guest)
