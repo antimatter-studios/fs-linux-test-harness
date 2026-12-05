@@ -27,10 +27,20 @@
 # the overlay is a file this engine makes, where Vagrant had `snapshot=on`, and the
 # run disk has detect-zeroes=unmap, so zeroes the guest writes cost no host disk.
 #
-# NO ARCHITECTURE IS WRITTEN IN. The binary is qemu-system-$(uname -m), and the
-# accelerator is KVM when /dev/kvm can be opened, TCG otherwise
-# (scripts/qemu-tcg-accel.sh sizes its translation cache). Stage 1 knows the
-# machine for an x86_64 host only; any other host is refused, naming that.
+# NO ARCHITECTURE IS WRITTEN IN. The guest is the host's architecture, from
+# uname, unless FLTH_GUEST_ARCH names the other one under TCG (flth_guest_arch),
+# and the binary is qemu-system-<guest>. The accelerator is KVM when /dev/kvm can
+# be opened on Linux, HVF on macOS, and TCG otherwise or when asked
+# (scripts/qemu-tcg-accel.sh sizes its translation cache). An x86_64 guest is
+# q35 on SeaBIOS; an aarch64 guest is virt,highmem=on on UEFI (edk2: AAVMF on
+# Linux, Homebrew's on macOS), its variables a copy per machine, as the Vagrant
+# provider did, and its seed a virtio disk, since virt has no CD-ROM bus.
+#
+# WHAT THE TASKS SHARE IS STATE. QEMU's pidfile, the forwarded SSH port, the
+# record that the machine was made, and the boot's overlay and sockets are under
+# FLTH_STATE_DIR (engine_qemu_state_dir and the qmp/ and tmp/ directories); only
+# what is large and kept, a --persist boot's disk and its UEFI variables, is
+# with the machine in the cache.
 
 # shellcheck source=scripts/lib/engine-vagrant.sh
 . "$FLTH_HARNESS/scripts/lib/engine-vagrant.sh"
@@ -41,11 +51,17 @@ ENGINE_QEMU_BOOT_TIMEOUT="${FLTH_QEMU_BOOT_TIMEOUT:-600}"
 ENGINE_QEMU_HALT_WAIT="${FLTH_QEMU_HALT_WAIT:-60}"
 
 # The directory whose path names a running QEMU on its command line (its pidfile
-# is in it), and which holds this engine's record of the machine.
-engine_identity() { printf '%s/qemu\n' "$FLTH_MACHINE_DIR"; }
+# is in it), and which holds this engine's record of the machine: the pid, the
+# SSH port and `created`. engine_qemu_state_dir is in lib/engine-vagrant.sh,
+# which reads it to keep the two engines from booting beside each other.
+engine_identity() { engine_qemu_state_dir; }
 
 engine_qemu_dir() { engine_identity; }
-engine_qemu_kept_disk() { printf '%s/disk.qcow2\n' "$(engine_qemu_dir)"; }
+# What a --persist boot keeps: large, and regenerable, so cache.
+engine_qemu_kept_dir() { printf '%s/qemu\n' "$FLTH_MACHINE_DIR"; }
+engine_qemu_kept_disk() { printf '%s/disk.qcow2\n' "$(engine_qemu_kept_dir)"; }
+engine_qemu_kept_vars() { printf '%s/efivars.fd\n' "$(engine_qemu_kept_dir)"; }
+engine_qemu_run_vars() { printf '%s/%s-vars.fd\n' "$(engine_overlay_dir)" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_qemu_run_disk() { printf '%s/%s-run.qcow2\n' "$(engine_overlay_dir)" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_qemu_socket() { printf '%s/qmp/%s.%s\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")" "$1"; }
 engine_qemu_up_log() { printf '%s/qemu-up.log\n' "$FLTH_MACHINE_DIR"; }
@@ -90,7 +106,8 @@ engine_state() {
         echo unknown
         return 0
     fi
-    if [ -f "$(engine_qemu_dir)/created" ]; then
+    # The record is state and may have been cleared; a kept disk is a machine all the same.
+    if [ -f "$(engine_qemu_dir)/created" ] || [ -f "$(engine_qemu_kept_disk)" ]; then
         echo stopped
     else
         echo absent
@@ -101,22 +118,88 @@ engine_state() {
 # boot (lib/profile.sh), so a failed boot is never a download that may come back.
 engine_box_failure() { return 1; }
 
-# The accelerator: KVM, or TCG when /dev/kvm cannot be opened. FLTH_QEMU_ACCEL
-# (kvm or tcg) chooses for a host where the probe is wrong.
-engine_qemu_accel() {
-    local accel="${FLTH_QEMU_ACCEL:-}"
+# The accelerator's name: FLTH_QEMU_ACCEL (kvm, hvf or tcg) when set, tcg under
+# FLTH_ACCELERATOR=tcg, else HVF on macOS, KVM on Linux when /dev/kvm can be
+# opened, and TCG when it cannot or the guest is not the host's architecture.
+engine_qemu_accel_name() {
+    local accel="${FLTH_QEMU_ACCEL:-}" host
+    [ -n "$accel" ] || [ "${FLTH_ACCELERATOR:-}" != tcg ] || accel=tcg
     if [ -z "$accel" ]; then
-        if [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+        host="$(uname -m)"
+        case "$host" in arm64) host=aarch64 ;; esac
+        if [ -n "${FLTH_GUEST_ARCH:-}" ] && [ "$FLTH_GUEST_ARCH" != "$host" ]; then
+            accel=tcg
+        elif [ "$(uname -s)" = Darwin ]; then
+            accel=hvf
+        elif [ "$(uname -s)" = Linux ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
             accel=kvm
         else
             accel=tcg
         fi
     fi
     case "$accel" in
-        kvm) echo kvm ;;
-        tcg) "$FLTH_HARNESS/scripts/qemu-tcg-accel.sh" "$CFG_vm_memory" ;;
-        *) echo "vm: FLTH_QEMU_ACCEL must be kvm or tcg, got '$accel'" >&2; return 1 ;;
+        kvm | hvf | tcg) echo "$accel" ;;
+        *) echo "vm: FLTH_QEMU_ACCEL must be kvm, hvf or tcg, got '$accel'" >&2; return 1 ;;
     esac
+}
+
+# The guest's architecture (flth_guest_arch), which another than the host's needs TCG.
+engine_qemu_guest_arch() {
+    local accel
+    accel="$(engine_qemu_accel_name)" || return 1
+    if [ "$accel" = tcg ]; then
+        FLTH_ACCELERATOR=tcg flth_guest_arch
+    else
+        FLTH_ACCELERATOR="" flth_guest_arch
+    fi
+}
+
+# What -accel is given: the name, or TCG with its translation cache sized.
+engine_qemu_accel() {
+    local accel
+    accel="$(engine_qemu_accel_name)" || return 1
+    case "$accel" in
+        tcg) "$FLTH_HARNESS/scripts/qemu-tcg-accel.sh" "$CFG_vm_memory" ;;
+        *) echo "$accel" ;;
+    esac
+}
+
+# UEFI firmware for an aarch64 guest: "<code> <vars template>". On Linux the
+# distribution's AAVMF (FLTH_FIRMWARE_CODE and FLTH_FIRMWARE_VARS override it);
+# on macOS Homebrew's edk2, or FLTH_QEMU_DIR's, under the names it ships.
+engine_qemu_firmware() {
+    local code vars dir f
+    if [ "$(uname -s)" = Darwin ]; then
+        dir="${FLTH_QEMU_DIR:-/opt/homebrew/share/qemu}"
+        code="${FLTH_FIRMWARE_CODE:-$dir/edk2-aarch64-code.fd}"
+        vars="${FLTH_FIRMWARE_VARS:-$dir/edk2-arm-vars.fd}"
+    else
+        code="${FLTH_FIRMWARE_CODE:-/usr/share/AAVMF/AAVMF_CODE.fd}"
+        vars="${FLTH_FIRMWARE_VARS:-/usr/share/AAVMF/AAVMF_VARS.fd}"
+    fi
+    for f in "$code" "$vars"; do
+        if [ ! -r "$f" ]; then
+            echo "vm: the aarch64 guest's UEFI firmware $f is not readable (FLTH_FIRMWARE_CODE / FLTH_FIRMWARE_VARS)" >&2
+            return 1
+        fi
+    done
+    printf '%s %s\n' "$code" "$vars"
+}
+
+# The UEFI variables a boot is given, made before QEMU starts. A --persist boot
+# keeps its own beside its disk, copied from the template once; a disposable boot
+# gets a copy of those (or of the template) that goes with QEMU like its overlay.
+engine_qemu_make_vars() {
+    local disposable="$1" template="$2" from
+    if [ "$disposable" = 0 ]; then
+        [ -f "$(engine_qemu_kept_vars)" ] || cp "$template" "$(engine_qemu_kept_vars)" || return 1
+        engine_qemu_kept_vars
+        return 0
+    fi
+    from="$template"
+    [ ! -f "$(engine_qemu_kept_vars)" ] || from="$(engine_qemu_kept_vars)"
+    cp "$from" "$(engine_qemu_run_vars)" && chmod u+w "$(engine_qemu_run_vars)" || return 1
+    engine_qemu_run_vars
 }
 
 # Paths QEMU takes inside a comma-separated option must not hold a comma.
@@ -130,51 +213,80 @@ engine_qemu_plain_path() {
 }
 
 # The QEMU command line, one argument a line, for a boot on <disk>.
+# The QEMU command line, one argument a line, for a boot on <disk>; <vars> is the
+# aarch64 guest's UEFI variables (engine_qemu_make_vars), empty for x86_64.
 engine_qemu_args() {
-    local disk="$1" disposable="$2" port="$3" arch accel machine cpu i addr multifunction
-    local seed="$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" kdir drive path
-    arch="$(uname -m)"
+    local disk="$1" disposable="$2" port="$3" vars="${4:-}" arch accel name machine cpu net i addr multifunction
+    local seed="$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" kdir drive path code="" darwin=0
+    [ "$(uname -s)" != Darwin ] || darwin=1
+    name="$(engine_qemu_accel_name)" || return 1
+    arch="$(engine_qemu_guest_arch)" || return 1
+    accel="$(engine_qemu_accel)" || return 1
     case "$arch" in
-        x86_64) machine=q35 ;;
-        *)
-            echo "vm: the qemu engine does not boot a $arch host yet (#355, stage 2); use FLTH_ENGINE=vagrant." >&2
-            return 1
+        x86_64) machine=q35 net=virtio-net-pci ;;
+        aarch64)
+            machine=virt,highmem=on net=virtio-net-device
+            code="$(engine_qemu_firmware)" || return 1
+            code="${code%% *}"
+            [ -n "$vars" ] || { echo "vm: an aarch64 boot needs its UEFI variables" >&2; return 1; }
             ;;
     esac
-    accel="$(engine_qemu_accel)" || return 1
-    if [ "$accel" = kvm ]; then
-        machine="$machine,accel=kvm"
-        cpu=host
-    else
-        echo "[vm] /dev/kvm cannot be opened: running the guest in software (TCG), which is slow" >&2
-        cpu=max
-    fi
-    for path in "$disk" "$seed" "$FLTH_VM_QMP" "$FLTH_VM_CONSOLE_LOG" "$(engine_qemu_socket mon)" "$(engine_qemu_socket ser)"; do
+    case "$name" in
+        kvm | hvf)
+            machine="$machine,accel=$name"
+            cpu=host
+            ;;
+        tcg)
+            echo "[vm] running the guest in software (TCG), which is slow" >&2
+            # Pointer authentication with QEMU's own cheap algorithm, which TCG
+            # runs much faster than the architected one (the Vagrantfile's).
+            cpu=max
+            [ "$arch" != aarch64 ] || cpu=max,pauth-impdef=on
+            ;;
+    esac
+    for path in "$disk" "$seed" "$FLTH_VM_QMP" "$FLTH_VM_CONSOLE_LOG" "$(engine_qemu_socket mon)" "$(engine_qemu_socket ser)" \
+        ${code:+"$code"} ${vars:+"$vars"} "$FLTH_VM_MEM_DIR"; do
         engine_qemu_plain_path "$path" || return 1
     done
     printf '%s\n' "qemu-system-$arch" -machine "$machine"
-    [ "$accel" = kvm ] || printf '%s\n' -accel "$accel"
+    [ "$name" != tcg ] || printf '%s\n' -accel "$accel"
     printf '%s\n' -cpu "$cpu" \
         -smp "cpus=$CFG_vm_cpus,sockets=1,cores=$CFG_vm_cpus,threads=1" \
         -m "$CFG_vm_memory" \
-        -device virtio-net-pci,netdev=net0 \
+        -device "$net,netdev=net0" \
         -netdev "user,id=net0,hostfwd=tcp::$port-:22"
+    [ -z "$code" ] || printf '%s\n' \
+        -drive "if=pflash,format=raw,unit=0,file=$code,readonly=on" \
+        -drive "if=pflash,format=raw,unit=1,file=$vars"
     drive="if=virtio,id=disk0,format=qcow2,file=$disk"
     # discard=unmap lets the overlay shrink (#105), and detect-zeroes=unmap has
     # zeroes the guest writes stored as holes. A kept disk is meant to be kept.
     [ "$disposable" = 0 ] || drive="$drive,discard=unmap,detect-zeroes=unmap"
-    printf '%s\n' -drive "$drive" \
-        -drive "file=$seed,media=cdrom,format=raw,readonly=on" \
-        -chardev "socket,id=mon0,path=$(engine_qemu_socket mon),server=on,wait=off" \
+    printf '%s\n' -drive "$drive"
+    if [ "$arch" = aarch64 ]; then
+        # The virt machine has no IDE bus for a CD-ROM.
+        printf '%s\n' -drive "file=$seed,if=none,id=flth-seed,format=raw,readonly=on" \
+            -device virtio-blk-pci,drive=flth-seed
+    else
+        printf '%s\n' -drive "file=$seed,media=cdrom,format=raw,readonly=on"
+    fi
+    printf '%s\n' -chardev "socket,id=mon0,path=$(engine_qemu_socket mon),server=on,wait=off" \
         -mon chardev=mon0,mode=readline \
         -chardev "socket,id=ser0,path=$(engine_qemu_socket ser),server=on,wait=off,logfile=$FLTH_VM_CONSOLE_LOG,logappend=off" \
         -serial chardev:ser0 \
         -pidfile "$(engine_qemu_dir)/qemu.pid" \
         -daemonize \
-        -parallel null -monitor none -display none -vga none \
-        -vga std \
-        -object "memory-backend-memfd,id=flth_mem,size=$CFG_vm_memory,share=on" \
-        -numa node,memdev=flth_mem
+        -parallel null -monitor none -display none -vga none
+    # A display only the Debian amd64 box needs to leave GRUB (#70).
+    [ "$arch" != x86_64 ] || printf '%s\n' -vga std
+    # virtiofsd reaches the guest's memory through a shared backend: a memfd on
+    # Linux, a file in FLTH_VM_MEM_DIR on macOS, which has no memfd.
+    if [ "$darwin" = 1 ]; then
+        printf '%s\n' -object "memory-backend-file,id=flth_mem,size=$CFG_vm_memory,mem-path=$FLTH_VM_MEM_DIR,share=on"
+    else
+        printf '%s\n' -object "memory-backend-memfd,id=flth_mem,size=$CFG_vm_memory,share=on"
+    fi
+    printf '%s\n' -numa node,memdev=flth_mem
     for i in $(seq 1 "$FLTH_VM_SLOTS"); do
         addr="$(printf '0x%x.%d' $((0x11 + (i - 1) / 8)) $(((i - 1) % 8)))"
         multifunction=""
@@ -182,6 +294,9 @@ engine_qemu_args() {
         printf '%s\n' -device "pcie-root-port,id=flth_rp$i,bus=pcie.0,chassis=$i,slot=$i,io-reserve=0,addr=$addr$multifunction"
     done
     printf '%s\n' -qmp "unix:$FLTH_VM_QMP,server=on,wait=off"
+    # Free pages go back to the host while the guest runs; macOS's QEMU cannot
+    # punch holes in the shared file, so only Linux hosts.
+    [ "$darwin" = 1 ] || printf '%s\n' -device virtio-balloon-pci,free-page-reporting=on
     # A run profile's kernel, only with its command line, as on Linux under Vagrant.
     kdir="$(engine_vagrant_kernel_dir)"
     if [ -s "$kdir/release" ] && [ -s "$kdir/cmdline" ]; then
@@ -192,7 +307,7 @@ engine_qemu_args() {
 
 # shellcheck disable=SC2120
 engine_up() {
-    local disposable=1 base backing disk port state rc=0
+    local disposable=1 base backing disk port state arch firmware vars="" rc=0
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
     rm -f "$(engine_qemu_up_log)"
@@ -209,7 +324,11 @@ engine_up() {
         *) echo "vm: not booting: the VM's state could not be read ($state)." >&2; return 1 ;;
     esac
     engine_qemu_forget_run_disk
-    mkdir -p "$(engine_qemu_dir)" "$(engine_overlay_dir)" "$(dirname "$(engine_qemu_socket mon)")" || return 1
+    arch="$(engine_qemu_guest_arch)" || return 1
+    if [ "$arch" = aarch64 ]; then
+        firmware="$(engine_qemu_firmware)" || return 1
+    fi
+    mkdir -p "$(engine_qemu_dir)" "$(engine_qemu_kept_dir)" "$(engine_overlay_dir)" "$(dirname "$(engine_qemu_socket mon)")" || return 1
     port="$(engine_vagrant_ssh_port "$CFG_vm_ssh_port")" || {
         echo "vm: no free host port for the SSH forward" >&2
         return 1
@@ -240,9 +359,16 @@ engine_up() {
             return 1
         }
     fi
-    while IFS= read -r arg; do args+=("$arg"); done < <(engine_qemu_args "$disk" "$disposable" "$port")
+    if [ "$arch" = aarch64 ]; then
+        vars="$(engine_qemu_make_vars "$disposable" "${firmware#* }")" || {
+            echo "vm: could not make the guest's UEFI variables from ${firmware#* }" >&2
+            [ "$disposable" = 0 ] || rm -f "$disk"
+            return 1
+        }
+    fi
+    while IFS= read -r arg; do args+=("$arg"); done < <(engine_qemu_args "$disk" "$disposable" "$port" "$vars")
     if [ "${#args[@]}" -eq 0 ]; then
-        [ "$disposable" = 0 ] || rm -f "$disk"
+        [ "$disposable" = 0 ] || rm -f "$disk" "$(engine_qemu_run_vars)"
         return 1
     fi
     printf '%s\n' "$port" > "$(engine_qemu_dir)/ssh-port"
@@ -255,7 +381,7 @@ engine_up() {
         3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- || rc=$?
     if [ "$disposable" = 1 ]; then
         # Open in QEMU, or never opened: either way nothing may keep it.
-        rm -f "$disk"
+        rm -f "$disk" "$(engine_qemu_run_vars)"
     fi
     if [ "$rc" -ne 0 ]; then
         sed 's/^/[qemu] /' "$(engine_qemu_up_log)" >&2
@@ -339,7 +465,7 @@ engine_qemu_forget_run_disk() {
     local rc=0
     engine_alive "$(engine_identity)" || rc=$?
     [ "$rc" -eq 1 ] || return 0
-    rm -f "$(engine_qemu_run_disk)" "$(engine_qemu_dir)/qemu.pid" \
+    rm -f "$(engine_qemu_run_disk)" "$(engine_qemu_run_vars)" "$(engine_qemu_dir)/qemu.pid" \
         "$(engine_qemu_socket mon)" "$(engine_qemu_socket ser)"
 }
 
@@ -377,7 +503,7 @@ engine_destroy() {
         return 1
     fi
     rm -f "$FLTH_MACHINE_DIR/ssh-config" "$(engine_qemu_up_log)"
-    rm -rf "$(engine_qemu_dir)" || return 1
+    rm -rf "$(engine_qemu_dir)" "$(engine_qemu_kept_dir)" || return 1
     rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" &&
         rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" "$FLTH_MACHINE_DIR/nocloud-seed.new" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return 1

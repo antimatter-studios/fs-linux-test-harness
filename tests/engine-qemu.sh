@@ -4,8 +4,10 @@
 # `qemu-system-*`, `qemu-img`, `ssh`, `ps`, `pgrep` and `uname`.
 #
 # What is pinned: the QEMU command line is the one vagrant-qemu and the
-# Vagrantfile built, with the binary named after the host's architecture and the
-# accelerator KVM, or TCG when asked; the published base is never written, a
+# Vagrantfile built, with the binary named after the guest's architecture and the
+# accelerator KVM, HVF on macOS, or TCG when asked or for another architecture;
+# an aarch64 guest on virt with UEFI and variables of its own; the engine's
+# records (pid, SSH port, created) under FLTH_STATE_DIR; the published base is never written, a
 # disposable boot's overlay is gone once QEMU has it, and --persist keeps one;
 # the four states, with `unknown` for an unread process table and for a guest the
 # other engine booted (both ways round), and no second QEMU beside a running one;
@@ -22,7 +24,7 @@ mkdir -p "$BIN"
 export STUBDIR="$SANDBOX/stubdir"
 mkdir -p "$STUBDIR"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/sleep"
-printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) cat "$STUBDIR/arch" 2>/dev/null || echo x86_64 ;; esac\n' > "$BIN/uname"
+printf '#!/bin/sh\ncase "$1" in -s) cat "$STUBDIR/os" 2>/dev/null || echo Linux ;; -m) cat "$STUBDIR/arch" 2>/dev/null || echo x86_64 ;; esac\n' > "$BIN/uname"
 
 # qemu-system-*: logs its arguments one a line, notes whether its disk exists,
 # then, unless $STUBDIR/qemu-exit says otherwise, "daemonizes": a real process
@@ -30,6 +32,7 @@ printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) cat "$STUBDIR/arch" 2>/dev
 cat > "$BIN/qemu-system-x86_64" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUBDIR/qemu-args"
+echo "${0##*/}" > "$STUBDIR/qemu-binary"
 echo "launch" >> "$STUBDIR/qemu-launches"
 disk="$(printf '%s\n' "$@" | sed -n 's/^if=virtio,id=disk0,format=qcow2,file=\([^,]*\).*/\1/p')"
 [ -f "$disk" ] && echo present > "$STUBDIR/disk-at-start"
@@ -106,7 +109,9 @@ up() { local rc=0; engine_up "$@" 2>"$SANDBOX/up-err" || rc=$?; echo "$rc"; }
 arg_after() { sed -n "/^$1\$/{n;p;}" "$STUBDIR/qemu-args"; }
 
 check_eq "$(type -t engine_qemu_args)" function "FLTH_ENGINE=qemu sources the qemu engine (lib/engine.sh)"
-check_eq "$ID" "$FLTH_MACHINE_DIR/qemu" "the identity is a directory of the machine's, which QEMU's pidfile names"
+check_eq "$ID" "$FLTH_STATE_DIR/qemu/$(flth_hash8 "$FLTH_MACHINE_DIR")" "the identity is the machine's directory under FLTH_STATE_DIR, which QEMU's pidfile names"
+check_eq "$(engine_console_log)" "$FLTH_MACHINE_DIR/console.log" "the console log is the machine's"
+check_eq "$FLTH_VM_CONSOLE_LOG" "$(engine_console_log)" "and prepare exports it for the boot"
 check_eq "$(state)" absent "a machine never booted is absent"
 
 # --- the engine switch ------------------------------------------------------------
@@ -146,7 +151,9 @@ check_eq "$(arg_after -cpu)" host "the host's CPU"
 check_eq "$(arg_after -smp)" "cpus=$CFG_vm_cpus,sockets=1,cores=$CFG_vm_cpus,threads=1" "the provider's smp"
 check_eq "$(arg_after -m)" "$CFG_vm_memory" "the profile's memory"
 check_eq "$(grep -c '^-accel$' "$STUBDIR/qemu-args")" 0 "and no separate accelerator under KVM"
-check_eq "$(arg_after -netdev)" "user,id=net0,hostfwd=tcp::$FLTH_VM_SSH_PORT-:22" "user networking forwarding the boot's SSH port"
+# The boot's port: the configured one, or the next free one when another socket holds it.
+PORT="$(cat "$ID/ssh-port")"
+check_eq "$(arg_after -netdev)" "user,id=net0,hostfwd=tcp::$PORT-:22" "user networking forwarding the boot's SSH port"
 check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-net-pci,netdev=net0" "on a virtio-net-pci device"
 check_contains "$(cat "$STUBDIR/qemu-args")" "if=virtio,id=disk0,format=qcow2,file=$RUN_DISK,discard=unmap,detect-zeroes=unmap" \
     "a virtio disk0 that gives freed and zeroed blocks back (#105)"
@@ -163,7 +170,15 @@ check_contains "$(cat "$STUBDIR/qemu-args")" "pcie-root-port,id=flth_rp1,bus=pci
 check_eq "$(grep -c '^pcie-root-port' "$STUBDIR/qemu-args")" 3 "one for each slot"
 check_eq "$(arg_after -qmp)" "unix:$FLTH_VM_QMP,server=on,wait=off" "and QMP"
 check_eq "$(grep -c '^-kernel$' "$STUBDIR/qemu-args")" 0 "no kernel of its own without a run profile's"
-check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "Port $FLTH_VM_SSH_PORT" "the SSH settings name the forwarded port"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "Port $PORT" "the SSH settings name the forwarded port"
+# Bash 3.2 (macOS) cannot parse a case statement inside $( ), so these
+# classifications are functions.
+is_port() { case "$1" in '' | *[!0-9]*) echo no ;; *) echo port ;; esac; }
+is_live_pid() { case "$1" in '' | *[!0-9]*) echo no ;; *) kill -0 "$1" 2>/dev/null && echo live ;; esac; }
+check_eq "$(is_port "$PORT")" port "which is on record under FLTH_STATE_DIR"
+check_eq "$(cat "$ID/qemu.pid")" "$(cat "$STUBDIR/pid")" "with QEMU's pid"
+check_eq "$([ -f "$ID/created" ] && echo made)" made "and that the machine was made"
+check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-balloon-pci,free-page-reporting=on" "free pages go back to the host on Linux"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $FLTH_MACHINE_DIR/nocloud-seed/ssh-key" "and the seed's key"
 provision="$(cat "$STUBDIR/ssh-stdin")"
 check_contains "$provision" "cloud-init status --wait" "provisioning waits for cloud-init"
@@ -204,6 +219,9 @@ check_eq "$(engine_tree_attached run-one; echo $?)" 1 "detached, it is not on re
 check_contains "$(cat "$FLTH_VM_QMP.log")" '"execute":"device_del","arguments":{"id":"fs-run-one"}' "and its device was removed"
 engine_attach_tree run-two "$SANDBOX/tree" 2>/dev/null
 vfs_pid="$(engine_tree_record run-two pid)"
+check_eq "$(is_live_pid "$vfs_pid")" live \
+    "the record names the run's virtiofsd by a live pid"
+check_eq "$(engine_attached_runs)" run-two "and the run is listed as attached"
 
 # --- down -------------------------------------------------------------------------
 
@@ -251,15 +269,18 @@ stand_in_gone
 
 : > "$STUBDIR/qemu-img-log"
 check_eq "$(up --persist)" 0 "a --persist boot succeeds"
-check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $BASE $ID/disk.qcow2" "on a kept overlay of the base"
-check_contains "$(cat "$STUBDIR/qemu-args")" "file=$ID/disk.qcow2" "which QEMU is given"
+KEPT="$FLTH_MACHINE_DIR/qemu/disk.qcow2"
+check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $BASE $KEPT" "on a kept overlay of the base, with the machine in the cache"
+check_contains "$(cat "$STUBDIR/qemu-args")" "file=$KEPT" "which QEMU is given"
 check_lacks "$(cat "$STUBDIR/qemu-args")" "detect-zeroes" "with no discard options: it is meant to be kept"
 check_contains "$(cat "$STUBDIR/ssh-stdin")" "set -- prepare" "and the disk-backed /tmp is prepared, not verified"
 engine_down >/dev/null 2>&1
-check_eq "$([ -f "$ID/disk.qcow2" ] && echo kept)" kept "the kept overlay outlives the boot"
+check_eq "$([ -f "$KEPT" ] && echo kept)" kept "the kept overlay outlives the boot"
+rm -rf "$ID"
+check_eq "$(state)" stopped "a kept disk is a stopped machine even when the state was cleared"
 : > "$STUBDIR/qemu-img-log"
 up >/dev/null
-check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $ID/disk.qcow2 $RUN_DISK" "a later disposable boot sits on it"
+check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $KEPT $RUN_DISK" "a later disposable boot sits on it"
 engine_down >/dev/null 2>&1
 
 # --- TCG, and another architecture ----------------------------------------------
@@ -269,20 +290,101 @@ check_eq "$(arg_after -machine)|$(arg_after -cpu)" "q35|max" "without KVM: q35 a
 check_contains "$(arg_after -accel)" "tcg,thread=multi,tb-size=" "on TCG with its translation cache sized (qemu-tcg-accel.sh)"
 check_contains "$(cat "$SANDBOX/up-err")" "running the guest in software" "and says it is slow"
 engine_down >/dev/null 2>&1
+
+# --- an aarch64 host --------------------------------------------------------------
+
 echo aarch64 > "$STUBDIR/arch"
+export FLTH_GUEST_ARCH=aarch64
+FW="$SANDBOX/firmware"
+mkdir -p "$FW"
+printf 'code\n' > "$FW/CODE.fd"
+printf 'vars\n' > "$FW/VARS.fd"
+chmod 444 "$FW/CODE.fd" "$FW/VARS.fd"
 : > "$STUBDIR/qemu-launches"
-check_eq "$(up)" 1 "a host the engine has no machine for is refused"
-check_contains "$(cat "$SANDBOX/up-err")" "does not boot a aarch64 host yet" "naming its architecture, from uname"
+check_eq "$(FLTH_FIRMWARE_CODE="$FW/missing.fd" up)" 1 "an aarch64 guest with no UEFI firmware is refused"
+check_contains "$(cat "$SANDBOX/up-err")" "UEFI firmware $FW/missing.fd is not readable" "naming the file"
 check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 0 "before QEMU is started"
-rm -f "$STUBDIR/arch"
+export FLTH_FIRMWARE_CODE="$FW/CODE.fd" FLTH_FIRMWARE_VARS="$FW/VARS.fd"
+RUN_VARS="$(engine_qemu_run_vars)"
+check_eq "$(up)" 0 "an aarch64 guest boots under KVM ($(tail -n 2 "$SANDBOX/up-err" | tr '\n' ' '))"
+check_eq "$(head -n 1 "$STUBDIR/qemu-args")" -machine "(the stand-in logs its arguments)"
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=kvm|host" "on virt, highmem, with the host's CPU"
+check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-net-device,netdev=net0" "virtio-net-device, as the provider gave it"
+check_contains "$(cat "$STUBDIR/qemu-args")" "if=pflash,format=raw,unit=0,file=$FW/CODE.fd,readonly=on" "the UEFI code, read-only"
+check_contains "$(cat "$STUBDIR/qemu-args")" "if=pflash,format=raw,unit=1,file=$RUN_VARS" "and a copy of its variables for the boot"
+check_eq "$([ -e "$RUN_VARS" ] && echo kept || echo gone)" gone "which goes with QEMU, like the overlay"
+check_eq "$(cat "$FW/VARS.fd")" vars "and the template is untouched"
+check_contains "$(cat "$STUBDIR/qemu-args")" "file=$FLTH_MACHINE_DIR/nocloud-seed/seed.iso,if=none,id=flth-seed,format=raw,readonly=on" \
+    "the seed is a virtio disk: virt has no CD-ROM bus"
+check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-blk-pci,drive=flth-seed" "on virtio-blk-pci"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "media=cdrom" "and no CD-ROM"
+check_eq "$(grep -A1 -x -- -vga "$STUBDIR/qemu-args" | grep -v -- '^-' | paste -sd, -)" none "no -vga std: that is the amd64 box's"
+check_contains "$(cat "$STUBDIR/qemu-args")" "pcie-root-port,id=flth_rp1,bus=pcie.0" "the root ports for runs' trees"
+engine_down >/dev/null 2>&1
+check_eq "$(up --persist)" 0 "an aarch64 --persist boot succeeds"
+check_contains "$(cat "$STUBDIR/qemu-args")" "if=pflash,format=raw,unit=1,file=$FLTH_MACHINE_DIR/qemu/efivars.fd" "on variables kept beside its disk"
+check_eq "$(cat "$FLTH_MACHINE_DIR/qemu/efivars.fd")" vars "copied from the template"
+engine_down >/dev/null 2>&1
+echo changed > "$FLTH_MACHINE_DIR/qemu/efivars.fd"
+up >/dev/null
+check_eq "$(grep -c "unit=1,file=$RUN_VARS" "$STUBDIR/qemu-args")" 1 "a later disposable boot gets a copy of its own"
+engine_down >/dev/null 2>&1
+FLTH_QEMU_ACCEL=tcg up >/dev/null
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on|max,pauth-impdef=on" "under TCG: the emulated CPU with QEMU's cheap pointer authentication"
+engine_down >/dev/null 2>&1
+
+# --- another architecture, under TCG --------------------------------------------
+
+check_eq "$(FLTH_GUEST_ARCH=x86_64 up)" 1 "an x86_64 guest on an aarch64 host under KVM is refused"
+check_contains "$(cat "$SANDBOX/up-err")" "needs FLTH_ACCELERATOR=tcg" "saying it needs TCG"
+: > "$STUBDIR/qemu-launches"
+check_eq "$(FLTH_QEMU_ACCEL='' FLTH_GUEST_ARCH=x86_64 up)" 0 "with no accelerator asked for, another architecture boots under TCG"
+check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 1 "(one launch)"
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "q35|max" "the x86_64 guest's machine"
+check_contains "$(cat "$STUBDIR/qemu-binary")" "qemu-system-x86_64" "from qemu-system-<guest arch>"
+engine_down >/dev/null 2>&1
+
+# --- macOS ------------------------------------------------------------------------
+
+echo Darwin > "$STUBDIR/os"
+check_eq "$(FLTH_QEMU_ACCEL='' FLTH_FIRMWARE_CODE='' FLTH_FIRMWARE_VARS='' FLTH_QEMU_DIR="$SANDBOX/nofw" up)" 1 \
+    "on macOS the firmware is looked for in Homebrew's QEMU, or FLTH_QEMU_DIR"
+check_contains "$(cat "$SANDBOX/up-err")" "$SANDBOX/nofw/edk2-aarch64-code.fd is not readable" "under the names it ships"
+check_eq "$(FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the aarch64 guest"
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=hvf|host" "under HVF"
+check_contains "$(cat "$STUBDIR/qemu-binary")" "qemu-system-aarch64" "from qemu-system-aarch64"
+check_contains "$(cat "$STUBDIR/qemu-args")" "memory-backend-file,id=flth_mem,size=$CFG_vm_memory,mem-path=$FLTH_VM_MEM_DIR,share=on" \
+    "with the shared memory a file, as macOS has no memfd"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "memory-backend-memfd" "and no memfd"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting, which macOS's QEMU cannot do"
+engine_down >/dev/null 2>&1
+rm -f "$STUBDIR/os" "$STUBDIR/arch"
+unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS
+export FLTH_GUEST_ARCH=x86_64
+
+# --- what a boot leaves on the host ---------------------------------------------
+
+check_eq "$(FLTH_QEMU_ACCEL=bogus up)" 1 "an unknown accelerator is refused"
+check_contains "$(cat "$SANDBOX/up-err")" "FLTH_QEMU_ACCEL must be kvm, hvf or tcg" "by name"
+printf 'stale\n' > "$RUN_DISK"
+printf 'stale\n' > "$RUN_VARS"
+engine_stop_host_daemons
+check_eq "$([ -e "$RUN_DISK" ] || [ -e "$RUN_VARS" ] && echo left || echo clean)" clean \
+    "stop_host_daemons clears an overlay and variables no QEMU has"
+up >/dev/null
+printf 'stale\n' > "$RUN_DISK"
+engine_stop_host_daemons
+check_eq "$([ -e "$RUN_DISK" ] && echo kept)" kept "and leaves them alone while QEMU runs"
+rm -f "$RUN_DISK"
+engine_down >/dev/null 2>&1
 
 # --- destroy --------------------------------------------------------------------
 
 up >/dev/null
 engine_destroy >/dev/null 2>&1
 check_eq "$(state)" absent "destroy leaves the machine absent"
-check_eq "$([ -e "$ID" ] || [ -e "$FLTH_MACHINE_DIR/published-base" ] || [ -e "$FLTH_MACHINE_DIR/nocloud-seed" ] && echo left || echo clean)" clean \
-    "with its overlay, its record of the published disk and its seed gone"
+check_eq "$([ -e "$ID" ] || [ -e "$FLTH_MACHINE_DIR/qemu" ] || [ -e "$FLTH_MACHINE_DIR/published-base" ] || [ -e "$FLTH_MACHINE_DIR/nocloud-seed" ] && echo left || echo clean)" clean \
+    "with its state, its kept disk and variables, its record of the published disk and its seed gone"
 check_eq "$(cat "$BASE")" base "and the published disk itself untouched"
 
 finish engine-qemu
