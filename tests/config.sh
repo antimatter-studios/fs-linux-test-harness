@@ -132,7 +132,7 @@ ssh_port = 22"
 refuse "a zero deadline" "deadline_minutes must be a positive integer" "$MIN
 [vm]
 deadline_minutes = 0"
-refuse "a guest the harness does not pin" "[vm] guest must be debian-12 or debian-13" "$MIN
+refuse "a guest the harness does not pin" "[vm] guest must be debian-11, debian-12 or debian-13" "$MIN
 [vm]
 guest = \"ubuntu-24.04\""
 refuse "a malformed cache size" "[cache] size must look like" "$MIN
