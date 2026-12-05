@@ -157,9 +157,19 @@ configure_kvm() {
         echo "ci-setup-linux: this runner has no /dev/kvm; use FLTH_ACCELERATOR=tcg for software emulation." >&2
         exit 1
     fi
-    # A runner pod that already gets a read-write /dev/kvm (our self-hosted runners) has no udevd, a
-    # read-only /sys and no right to chmod device nodes, and needs none of it.
-    if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    # The host can briefly expose the node before applying its udev rule.
+    kvm_ready() { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }
+    for ((attempt = 0; attempt < 20; attempt++)); do
+        kvm_ready && break
+        sleep 0.5
+    done
+    if ! kvm_ready; then
+        # Runner pods rely on the host's rule and cannot administer its udev.
+        if ! sudo udevadm control --ping >/dev/null 2>&1; then
+            echo "ci-setup-linux: runner ${RUNNER_NAME:-$(hostname)} has no read-write /dev/kvm and cannot contact udevd" >&2
+            ls -l /dev/kvm >&2
+            exit 1
+        fi
         sudo mkdir -p /etc/udev/rules
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules/99-kvm4all.rules >/dev/null
@@ -168,7 +178,7 @@ configure_kvm() {
         sudo chmod 0666 /dev/kvm
     fi
     ls -l /dev/kvm
-    if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+    if ! kvm_ready; then
         echo "ci-setup-linux: /dev/kvm is not read-write for $(id -un)" >&2
         exit 1
     fi
