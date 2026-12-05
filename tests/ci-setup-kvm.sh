@@ -8,13 +8,14 @@ setup="$SANDBOX/setup"
 sed -n '/^    group "KVM access"$/,/^    endgroup$/p' "$REPO/scripts/ci-setup-linux.sh" | sed 's/^    //' > "$setup"
 
 # The stubs below are called by the sourced setup, which shellcheck cannot see.
+# This runs inside run_setup's command substitution. It is a function rather than
+# the substitution's own body because macOS's bash 3.2 cannot parse a case
+# statement inside $( ... ) and reports the file as ending early.
 # shellcheck disable=SC2329
-run_setup() {
-    out="$(
-        exec 2>&1
+fixture_setup() {
         set -e
         # A plain variable: the command substitution is already a subshell, and
-        # macOS's bash leaves a local here unset inside the stubs.
+        # macOS's bash leaves a local unset inside the stubs.
         attempts=0
         group() { :; }
         endgroup() { :; }
@@ -40,7 +41,10 @@ run_setup() {
         export RUNNER_NAME=fixture-runner
         # shellcheck disable=SC1090
         . "$setup"
-    )"
+}
+
+run_setup() {
+    out="$(fixture_setup 2>&1)"
     rc=$?
 }
 
