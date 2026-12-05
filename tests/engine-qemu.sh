@@ -171,7 +171,11 @@ check_eq "$(grep -c '^pcie-root-port' "$STUBDIR/qemu-args")" 3 "one for each slo
 check_eq "$(arg_after -qmp)" "unix:$FLTH_VM_QMP,server=on,wait=off" "and QMP"
 check_eq "$(grep -c '^-kernel$' "$STUBDIR/qemu-args")" 0 "no kernel of its own without a run profile's"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "Port $PORT" "the SSH settings name the forwarded port"
-check_eq "$(case "$PORT" in '' | *[!0-9]*) echo no ;; *) echo port ;; esac)" port "which is on record under FLTH_STATE_DIR"
+# Bash 3.2 (macOS) cannot parse a case statement inside $( ), so these
+# classifications are functions.
+is_port() { case "$1" in '' | *[!0-9]*) echo no ;; *) echo port ;; esac; }
+is_live_pid() { case "$1" in '' | *[!0-9]*) echo no ;; *) kill -0 "$1" 2>/dev/null && echo live ;; esac; }
+check_eq "$(is_port "$PORT")" port "which is on record under FLTH_STATE_DIR"
 check_eq "$(cat "$ID/qemu.pid")" "$(cat "$STUBDIR/pid")" "with QEMU's pid"
 check_eq "$([ -f "$ID/created" ] && echo made)" made "and that the machine was made"
 check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-balloon-pci,free-page-reporting=on" "free pages go back to the host on Linux"
@@ -215,7 +219,7 @@ check_eq "$(engine_tree_attached run-one; echo $?)" 1 "detached, it is not on re
 check_contains "$(cat "$FLTH_VM_QMP.log")" '"execute":"device_del","arguments":{"id":"fs-run-one"}' "and its device was removed"
 engine_attach_tree run-two "$SANDBOX/tree" 2>/dev/null
 vfs_pid="$(engine_tree_record run-two pid)"
-check_eq "$(case "$vfs_pid" in '' | *[!0-9]*) echo no ;; *) kill -0 "$vfs_pid" 2>/dev/null && echo live ;; esac)" live \
+check_eq "$(is_live_pid "$vfs_pid")" live \
     "the record names the run's virtiofsd by a live pid"
 check_eq "$(engine_attached_runs)" run-two "and the run is listed as attached"
 
