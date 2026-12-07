@@ -275,8 +275,8 @@ flth_config_validate() {
         { flth_config_error "$file: [vm] deadline_minutes must be a positive integer of at most six digits, got $CFG_vm_deadline_minutes"; return 1; }
 
     case "$CFG_vm_guest" in
-        debian-12 | debian-13) ;;
-        *) flth_config_error "$file: [vm] guest must be debian-12 or debian-13, got '$CFG_vm_guest'"; return 1 ;;
+        debian-11 | debian-12 | debian-13) ;;
+        *) flth_config_error "$file: [vm] guest must be debian-11, debian-12 or debian-13, got '$CFG_vm_guest'"; return 1 ;;
     esac
 
     flth_config_relative_path "$file" "[share] dir" "$CFG_share_dir" || return 1
