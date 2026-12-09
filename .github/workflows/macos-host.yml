@@ -56,8 +56,17 @@ jobs:
     outputs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - id: pick
         run: runner-gate pick macos-arm64
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   host:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -66,6 +75,10 @@ jobs:
     runs-on: ${{ needs.host-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
 
       - name: The README's macOS host setup
@@ -142,3 +155,8 @@ jobs:
           else
             echo "::notice::no HVF guest on this runner (qemu exited $rc): the macOS boot cannot run on hosted CI"
           fi
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
