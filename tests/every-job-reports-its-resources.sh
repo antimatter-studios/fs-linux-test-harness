@@ -14,12 +14,13 @@
 # scripts -- both are measured once where the work actually runs.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$REPO"
 
 python3 - <<'PY'
 import glob, pathlib, sys, yaml
 bad=[]
+checked=0
 for path in sorted(glob.glob('.github/workflows/*.yml')):
     doc=yaml.safe_load(pathlib.Path(path).read_text())
     if not isinstance(doc, dict): continue
@@ -31,11 +32,17 @@ for path in sorted(glob.glob('.github/workflows/*.yml')):
         if not any(str(step.get('uses','')).startswith('actions/checkout') for step in steps):
             continue
 
+        checked += 1
         text=' '.join(str(step.get('run','')) + ' ' + str(step.get('name','')) for step in steps)
         if 'job-memory.sh start' not in text:
             bad.append(f'{path} job {name}: no "Sample the memory the job holds" step')
         if 'report-peak-memory.sh' not in text:
             bad.append(f'{path} job {name}: no "Report what the job held" step')
 print('\n'.join(bad))
+# A guard that found no job is a guard that checked nothing: the path it read
+# was not this repository's, and every refusal below went unasked.
+if not checked:
+    print('no job with a checkout was found in .github/workflows/*.yml')
+    sys.exit(1)
 sys.exit(bool(bad))
 PY
