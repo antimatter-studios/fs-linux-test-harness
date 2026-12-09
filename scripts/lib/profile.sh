@@ -5,7 +5,7 @@
 # shellcheck disable=SC2034  # read by vm.sh and common.sh
 flth_profile_load() {
     FLTH_PROFILE_NAME="${FLTH_VM_PROFILE:-$CFG_vm_profile}"
-    FLTH_PROFILE_RELEASE="" FLTH_PROFILE_MODULES="" FLTH_PROFILE_PAYLOAD="" FLTH_PROFILE_ID=""
+    FLTH_PROFILE_RELEASE="" FLTH_PROFILE_MODULES="" FLTH_PROFILE_PAYLOAD="" FLTH_PROFILE_PREPARE="" FLTH_PROFILE_ID=""
     [ -n "$FLTH_PROFILE_NAME" ] || return 0
     case "$FLTH_PROFILE_NAME" in
         *[!a-z0-9-]* | -* | *-)
@@ -18,6 +18,10 @@ flth_profile_load() {
     if [ -z "${FLTH_VM_PROFILE_DIR:-}" ] && [ ! -e "$catalog/$FLTH_PROFILE_NAME.toml" ]; then
         catalog="$FLTH_HARNESS/run-profiles"
     fi
+    # The profile's own directory, for a prepare script that carries a
+    # Dockerfile beside it: the payload is decoded to a temp file, so its
+    # BASH_SOURCE is not the catalog.
+    FLTH_PROFILE_CATALOG="$catalog"
     records="$(ruby "$FLTH_HARNESS/scripts/run-profile.rb" resolve \
         "$catalog/$FLTH_PROFILE_NAME.toml" "$arch")" || return 1
     while IFS="$(printf '\t')" read -r key value; do
@@ -26,6 +30,7 @@ flth_profile_load() {
             release) FLTH_PROFILE_RELEASE="$value" ;;
             modules) FLTH_PROFILE_MODULES="$value" ;;
             payload) FLTH_PROFILE_PAYLOAD="$value" ;;
+            prepare) FLTH_PROFILE_PREPARE="$value" ;;
             fingerprint) FLTH_PROFILE_ID="$value" ;;
         esac
     done <<EOF
@@ -34,6 +39,28 @@ EOF
 }
 
 profile_seal() { ruby "$FLTH_HARNESS/scripts/run-profile.rb" seal "$FLTH_MACHINE_DIR/boot"; }
+
+# THE HOST HALF OF A PROFILE THAT BUILDS ITS ORACLE IN A CONTAINER. It runs
+# here, on the host, before the machine boots, and writes what it built where
+# the guest finds it ($FLTH_SHARE_HOST, mounted at /share). The guest's setup
+# only installs that: no compiler, no headers and no module build there.
+profile_host_prepare() {
+    local script artifact
+    [ -n "${FLTH_PROFILE_PREPARE:-}" ] || return 0
+    script="$(mktemp)" || return 1
+    printf '%s' "$FLTH_PROFILE_PREPARE" | base64 -d > "$script" || { rm -f "$script"; return 1; }
+    artifact="$(FLTH_PROFILE_NAME="$FLTH_PROFILE_NAME" \
+        FLTH_PROFILE_RELEASE="$FLTH_PROFILE_RELEASE" \
+        FLTH_PROFILE_ARCH="$FLTH_PROFILE_ARCH" \
+        FLTH_PROFILE_DIR="$FLTH_PROFILE_CATALOG" \
+        FLTH_SHARE="$FLTH_SHARE_HOST" \
+        bash "$script" </dev/null)" || { rm -f "$script"; return 1; }
+    rm -f "$script"
+    # WHAT THE HOST HALF WROTE, as the last line it printed: the harness names
+    # no filesystem and no artifact, so the profile names both.
+    FLTH_PROFILE_ARTIFACT="$(printf '%s\n' "$artifact" | tail -n 1)"
+    [ -f "$FLTH_PROFILE_ARTIFACT" ] || FLTH_PROFILE_ARTIFACT=""
+}
 
 # Only called under the machine's up lock, with no running suites. An interrupted
 # preparation has no ready record: its disk is rebuilt before another attempt.
@@ -72,6 +99,7 @@ profile_prepare() {
         fi
         return 0
     fi
+    profile_host_prepare || return 1
     echo "[vm] preparing run profile $FLTH_PROFILE_NAME (${FLTH_PROFILE_RELEASE:-box-default})..." >&2
     engine_destroy || return 1
     confirmed_stopped || return 1
@@ -94,13 +122,25 @@ profile_prepare() {
 }
 
 profile_install() {
-    local dir="$FLTH_MACHINE_DIR/boot" release="$FLTH_PROFILE_RELEASE" file target expected
+    local dir="$FLTH_MACHINE_DIR/boot" release="$FLTH_PROFILE_RELEASE" file target expected tar b64=""
+    # THE PROFILE'S PREPARATION BOOT HAS NO SHARE (#222): the tree and the share
+    # are attached only for a run, and the setup here runs before both. So what
+    # the host half wrote travels with the setup, base64, and is unpacked into
+    # the guest's /var/tmp; a run's setup finds it there too.
+    tar="${FLTH_PROFILE_ARTIFACT:-}"
+    if [ -n "$tar" ] && [ -f "$tar" ]; then
+        b64="$(base64 < "$tar" | tr -d '\n')" || return 1
+    fi
     engine_run "set -euo pipefail
 export FLTH_BUILD_JOBS=$CFG_vm_build_jobs
 export CARGO_BUILD_JOBS=$CFG_vm_build_jobs
 export FLTH_TEST_JOBS=$CFG_vm_test_jobs
 export RUST_TEST_THREADS=$CFG_vm_test_jobs
 export TMPDIR=/var/tmp
+tar_b64='$b64'
+if [ -n \"\$tar_b64\" ]; then
+    printf '%s' \"\$tar_b64\" | base64 -d > /var/tmp/flth-profile.tar || exit 1
+fi
 payload='$FLTH_PROFILE_PAYLOAD'
 if [ -n \"\$payload\" ]; then
     tmp=\"\$(mktemp)\"

@@ -46,7 +46,7 @@ begin
       match = /\A([a-z_][a-z0-9_]*)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?\z/.match(line)
       raise "#{where}: expected key = quoted string inside a section" unless match && section
       key, value = match[1], match[2] || match[3]
-      raise "#{where}: unknown key #{key}" unless %w[guest release setup setup_sha256 modules].include?(key)
+      raise "#{where}: unknown key #{key}" unless %w[guest release setup setup_sha256 prepare prepare_sha256 modules].include?(key)
       raise "#{where}: duplicate key #{key}" if sections[section].key?(key)
       raise "#{where}: control character in #{key}" if value.match?(/[\x00-\x1f\x7f]/)
       sections[section][key] = value
@@ -61,24 +61,36 @@ begin
     end
     modules = values.fetch("modules", "").split.sort.uniq
     raise "#{file}: invalid module name" unless modules.all? { |name| name.match?(/\A[a-zA-Z0-9][a-zA-Z0-9_\-]*\z/) }
-    setup = values.fetch("setup", "")
-    checksum = values.fetch("setup_sha256", "")
-    bytes = ""
-    if setup.empty?
-      raise "#{file}: setup_sha256 requires setup" unless checksum.empty?
-    else
-      raise "#{file}: setup must be a relative path inside the profile directory" unless setup.match?(/\A[a-zA-Z0-9_.\/-]+\z/) && !setup.start_with?("/") && !setup.split("/").include?("..")
-      root = File.realpath(File.dirname(file))
-      path = File.realpath(File.join(root, setup))
-      raise "#{file}: setup leaves the profile directory" unless path.start_with?(root + "/")
-      raise "#{file}: setup exceeds 64 KiB" if File.size(path) > 65_536
-      bytes = File.binread(path)
-      raise "#{file}: setup_sha256 must be the preparation script's SHA-256" unless checksum.match?(/\A[0-9a-f]{64}\z/)
-      raise "#{file}: setup_sha256 mismatch for #{setup}" unless Digest::SHA256.hexdigest(bytes) == checksum
+    # SETUP RUNS IN THE GUEST, PREPARE ON THE HOST. A profile that builds
+    # its oracle in a container names both: `prepare` runs before the machine
+    # boots and writes what it made where the guest finds it, `setup` installs
+    # it there and prepares the guest.
+    payloads = {}
+    %w[setup prepare].each do |kind|
+      script = values.fetch(kind, "")
+      checksum = values.fetch("#{kind}_sha256", "")
+      bytes = ""
+      if script.empty?
+        raise "#{file}: #{kind}_sha256 requires #{kind}" unless checksum.empty?
+      else
+        raise "#{file}: #{kind} must be a relative path inside the profile directory" unless script.match?(/\A[a-zA-Z0-9_.\/-]+\z/) && !script.start_with?("/") && !script.split("/").include?("..")
+        root = File.realpath(File.dirname(file))
+        path = File.realpath(File.join(root, script))
+        raise "#{file}: #{kind} leaves the profile directory" unless path.start_with?(root + "/")
+        raise "#{file}: #{kind} exceeds 64 KiB" if File.size(path) > 65_536
+        bytes = File.binread(path)
+        raise "#{file}: #{kind}_sha256 must be the script's SHA-256" unless checksum.match?(/\A[0-9a-f]{64}\z/)
+        raise "#{file}: #{kind}_sha256 mismatch for #{script}" unless Digest::SHA256.hexdigest(bytes) == checksum
+      end
+      payloads[kind] = bytes
     end
-    fingerprint = Digest::SHA256.hexdigest(JSON.generate(["run-profile-v1", arch, guest, release, modules, Digest::SHA256.hexdigest(bytes)]))
+    fingerprint = Digest::SHA256.hexdigest(JSON.generate(["run-profile-v1", arch, guest, release, modules,
+                                                         Digest::SHA256.hexdigest(payloads["setup"]),
+                                                         Digest::SHA256.hexdigest(payloads["prepare"])]))
     {"guest" => guest, "release" => release, "modules" => modules.join(" "),
-     "payload" => Base64.strict_encode64(bytes), "fingerprint" => fingerprint}.each do |key, value|
+     "payload" => Base64.strict_encode64(payloads["setup"]),
+     "prepare" => Base64.strict_encode64(payloads["prepare"]),
+     "fingerprint" => fingerprint}.each do |key, value|
       puts "#{key}\t#{value}"
     end
   else

@@ -8,13 +8,21 @@ module ExecCost
   # session and the shell it starts, runs on an emulated CPU: an aarch64 guest
   # on an Apple Silicon host, 2026-11-26, took 701.6ms exec versus 1321.7ms
   # forced fresh. The reuse ratio below is what proves the connection is shared.
+  #
+  # LINUX IS 500MS, as macOS is (#368, 2026-12-10). The 250ms it used to
+  # hold was measured on an idle runner; the merge queue's gate runner runs
+  # several jobs at once, and the same call measured 276.2ms there while a
+  # forced fresh SSH took 857.4ms -- a reuse ratio of 0.32 against 0.8, so the
+  # connection was shared and the path was not slower. A budget below a loaded
+  # runner's scheduling cost fails the queue for the machine's load, not for
+  # the exec path.
   TCG_BUDGET_MS = 1000
   REUSE_RATIO = 0.8
 
   def self.budget_ms(platform = RUBY_PLATFORM, accelerator = ENV.fetch('FLTH_ACCELERATOR', ''))
     return TCG_BUDGET_MS if accelerator == 'tcg'
 
-    platform.include?('darwin') ? 500 : 250
+    platform.include?('darwin') ? 500 : 500
   end
 
   def self.reused?(normal_ms, fresh_ms)
