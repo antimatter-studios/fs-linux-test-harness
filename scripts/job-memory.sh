@@ -110,14 +110,14 @@ report)
     peak="$(cat "$dir/memory.peak" 2>/dev/null || echo unknown)"
     oom_kills="$(awk '$1 == "oom_kill" { print $2 }' "$dir/memory.events" 2>/dev/null)"
     at_max="$(awk '$1 == "max" { print $2 }' "$dir/memory.events" 2>/dev/null)"
-    case "$max" in max | '') shown_max="none" ;; *) shown_max="$(($max / 1048576)) MiB" ;; esac
+    case "$max" in max | '') shown_max="none" ;; *) shown_max="$((max / 1048576)) MiB" ;; esac
     if [ -z "$limit_mib" ]; then
         case "$max" in
         max | '') limit_mib="" ;;
-        *) limit_mib="$(($max / 1048576))" ;;
+        *) limit_mib="$((max / 1048576))" ;;
         esac
     fi
-    case "$peak" in '' | *[!0-9]*) shown_peak="unknown" ;; *) shown_peak="$(($peak / 1048576)) MiB" ;; esac
+    case "$peak" in '' | *[!0-9]*) shown_peak="unknown" ;; *) shown_peak="$((peak / 1048576)) MiB" ;; esac
     held_line="memory: cgroup limit $shown_max; held at most $(mib "$total") MiB (anon $(mib "$anon"), shmem $(mib "$shmem"), kernel $(mib "$kernel")), sampled every ${interval} s"
     peak_line="memory: cgroup peak $shown_peak including reclaimable page cache; ${oom_kills:-0} OOM kills, ${at_max:-0} times at the limit"
     echo "$held_line"
