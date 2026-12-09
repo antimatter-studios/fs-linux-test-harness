@@ -96,11 +96,11 @@ jobs:
     runs-on: ${{ needs.debian-13-boot-gate.outputs.runner }}
     timeout-minutes: 40
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - uses: ./.github/actions/install-virtiofsd
       - name: KVM, QEMU and Vagrant
         run: scripts/ci-setup-linux.sh
@@ -185,11 +185,11 @@ jobs:
     runs-on: ${{ needs.virtiofs-hotplug-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - uses: ./.github/actions/install-virtiofsd
       - name: Tools
         run: |

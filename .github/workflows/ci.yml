@@ -86,13 +86,13 @@ jobs:
     outputs:
       code: ${{ steps.c.outputs.code }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/install-chore
         with:
           version: ${{ env.CHORE_VERSION }}
@@ -156,11 +156,11 @@ jobs:
     runs-on: ${{ needs.unit-linux-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       # Our runner's image carries less than GitHub's: the suite's own tools.
       - name: VM-free tools for our runner
         if: runner.environment == 'self-hosted'
@@ -204,11 +204,11 @@ jobs:
     runs-on: ${{ needs.unit-macos-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: macOS VM-free tools
         run: |
           brew install shellcheck coreutils bash jq
@@ -296,11 +296,11 @@ jobs:
       # tests check the default.
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
         with:
           version: ${{ env.CHORE_VERSION }}
@@ -382,11 +382,11 @@ jobs:
       FLTH_GUEST_MEM: "1536"
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - uses: ./.github/actions/install-chore
         with:
           version: ${{ env.CHORE_VERSION }}
@@ -458,11 +458,11 @@ jobs:
       FLTH_VM_GUEST: debian-12
       FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       # Our runner's image carries less than GitHub's: what the runner setup
       # and the harness call.
       - name: Host tools for our runner
@@ -580,13 +580,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       # scripts/release.sh calls gh and jq, which our runner's image may lack.
       - name: gh and jq for our runner
         if: runner.environment == 'self-hosted'

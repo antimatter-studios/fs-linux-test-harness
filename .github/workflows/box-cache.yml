@@ -48,11 +48,11 @@ jobs:
     env:
       FLTH_VM_GUEST: ${{ matrix.guest }}
     steps:
+      - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       # ci-setup-linux.sh's host check needs upstream's virtiofsd (#274).
       - uses: ./.github/actions/install-virtiofsd
       # The same script every consumer's CI runs: Vagrant pinned, and the key

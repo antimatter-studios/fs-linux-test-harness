@@ -43,13 +43,13 @@ jobs:
       digest: ${{ steps.key.outputs.digest }}
       manifest_sha256: ${{ steps.build.outputs.manifest_sha256 }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Install what the key check calls on our runner
         if: runner.environment == 'self-hosted'
         run: |
@@ -113,13 +113,13 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - name: Install inspection and registry tools
         run: |
           sudo apt-get update -qq
