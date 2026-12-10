@@ -17,32 +17,45 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$REPO"
 
-python3 - <<'PY'
-import glob, pathlib, sys, yaml
-bad=[]
-checked=0
-for path in sorted(glob.glob('.github/workflows/*.yml')):
-    doc=yaml.safe_load(pathlib.Path(path).read_text())
-    if not isinstance(doc, dict): continue
-    for name, job in (doc.get('jobs') or {}).items():
-        if 'uses' in job:
-            continue
-        steps=job.get('steps') or []
-        # The scripts come from the checkout: without one there is nothing to run.
-        if not any(str(step.get('uses','')).startswith('actions/checkout') for step in steps):
-            continue
+ruby - <<'RB'
+# ruby, not python3: this repository already requires ruby (`ruby -c
+# vagrant/Vagrantfile` in tests/run.sh), and the macOS runner's python3 has
+# no yaml module -- `unit (VM-free, macOS arm64)` failed on exactly that in
+# run 48444866098.
+require 'yaml'
 
-        checked += 1
-        text=' '.join(str(step.get('run','')) + ' ' + str(step.get('name','')) for step in steps)
-        if 'job-memory.sh start' not in text:
-            bad.append(f'{path} job {name}: no "Sample the memory the job holds" step')
-        if 'report-peak-memory.sh' not in text:
-            bad.append(f'{path} job {name}: no "Report what the job held" step')
-print('\n'.join(bad))
+bad = []
+checked = 0
+Dir.glob('.github/workflows/*.yml').sort.each do |path|
+  doc = begin
+    YAML.safe_load(File.read(path), aliases: true)
+  rescue Psych::Exception, ArgumentError
+    nil
+  end
+  next unless doc.is_a?(Hash)
+
+  (doc['jobs'] || {}).each do |name, job|
+    next unless job.is_a?(Hash)
+    # A job that calls another workflow has no steps of its own.
+    next if job.key?('uses')
+
+    steps = job['steps'] || []
+    # The scripts come from the checkout: without one there is nothing to run.
+    next unless steps.any? { |step| step.is_a?(Hash) && step['uses'].to_s.start_with?('actions/checkout') }
+
+    checked += 1
+    text = steps.map { |step| "#{step['run']} #{step['name']}" }.join(' ')
+    bad << "#{path} job #{name}: no \"Sample the memory the job holds\" step" unless text.include?('job-memory.sh start')
+    bad << "#{path} job #{name}: no \"Report what the job held\" step" unless text.include?('report-peak-memory.sh')
+  end
+end
+
+puts bad
 # A guard that found no job is a guard that checked nothing: the path it read
-# was not this repository's, and every refusal below went unasked.
-if not checked:
-    print('no job with a checkout was found in .github/workflows/*.yml')
-    sys.exit(1)
-sys.exit(bool(bad))
-PY
+# was not this repository's, and every refusal above went unasked.
+if checked.zero?
+  puts 'no job with a checkout was found in .github/workflows/*.yml'
+  exit 1
+end
+exit(bad.empty? ? 0 : 1)
+RB
