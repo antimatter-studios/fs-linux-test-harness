@@ -113,8 +113,10 @@ files.each do |wf|
       legs = job.dig("strategy", "matrix", "include") || []
       check legs.select { |leg| leg["hosted"] }.map { |leg| leg["suite"] } == ["zfs-hosted"],
             "#{wf}: only the hosted ZFS smoke leg overrides the gate"
-      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted],
-            "#{wf}: the ZFS profile runs on both KVM paths"
+      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted zfs-qemu],
+            "#{wf}: the ZFS profile runs on both KVM paths, and on the QEMU engine"
+      check legs.select { |leg| leg["engine"] == "qemu" }.map { |leg| leg["suite"] } == ["zfs-qemu"],
+            "#{wf}: the QEMU engine is proven by the zfs-qemu leg"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end
