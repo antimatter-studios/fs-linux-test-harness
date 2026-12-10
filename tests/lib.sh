@@ -332,7 +332,16 @@ run_suites() {
         while [ "$shown" -lt "$next" ] && [ "${done_[shown]}" = 1 ]; do
             printf '\n== %s\n' "${files[shown]}"
             cat "$dir/$shown.log"
-            [ "$(cat "$dir/$shown.rc" 2>/dev/null)" = 0 ] || failed=1
+            rc="$(cat "$dir/$shown.rc" 2>/dev/null)"
+            if [ "$rc" != 0 ]; then
+                # A FAILING SUITE IS NAMED. Its own log ends in whatever it
+                # printed, and a suite that prints nothing -- or one killed
+                # before its verdict -- left no trace of which file took the
+                # run down: macOS's unit job failed with `check: FAILED` and
+                # not one word about which of the 107 suites it was.
+                printf '\nFAILED %s (exit %s)\n' "${files[shown]}" "${rc:-no status}"
+                failed=1
+            fi
             shown=$((shown + 1))
         done
         [ "$shown" -ge "$n" ] || command -p sleep 0.2
