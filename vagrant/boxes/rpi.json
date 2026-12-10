@@ -1,0 +1,5 @@
+{
+  "name": "christhomas/vagrant-rpi-bookworm-arm64",
+  "url": "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box",
+  "sha256": "e2d8c166b44a119544032ff6891a42b4b2105dc52796daf39ab387ae24cbe896"
+}
