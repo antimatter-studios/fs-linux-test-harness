@@ -97,6 +97,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: ./.github/actions/install-virtiofsd
       - name: KVM, QEMU and Vagrant
         run: scripts/ci-setup-linux.sh
@@ -162,6 +166,11 @@ jobs:
   #   and a second tree attached into the freed slot, read and detached the same way.
   # What the guest makes of ownership, xattrs, loop devices, O_DIRECT and mmap is
   # printed for the README, and does not decide the job.
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
   virtiofs-hotplug-gate:
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -177,6 +186,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: ./.github/actions/install-virtiofsd
       - name: Tools
         run: |
@@ -330,3 +343,8 @@ jobs:
         run: |
           source scripts/lib/host-memory-peak.sh
           flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
