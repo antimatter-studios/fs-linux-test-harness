@@ -1,15 +1,13 @@
 [profile]
 guest = "debian-13"
 modules = "zfs"
+prepare = "build-zfs.sh"
+prepare_sha256 = "e4a12e8279b1e8064c4b3f7d702a17f90f97d87a294f6211d59b9f5b7c331893"
 setup = "prepare-zfs.sh"
-setup_sha256 = "7916788e1473bbef149cd7565944d88069422f7b2dc40627bbc2db8309648265"
+setup_sha256 = "d6c78b0a20211dc50be5ae922cadd532e6d6aad4ad1b556c8d1c56782cefa81f"
 
 [x86_64]
 release = "6.12.107+deb13-amd64"
-prepare = "build-zfs.sh"
-prepare_sha256 = "a0ec992c47cc5c42b45b9e26c83bdf3882a2c5b1ff14da36f417d4c5aaae6005"
 
 [aarch64]
 release = "6.12.107+deb13-arm64"
-setup = "prepare-zfs-arm64.sh"
-setup_sha256 = "ca03271a0fc520a0c5dcedac1599a75548c968385bc7dd6e2f82437993955b80"

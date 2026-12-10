@@ -41,11 +41,25 @@ if [ -f "$tar" ]; then
     exit 0
 fi
 
+# THE CONTAINER'S ARCHITECTURE IS THE GUEST'S. A module names its kernel, and
+# the kernel's headers are the host architecture's: an arm64 container builds
+# the module for the arm64 guest. On an arm64 host that is native; an x86_64
+# host needs Docker's binfmt for it (docker run --privileged --rm
+# tonistiigi/binfmt --install arm64).
+arch="${FLTH_PROFILE_ARCH:-$(uname -m)}"
+case "$arch" in
+    x86_64) platform=linux/amd64 ;;
+    aarch64) platform=linux/arm64 ;;
+    *)
+        echo "build-zfs.sh: no container for the $arch guest" >&2
+        exit 1 ;;
+esac
 mkdir -p "$share"
 # A docker tag cannot carry `+`; the tar and the package keep the exact release.
 image="zfs-modules:$(printf '%s' "$release" | sed 's/[^a-zA-Z0-9_.-]/-/g')"
 echo "build-zfs: building the pinned zfs module for $release in a container" >&2
-docker build --build-arg "release=$release" --build-arg "zfs=$zfs_version" \
+docker build --platform "$platform" \
+    --build-arg "release=$release" --build-arg "zfs=$zfs_version" \
     -t "$image" -f "$dir/Dockerfile.zfs" "$dir"
 
 # ONLY /out, NOT THE BUILD IMAGE. An export of the build image is 732 MB -- the
