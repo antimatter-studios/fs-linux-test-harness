@@ -19,6 +19,7 @@ fi
 report="${RUNNER_TEMP:?GitHub Actions must provide RUNNER_TEMP}/zfs-vm-disk-report.txt"
 work=
 pid=
+host_artifact=
 exec 3> >(tee "$report")
 report_pid=$!
 cleanup() {
@@ -278,9 +279,34 @@ await_poweroff() {
     pid=
 }
 
+# THE PROFILE'S HOST HALF, exactly as scripts/lib/profile.sh's
+# profile_host_prepare runs it for a run: the module is built here, on the
+# host, and the guest's half only installs it. Without this the guest booted,
+# found no /share/zfs-<release>.tar and failed (#374).
+host_prepare() {
+    local artifact bytes
+    [ -n "${prepare:-}" ] || return 0
+    artifact="$(FLTH_PROFILE_RELEASE="$release" FLTH_PROFILE_ARCH="$kernel_arch" \
+        FLTH_PROFILE_DIR="$profile_dir" FLTH_SHARE="$work/share" \
+        bash "$prepare" </dev/null | tail -n 1)" ||
+        fail "the profile's host half failed: $prepare"
+    [ -f "$artifact" ] || fail "the profile's host half left no artifact: '$artifact'"
+    bytes="$(stat -c %s "$artifact")" || fail "could not size $artifact"
+    printf 'host_prepare artifact=%s bytes=%s\n' "$artifact" "$bytes" >&3
+    host_artifact="$artifact"
+}
+
 prepare() {
     guest bash -s < vagrant/guest/disk-tmp.sh
     guest bash -s < vagrant/guest/apt-ready.sh
+    # The guest installs the tar at /share, which the trial's own share
+    # directory is not: this machine has no virtiofs device, so the artifact
+    # crosses the same SSH channel the recipe does.
+    if [ -n "${host_artifact:-}" ]; then
+        guest mkdir -p /share
+        # shellcheck disable=SC2094  # the file is read here, written there
+        guest tee "/share/$(basename "$host_artifact")" >/dev/null < "$host_artifact"
+    fi
     guest env FLTH_GUEST=1 "FLTH_KERNEL_ARCH=$kernel_arch" "FLTH_KERNEL_RELEASE=$release" \
         TMPDIR=/var/tmp bash -s < "$setup"
 }
@@ -456,6 +482,8 @@ seal_and_poweroff() {
 }
 
 phase=build
+# The host half builds before any machine boots, so a failed build costs no boot.
+host_prepare
 truncate -s 10G "$work/zfs.raw"
 prep_start=$SECONDS
 prep_before="$(host_written)"

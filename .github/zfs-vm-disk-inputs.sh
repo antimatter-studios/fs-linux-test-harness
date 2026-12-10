@@ -8,6 +8,12 @@ disk_inputs() {
         arm64) kernel_arch=aarch64; setup=run-profiles/prepare-zfs.sh ;;
         *) echo "Unsupported disk architecture: $disk_arch" >&2; return 2 ;;
     esac
+    # THE PROFILE HAS TWO HALVES: `prepare` builds the module on the host and
+    # `setup` installs it in the guest (run-profiles/zfs.toml). The trial runs
+    # both, so both are resolved here; a trial that ran only the guest's half
+    # booted a guest that found no /share/zfs-<release>.tar (#374).
+    prepare=run-profiles/build-zfs.sh
+    profile_dir=run-profiles
     box_version="$(sed -n 's/.*"debian-13" => \["cloud-image\/debian-13", "\([^"]*\)"\].*/\1/p' vagrant/Vagrantfile)" || return
     [ -n "$box_version" ] || return 1
     local provider profile
