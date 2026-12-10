@@ -94,8 +94,8 @@ check "use names the layer" '[ "$(layer use "$root" "$k" "$tmp/box.img")" = "$ro
 check "a built layer is not built again" 'build && [ ! -s "$tmp/steps" ]'
 
 # Using: anything wrong and the layer is skipped.
-cp -r "$root/$k" "$tmp/good"
-restore() { chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; cp -r "$tmp/good" "$root/$k"; }
+cp -R "$root/$k" "$tmp/good"
+restore() { chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; cp -R "$tmp/good" "$root/$k"; }
 skipped() {
     ! layer use "$root" "$k" "${1:-$tmp/box.img}" >"$tmp/out" 2>"$tmp/err" && [ ! -s "$tmp/out" ] && grep -q "$2" "$tmp/err"
 }

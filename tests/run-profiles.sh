@@ -106,6 +106,17 @@ setup_sha256 = "0000000000000000000000000000000000000000000000000000000000000000
 reject '[profile]
 release = "6.12"
 setup = "prepare.sh"' 'setup_sha256 must' 'an unpinned preparation script'
+
+reject '[profile]
+release = "6.12"
+prepare = "../prepare.sh"' 'relative path inside' 'a host preparation path leaving its catalog'
+reject '[profile]
+release = "6.12"
+prepare = "prepare.sh"
+prepare_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' 'prepare_sha256 mismatch' 'a changed host preparation script'
+reject '[profile]
+release = "6.12"
+prepare = "prepare.sh"' 'prepare_sha256 must' 'an unpinned host preparation script'
 case "$(uname -m)" in arm64 | aarch64) other_arch=x86_64 ;; *) other_arch=aarch64 ;; esac
 reject "[profile]
 [$other_arch]

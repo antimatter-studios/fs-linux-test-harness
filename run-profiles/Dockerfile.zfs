@@ -1,0 +1,57 @@
+# The pinned ZFS module for the guest's kernel, built once in a container
+# instead of in the guest.
+#
+# The guest is Debian 13 and so is this build, so the module it makes runs
+# there unchanged. What it removes from the guest: dkms, the kernel headers and
+# the module build itself. The module names its kernel exactly, so a release the
+# profile does not name is refused here rather than loaded into the wrong kernel.
+
+ARG release=6.12.107+deb13-amd64
+ARG zfs=2.3.9-0+deb13u1
+
+FROM debian:trixie AS build
+ENV DEBIAN_FRONTEND=noninteractive
+ARG release
+ARG zfs
+# ca-certificates from the image's own sources, before the snapshot replaces
+# them: the snapshot is served over HTTPS and the base image has no trust store.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        ca-certificates >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+# THE SNAPSHOT IS THE ONLY SOURCE, as in the guest: a suite's current archive
+# answers a version the guest's disk was not built from, and the image would
+# build a module against headers the guest does not run.
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
+    && printf '%s\n' \
+        'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260915T000000Z/ trixie main contrib' \
+        > /etc/apt/sources.list.d/flth-snapshot.list
+# The libc pair the snapshot carries, by name: the image's own libc is newer
+# than the snapshot's libc6-dev, and dkms needs both to build.
+RUN set -eu; \
+    apt-get update -qq; \
+    dev="$(apt-cache policy libc6-dev | sed -n 's/^  Candidate: //p')"; \
+    [ -n "$dev" ] || { echo "no libc6-dev in the snapshot" >&2; exit 1; }; \
+    apt-get install -y -qq --allow-downgrades --no-install-recommends \
+        dpkg-dev gcc make "libc6=$dev" "libc6-dev=$dev" \
+        "linux-headers-$release" "zfs-dkms=$zfs" >/dev/null
+# A container has no initramfs to update and no boot to configure; DKMS builds
+# the module here and nothing else. --force: the package's own postinst may
+# already have tried for the container's running kernel.
+RUN dkms autoinstall -k "$release"
+# The guest installs this package, whose `Provides: zfs-modules` satisfies
+# zfsutils-linux without zfs-dkms. Its module is the one this build made, for
+# the guest's kernel and no other.
+RUN set -eu; \
+    root=/pkg/zfs-modules; \
+    rm -rf "$root"; \
+    mkdir -p "$root/DEBIAN" "$root/lib/modules/$release/updates/dkms"; \
+    for module in "/lib/modules/$release/updates/dkms/"*.ko*; do \
+        cp "$module" "$root/lib/modules/$release/updates/dkms/"; \
+    done; \
+    printf 'Package: zfs-modules-%s\nVersion: %s\nArchitecture: %s\nProvides: zfs-modules\nMaintainer: nobody\nDescription: The pinned ZFS module for the guest kernel\n' \
+        "$release" "$zfs" "$(dpkg --print-architecture)" > "$root/DEBIAN/control"; \
+    mkdir -p /out/var/lib/zfs-modules; \
+    dpkg-deb --build "$root" "/out/var/lib/zfs-modules/zfs-modules-$release.deb"
+RUN dpkg-deb --info /out/var/lib/zfs-modules/zfs-modules-*.deb >/dev/null \
+    && test -s /out/var/lib/zfs-modules/zfs-modules-*.deb
+LABEL zfs.version="${zfs}"

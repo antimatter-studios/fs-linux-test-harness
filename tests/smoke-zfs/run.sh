@@ -42,9 +42,14 @@ cp "$repo/tests/smoke-zfs/guest.sh" "$consumer/guest.sh"
     printf "%s\n" "$versions"
     userland="$(printf "%s\n" "$versions" | sed -n "s/^zfs-\([0-9].*\)$/\1/p")"
     module="$(printf "%s\n" "$versions" | sed -n "s/^zfs-kmod-//p")"
-    for package in zfs-dkms zfsutils-linux; do
-        test "$(dpkg-query -W -f="\${Version}" "$package")" = 2.3.9-0+deb13u1
-    done
+    # THE MODULE ARRIVES AS A PACKAGE, NOT zfs-dkms: the profile builds it in a
+    # container on the host and the guest installs zfs-modules-<release>, which
+    # Provides: zfs-modules. The arm64 profile still builds with zfs-dkms, so
+    # either package is accepted, at the same pinned version.
+    test "$(dpkg-query -W -f="\${Version}" zfsutils-linux)" = 2.3.9-0+deb13u1
+    module_package="$(dpkg-query -W -f="\${Package} \${Version}\n" "zfs-modules-*" 2>/dev/null || true)"
+    [ -n "$module_package" ] || module_package="$(dpkg-query -W -f="\${Package} \${Version}" zfs-dkms)"
+    test "${module_package##* }" = 2.3.9-0+deb13u1
     test "${module%%-*}" = 2.3.9
     test "${userland%%-*}" = 2.3.9
     bash /repo/guest.sh /var/lib
