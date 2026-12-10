@@ -3,10 +3,16 @@
 # build-zfs.sh made for this kernel, and the tools that read it.
 set -euo pipefail
 
-if [ "${FLTH_GUEST:-}" != 1 ] || [ "${FLTH_KERNEL_ARCH:-}" != x86_64 ]; then
-    echo 'The ZFS profile requires a Debian 13 x86_64 harness guest.' >&2
+if [ "${FLTH_GUEST:-}" != 1 ]; then
+    echo 'The ZFS profile requires a Debian 13 harness guest.' >&2
     exit 1
 fi
+# EITHER ARCHITECTURE: the host half built the module for this kernel, and
+# what the guest installs is the same package on both.
+case "${FLTH_KERNEL_ARCH:-}" in
+    x86_64 | aarch64) ;;
+    *) echo 'The ZFS profile requires a Debian 13 x86_64 or arm64 harness guest.' >&2; exit 1 ;;
+esac
 
 export DEBIAN_FRONTEND=noninteractive
 kernel_version=6.12.107-1
