@@ -28,11 +28,11 @@ order() {
     [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]
 }
 
-runs_host_half() { grep -q '^host_prepare$' "$1"; }
-# verdict <command...>: yes or no, so a refusal reads as one either way.
-verdict() { if "$@"; then echo yes; else echo no; fi; }
-host_half_first() { order "$1" '^host_prepare$' 'measure current\.boot boot'; }
-share_first() { order "$1" 'guest tee "/share/' 'bash -s < "\$setup"'; }
+# Each answer is yes or no, so a refusal reads as one either way.
+runs_host_half() { if grep -q '^host_prepare$' "$1"; then echo yes; else echo no; fi; }
+host_half_first() { if order "$1" '^host_prepare$' 'measure current\.boot boot'; then echo yes; else echo no; fi; }
+share_first() { if order "$1" 'guest tee "/share/' 'bash -s < "\$setup"'; then echo yes; else echo no; fi; }
+named() { inputs_for "$1" "$2" | sed -n "${3}p"; }
 
 trial="$REPO/.github/zfs-vm-disk-trial.sh"
 inputs="$REPO/.github/zfs-vm-disk-inputs.sh"
@@ -63,21 +63,21 @@ toml="$(sed -n 's/^prepare = "\(.*\)"$/prepare \1/p;s/^setup = "\(.*\)"$/setup \
 check_contains "$toml" 'prepare build-zfs.sh' 'the profile names the host half'
 check_contains "$toml" 'setup prepare-zfs.sh' 'the profile names the guest half'
 
-check_eq "$(verdict runs_host_half "$trial")" yes 'the trial runs the profile host half'
-check_eq "$(verdict host_half_first "$trial")" yes 'and it runs before the build boot'
-check_eq "$(verdict share_first "$trial")" yes 'the artifact reaches /share before the recipe runs'
+check_eq "$(runs_host_half "$trial")" yes 'the trial runs the profile host half'
+check_eq "$(host_half_first "$trial")" yes 'and it runs before the build boot'
+check_eq "$(share_first "$trial")" yes 'the artifact reaches /share before the recipe runs'
 
 # The refusals, against copies of what main had: a trial without the host
 # half, a trial that never puts the artifact in the guest, and inputs that
 # name no host half at all.
 sed '/^host_prepare$/d' "$trial" > "$SANDBOX/trial-no-host-half.sh"
-check_eq "$(verdict runs_host_half "$SANDBOX/trial-no-host-half.sh")" no 'a trial with no host half is refused'
-check_eq "$(verdict host_half_first "$SANDBOX/trial-no-host-half.sh")" no 'a host half after the boot is refused'
+check_eq "$(runs_host_half "$SANDBOX/trial-no-host-half.sh")" no 'a trial with no host half is refused'
+check_eq "$(host_half_first "$SANDBOX/trial-no-host-half.sh")" no 'a host half after the boot is refused'
 
 sed '/guest tee "\/share/d' "$trial" > "$SANDBOX/trial-no-share.sh"
-check_eq "$(verdict share_first "$SANDBOX/trial-no-share.sh")" no 'an artifact that never reaches the guest is refused'
+check_eq "$(share_first "$SANDBOX/trial-no-share.sh")" no 'an artifact that never reaches the guest is refused'
 
 sed '/^    prepare=/d' "$inputs" > "$SANDBOX/inputs-no-prepare.sh"
-check_eq "$(verdict inputs_for "$SANDBOX/inputs-no-prepare.sh" amd64)" no 'inputs with no host half are refused'
+check_eq "$(named "$SANDBOX/inputs-no-prepare.sh" amd64 3)" "" 'inputs with no host half are refused'
 
 finish zfs-trial-host-half
