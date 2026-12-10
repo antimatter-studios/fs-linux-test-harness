@@ -5,7 +5,7 @@ disk_inputs() {
     disk_arch="${DISK_ARCH:-amd64}"
     case "$disk_arch" in
         amd64) kernel_arch=x86_64; setup=run-profiles/prepare-zfs.sh ;;
-        arm64) kernel_arch=aarch64; setup=run-profiles/prepare-zfs-arm64.sh ;;
+        arm64) kernel_arch=aarch64; setup=run-profiles/prepare-zfs.sh ;;
         *) echo "Unsupported disk architecture: $disk_arch" >&2; return 2 ;;
     esac
     box_version="$(sed -n 's/.*"debian-13" => \["cloud-image\/debian-13", "\([^"]*\)"\].*/\1/p' vagrant/Vagrantfile)" || return
