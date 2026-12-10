@@ -23,6 +23,15 @@ check_contains "$output" 'read unknown; wrote unknown' 'no cgroup read leaves th
 check_contains "$output" 'workspace ' 'the workspace is still reported'
 check_contains "$(cat "$SANDBOX/summary")" 'cgroup peak memory unknown' 'the block reaches the step summary'
 
+# A host whose du refuses to measure the tree: macOS's du has no -b, and it
+# answers 64, which pipefail turned into the step's status.
+mkdir -p "$SANDBOX/bin"
+printf '#!/bin/sh\necho "du: illegal option" >&2\nexit 64\n' > "$SANDBOX/bin/du"
+chmod +x "$SANDBOX/bin/du"
+output="$(PATH="$SANDBOX/bin:$PATH" report "$SANDBOX/noproc")"; rc=$?
+check_eq "$rc" 0 'a du that cannot measure reports and passes'
+check_contains "$output" 'workspace unknown bytes' 'an unmeasurable workspace is unknown'
+
 # The runner pod: its own cgroup, read from the proc tree it was given.
 printf '0::/runner/job\n' > "$SANDBOX/proc-cgroup"
 printf '1 2 0:1 / %s/cgroup2 rw - cgroup2 cgroup2 rw\n' "$SANDBOX" > "$SANDBOX/proc-mountinfo"

@@ -14,6 +14,12 @@
 # /proc/self/cgroup` failed job 148611817829's report step (macos-host, run
 # 48427642008) and would fail every macOS job this workflow gains.
 #
+# A TREE THAT CANNOT BE MEASURED IS UNKNOWN TOO: macOS's `du` has no `-b`
+# and answers `du: illegal option -- b` with 64, which `pipefail` made this
+# step's status -- run 48433496309's `unit (VM-free, macOS arm64)` failed
+# every check for it. `du -sk`, the 1 KiB blocks every `du` has, is the size
+# in blocks on disk; where even that fails the workspace is unknown.
+#
 # JOB_REPORT_PROC names the proc tree the cgroup is read from; the tests
 # point it at a fake one, as JOB_MEMORY_CGROUP does for the sampler.
 set -euo pipefail
@@ -70,7 +76,12 @@ fi
 # shows in and a job that read nothing does not.
 held=
 if [[ -n "${GITHUB_WORKSPACE:-}" && -d "$GITHUB_WORKSPACE" ]]; then
-    held="$(du -sb "$GITHUB_WORKSPACE" 2>/dev/null | cut -f1)"
+    held="$(du -sk "$GITHUB_WORKSPACE" 2>/dev/null | cut -f1)" || held=
+    if [[ "$held" =~ ^[0-9]+$ ]]; then
+        held=$((held * 1024))
+    else
+        held=
+    fi
 fi
 
 printf '%s: cgroup peak memory %s; read %s; wrote %s; workspace %s bytes\n' \
