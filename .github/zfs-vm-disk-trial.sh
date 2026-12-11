@@ -396,7 +396,9 @@ rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys* /home/*/.ssh/authorized_ke
 rm -f /root/.*_history /home/*/.*_history
 rm -rf /var/log/journal/* /var/lib/cloud
 find /var/log -type f -exec truncate -s 0 {} +
-find /var/lib/dkms -type d -name log -prune -exec rm -rf {} +
+# A guest without DKMS has no /var/lib/dkms: since #368 the module is a
+# package, so `find` on the absent directory exits 1 and took the seal with it.
+[ ! -d /var/lib/dkms ] || find /var/lib/dkms -type d -name log -prune -exec rm -rf {} +
 swapoff -a
 rm -f /swap /swapfile /swapfile.[0-9]* /swap.img /var/swapfile /var/swap.img
 rm -rf /var/crash/* /var/lib/systemd/coredump/* /var/lib/apport/coredump/*
