@@ -57,7 +57,7 @@ smoke="$(awk '/^  smoke-x86_64:/ { on = 1; print; next } on && /^  [a-z]/ { on =
 smoke_uses() { if grep -qF -- "$1" <<<"$smoke"; then ok "$2"; else bad "$2 (no '$1' in smoke-x86_64)"; fi; }
 smoke_uses "uses: actions/cache/restore@v4" "the smoke jobs restore the box cache"
 check_eq "$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0])["jobs"]["smoke-x86_64"]["steps"].find { |s| s["name"] == "Restore the Vagrant box" }["if"]' "$ci")" \
-    '!matrix.zfs' "the ZFS legs, which boot the published disk, do not restore a box"
+    "!matrix.zfs && matrix.engine != 'qemu'" "the ZFS and qemu legs, which boot a published disk, do not restore a box"
 if grep -qF "uses: actions/cache@v4" <<<"$smoke"; then
     bad "the smoke jobs save a box cache under their own ref (actions/cache@v4 in smoke-x86_64)"
 else
