@@ -635,10 +635,13 @@ def export_metadata(destination, release):
     if (
         len(packages) <= 200
         or f"linux-image-{release}" not in packages
-        or f"linux-headers-{release}" not in packages
+        # THE MODULE IS A PACKAGE, NOT zfs-dkms, and the guest installs no
+        # headers: the host's container built the module for this kernel
+        # (run-profiles/build-zfs.sh, #368/#370).
+        or f"zfs-modules-{release}" not in packages
         or any(
             packages.get(name, (None, None))[1] != "2.3.9-0+deb13u1"
-            for name in ("zfs-dkms", "zfsutils-linux")
+            for name in (f"zfs-modules-{release}", "zfsutils-linux")
         )
     ):
         sys.exit("inspect: package list is missing the expected kernel or ZFS packages")
@@ -651,7 +654,7 @@ def export_metadata(destination, release):
     for filename, path, marker in (
         (
             "LICENSE.openzfs.txt",
-            "/usr/share/doc/zfs-dkms/copyright",
+            "/usr/share/doc/zfsutils-linux/copyright",
             rb"COMMON DEVELOPMENT AND DISTRIBUTION LICENSE|CDDL",
         ),
         (
