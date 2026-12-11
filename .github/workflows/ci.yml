@@ -464,7 +464,11 @@ jobs:
       # could not boot: the x86_64 kernel ran out of memory unpacking its
       # initramfs, and the arm64 GRUB could not load the kernel. 2176 MiB in
       # all (768 + 1024 + 384 of QEMU overhead), inside the CI budget of 3072.
-      FLTH_VM_MEM: "1024"
+      # THE TRANSLATION CACHE IS NOT GUEST RAM: 1024 MiB of it, plus the
+      # 256 MiB kept for the pod, is 2432 MiB, and the pod has 2291, so
+      # admission refused the boot before it started. 768 keeps the same boot
+      # inside it (768 guest + 768 cache + 384 overhead + 256 = 2176).
+      FLTH_TCG_TB_SIZE_MIB: "768"
       FLTH_GUEST_MEM: "768"
       FLTH_SHARED_CPUS: "2"
       FLTH_VM_GUEST: debian-12
