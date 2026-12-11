@@ -37,7 +37,7 @@ check_contains "$out" 'vm.test_jobs=2' 'medium sets test parallelism'
 check_contains "$out" 'slots=32' 'medium leaves attached runs at 32 (#264)'
 
 out="$(FLTH_TEST_JOBS='' FLTH_RESOURCE_PROFILE=low vm config)"
-check_contains "$out" 'vm.memory=1536M' 'low limits the next boot to 1536 MiB'
+check_contains "$out" 'vm.memory=2G' 'low limits the next boot to 2G'
 check_contains "$out" 'vm.cpus=2' 'low sets shared guest CPUs'
 check_contains "$out" 'vm.build_jobs=1' 'low sets build parallelism'
 check_contains "$out" 'vm.test_jobs=1' 'low sets test parallelism'
@@ -45,7 +45,7 @@ check_contains "$out" 'slots=32' 'low leaves attached runs at 32 (#264)'
 
 out="$(GITHUB_ACTIONS=true FLTH_RESOURCE_PROFILE='' vm config)"
 check_contains "$out" 'resource.profile=low' 'unset profile auto-selects low in GitHub Actions'
-check_contains "$out" 'vm.memory=1536M' 'the CI default limits guest memory without an override'
+check_contains "$out" 'vm.memory=2G' 'the CI default limits guest memory without an override'
 out="$(GITHUB_ACTIONS=true FLTH_RESOURCE_PROFILE=high FLTH_BUILD_JOBS=5 FLTH_SHARED_MEMORY=3G FLTH_SHARED_CPUS=3 FLTH_SHARED_SLOTS=4 vm config)"
 check_contains "$out" 'resource.profile=high' 'explicit profile overrides automatic detection'
 check_contains "$out" 'vm.build_jobs=5' 'explicit build limit overrides the profile'

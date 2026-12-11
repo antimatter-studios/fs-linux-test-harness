@@ -1050,7 +1050,7 @@ boots; build and test jobs apply to each call.
 | --- | ---: | ---: | ---: | ---: |
 | `high` | 8G | 8 | 8 | 8 |
 | `medium` | 4G | 2 | 2 | 2 |
-| `low` | 1536M | 2 | 1 | 1 |
+| `low` | 2G | 2 | 1 | 1 |
 
 A profile does not limit how many runs' trees the guest holds:
 `FLTH_SHARED_SLOTS` is 32 on every profile. A worktree's standing run keeps
@@ -1064,7 +1064,7 @@ little, so the guest keeps room for them.
 guest with `FLTH_SHARED_MEMORY` or `FLTH_SHARED_CPUS` to make its suite pass: a
 CI job's memory, guest included, is the runner's to limit, and a bigger guest
 moves the kill from the guest's kernel to the runner. The low guest limits
-the RAM QEMU can populate to 1536 MiB, including the guest's page cache and
+the RAM QEMU can populate to 2 GiB, including the guest's page cache and
 slab. If a suite runs out of memory, check what it holds at once:
 
 - **Run fewer things at once.** Leave `FLTH_TEST_JOBS` at the profile's 1, or
@@ -1155,8 +1155,10 @@ when it joins. A run profile's preparation is the persistent base beneath
 these disposable boots.
 
 **The host's memory is checked before every boot attempt.** The per-guest QEMU
-estimate is **guest RAM + TCG translation cache + 384 MiB overhead**. The cache
-term is zero on KVM and HVF. When TCG sizes its own cache, admission budgets
+estimate is **guest RAM + TCG translation cache + QEMU overhead**. The cache and
+the overhead are zero on KVM and HVF, where the guest's RAM is mapped and only
+the guest's own pages are resident; on TCG the cache is 128 MiB by default and
+the overhead an allowance of 384 MiB. When TCG sizes its own cache, admission budgets
 1 GiB for it. The
 overhead is an allowance for QEMU itself, not a measured maximum. A boot needs
 the estimate plus **2048 MiB left for the host** in what the host has available: Linux's

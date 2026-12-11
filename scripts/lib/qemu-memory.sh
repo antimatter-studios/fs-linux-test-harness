@@ -66,8 +66,11 @@ flth_qemu_memory_check() {
 
     FLTH_QEMU_GUEST_MIB="$(flth_qemu_ram_mib "$2")" || return
     FLTH_QEMU_TB_MIB=0
-    FLTH_QEMU_OVERHEAD_MIB=384
+    # QEMU's own overhead is what it spends translating, so only TCG pays it: on
+    # KVM and HVF the guest's RAM is mapped and only the guest's pages resident.
+    FLTH_QEMU_OVERHEAD_MIB=0
     if [ "$accel" = tcg ]; then
+        FLTH_QEMU_OVERHEAD_MIB=384
         if [ "$#" -lt 4 ]; then
             FLTH_QEMU_TB_MIB="$(flth_tcg_cache_mib)" || return
         elif [ "$4" = 0 ]; then

@@ -50,13 +50,13 @@ consumer="$SANDBOX/consumer"
 make_consumer "$consumer" budget
 vm() { (cd "$consumer" && "$STUB_HARNESS/scripts/vm.sh" "$@"); }
 
-output="$(FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2431 vm up 2>&1)"
-check_eq "$?" 1 "native boot refuses a budget below RAM plus overhead"
-check_contains "$output" 'ram_mib=2048 tb_mib=0 overhead_mib=384 total_mib=2432 limit_mib=2431' "native boot evidence has no translation cache"
+output="$(FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2047 vm up 2>&1)"
+check_eq "$?" 1 "native boot refuses a budget below the guest's RAM"
+check_contains "$output" 'ram_mib=2048 tb_mib=0 overhead_mib=0 total_mib=2048 limit_mib=2047' "native boot evidence has neither translation cache nor QEMU overhead"
 check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 0 "native refusal never calls the engine boot"
-output="$(FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2432 FLTH_TCG_TB_SIZE_MIB=64 vm up 2>&1)"
+output="$(FLTH_SHARED_MEMORY=2G FLTH_HOST_MEMORY_LIMIT_MIB=2048 FLTH_TCG_TB_SIZE_MIB=64 vm up 2>&1)"
 check_eq "$?" 0 "native boot accepts equality and ignores TCG tuning"
-check_contains "$output" 'ram_mib=2048 tb_mib=0 overhead_mib=384 total_mib=2432 limit_mib=2432' "native success emits the admission evidence"
+check_contains "$output" 'ram_mib=2048 tb_mib=0 overhead_mib=0 total_mib=2048 limit_mib=2048' "native success emits the admission evidence"
 check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "only the admitted native boot reaches the engine"
 vm down > "$SANDBOX/down" 2>&1
 check_eq "$?" 0 "the admitted native guest stops"
@@ -69,13 +69,13 @@ echo 1920 > "$other/qemu-memory-mib"
 : > "$other/stub.alive"
 output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
 check_eq "$?" 1 "CI refuses a guest that fits alone but not beside the job's running guest"
-check_contains "$output" 'QEMU memory estimate of 1920 MiB, with 1920 MiB for the guests this job already runs, exceeds the CI QEMU budget of 3072 MiB (a 4096 MiB job, 1024 MiB kept for the runner)' \
+check_contains "$output" 'QEMU memory estimate of 1536 MiB, with 1920 MiB for the guests this job already runs, exceeds the CI QEMU budget of 3072 MiB (a 4096 MiB job, 1024 MiB kept for the runner)' \
     "the refusal names both estimates, the budget and the job ceiling"
 check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "the refused boot never calls the engine"
 echo 1408 > "$other/qemu-memory-mib"
 output="$(GITHUB_ACTIONS=true FLTH_SHARED_MEMORY=1G vm up 2>&1)"
 check_eq "$?" 0 "smoke's two 1 GiB guests fit the CI budget together"
-check_eq "$(cat "$FLTH_CACHE_DIR"/machines/shared-*/qemu-memory-mib 2>/dev/null | head -1)" 1408 \
+check_eq "$(cat "$FLTH_CACHE_DIR"/machines/shared-*/qemu-memory-mib 2>/dev/null | head -1)" 1024 \
     "an admitted boot records its estimate for the job's next guest"
 vm down > "$SANDBOX/down" 2>&1
 echo 1920 > "$other/qemu-memory-mib"
@@ -125,7 +125,7 @@ check_eq "$?" 1 "TCG guest refuses a budget below the two selected sizes plus ov
 check_contains "$output" 'ram_mib=256 tb_mib=512 overhead_mib=384 total_mib=1152 limit_mib=1151' "both new sizes reach preflight"
 
 check_contains "$(FLTH_VM_MEM=129 vm config)" 'vm.memory=96M' "an unset guest size is capped at 75% of the configured cache, rounded down"
-check_contains "$(FLTH_VM_MEM=8192 FLTH_RESOURCE_PROFILE=low vm config)" 'vm.memory=1536M' "a profile size already below the ceiling is kept"
+check_contains "$(FLTH_VM_MEM=8192 FLTH_RESOURCE_PROFILE=low vm config)" 'vm.memory=2G' "a profile size already below the ceiling is kept"
 check_contains "$(FLTH_VM_MEM=1024 FLTH_SHARED_MEMORY=256M vm config)" 'vm.memory=256M' "the legacy size still works as a fallback"
 check_contains "$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=192 FLTH_SHARED_MEMORY=2G vm config)" 'vm.memory=192M' "the explicit guest size overrides the legacy size and can equal 75% of the limit"
 out="$(FLTH_VM_MEM=256 FLTH_GUEST_MEM=193 vm config 2>&1)"
