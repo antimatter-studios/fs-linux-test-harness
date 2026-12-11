@@ -632,14 +632,17 @@ def export_metadata(destination, release):
         packages[binary] = (arch, version, match[1], match[2] or version)
     if f"libgnutls30t64:{args.architecture}" in packages and not packaged_offsets:
         sys.exit("inspect: installed GnuTLS lacks the authenticated library")
+    # THE MODULE IS THE HOST'S, NOT DKMS: run-profiles/Dockerfile.zfs builds
+    # `zfs-modules-<release>` with `Provides: zfs-modules`, and
+    # run-profiles/prepare-zfs.sh installs it before `zfsutils-linux` so that
+    # no compiler is pulled and no header package is installed. A disk carrying
+    # `zfs-dkms` instead would have compiled a module the guest never boots,
+    # and one without `zfs-modules-<release>` has no module at all.
     if (
         len(packages) <= 200
         or f"linux-image-{release}" not in packages
-        or f"linux-headers-{release}" not in packages
-        or any(
-            packages.get(name, (None, None))[1] != "2.3.9-0+deb13u1"
-            for name in ("zfs-dkms", "zfsutils-linux")
-        )
+        or f"zfs-modules-{release}" not in packages
+        or packages.get("zfsutils-linux", (None, None))[1] != "2.3.9-0+deb13u1"
     ):
         sys.exit("inspect: package list is missing the expected kernel or ZFS packages")
     layers = {
@@ -651,7 +654,7 @@ def export_metadata(destination, release):
     for filename, path, marker in (
         (
             "LICENSE.openzfs.txt",
-            "/usr/share/doc/zfs-dkms/copyright",
+            "/usr/share/doc/zfsutils-linux/copyright",
             rb"COMMON DEVELOPMENT AND DISTRIBUTION LICENSE|CDDL",
         ),
         (
