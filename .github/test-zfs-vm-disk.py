@@ -129,7 +129,7 @@ first-lba: 2048
             "var/crash",
             "var/lib/systemd/coredump",
             "var/lib/dpkg",
-            "usr/share/doc/zfs-dkms",
+            "usr/share/doc/zfsutils-linux",
             "usr/share/doc/linux-image-6.12-fixture",
             "usr/share/common-licenses",
         ):
@@ -382,12 +382,14 @@ exec "{debugfs}" "$@"''',
     def test_checked_metadata_from_ext4(self):
         status = self.raw.with_name("status")
         records = {f"fixture-{n}": "1.0" for n in range(201)}
+        # THE GUEST INSTALLS NO DKMS AND NO HEADERS: the host's container
+        # builds the module into zfs-modules-<release>, and the guest installs
+        # that package beside zfsutils-linux (run-profiles/prepare-zfs.sh).
         records.update(
             {
-                "zfs-dkms": "2.3.9-0+deb13u1",
+                "zfs-modules-6.12-fixture": "2.3.9-0+deb13u1",
                 "zfsutils-linux": "2.3.9-0+deb13u1",
                 "linux-image-6.12-fixture": "1.0",
-                "linux-headers-6.12-fixture": "1.0",
             }
         )
         status.write_text(
@@ -397,7 +399,7 @@ exec "{debugfs}" "$@"''',
             )
         )
         self.debugfs(f'write "{status}" /var/lib/dpkg/status', "-w")
-        self.put("/usr/share/doc/zfs-dkms/copyright", b"CDDL")
+        self.put("/usr/share/doc/zfsutils-linux/copyright", b"CDDL")
         self.put("/usr/share/doc/linux-image-6.12-fixture/copyright", b"GPL")
         self.put("/usr/share/common-licenses/GPL-2", b"GNU GENERAL PUBLIC LICENSE")
         out = self.raw.with_name("metadata")
