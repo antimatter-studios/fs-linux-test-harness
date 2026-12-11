@@ -145,6 +145,12 @@ mkdir -p "${BASE%/*}"
 printf 'base\n' > "$BASE"
 chmod 444 "$BASE"
 printf '%s\n' "$BASE" > "$FLTH_MACHINE_DIR/published-base"
+# This machine stands for one whose base was prepared already: it is on record as
+# created, its base carries the preparation, and it keeps no disk of its own. The
+# preparation itself, on a base that never had one, is the last case here.
+mkdir -p "$(engine_qemu_dir)"
+: > "$(engine_qemu_dir)/created"
+: > "$FLTH_MACHINE_DIR/disk-tmp-ready"
 RUN_DISK="$(engine_qemu_run_disk)"
 
 check_eq "$(up)" 0 "a disposable boot on the published disk succeeds ($(tail -n 3 "$SANDBOX/up-err" | tr '\n' ' '))"
@@ -395,5 +401,21 @@ check_eq "$(state)" absent "destroy leaves the machine absent"
 check_eq "$([ -e "$ID" ] || [ -e "$FLTH_MACHINE_DIR/qemu" ] || [ -e "$FLTH_MACHINE_DIR/published-base" ] || [ -e "$FLTH_MACHINE_DIR/nocloud-seed" ] && echo left || echo clean)" clean \
     "with its state, its kept disk and variables, its record of the published disk and its seed gone"
 check_eq "$(cat "$BASE")" base "and the published disk itself untouched"
+
+# --- a base disk that was never prepared ------------------------------------------
+
+# A GUEST'S BASE DISK IS THE BOX'S, UNCHANGED (#355): with no disk-tmp-ready the
+# engine boots it --persist first, which prepares the disk-backed /tmp on the kept
+# disk every later disposable boot chains from, and only then boots the machine.
+printf '%s\n' "$BASE" > "$FLTH_MACHINE_DIR/published-base"
+rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready"
+: > "$STUBDIR/qemu-launches"
+check_eq "$(up)" 0 "a base disk that was never prepared boots after a preparation boot"
+check_contains "$(cat "$SANDBOX/up-err")" "preparing disk-backed /tmp on the guest base disk" "and says so"
+check_eq "$([ -f "$FLTH_MACHINE_DIR/disk-tmp-ready" ] && echo prepared)" prepared "the kept disk is marked prepared"
+check_eq "$([ -f "$(engine_qemu_kept_disk)" ] && echo kept)" kept "and the disk this boot chains from"
+check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 2 "the preparation boot, then the boot itself"
+check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $BASE $(engine_qemu_kept_disk)" "the kept disk is made over the published base"
+check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $(engine_qemu_kept_disk) $(engine_qemu_run_disk)" "and the run disk over the kept one"
 
 finish engine-qemu
