@@ -125,7 +125,16 @@ check_contains "$out" "FLTH_ENGINE must be vagrant or qemu" "an unknown engine i
 
 # --- no published disk ------------------------------------------------------------
 
-check_eq "$(up)" 1 "with no published disk the qemu engine does not boot"
+# THE ENGINE READS ITS PINS FROM THE HARNESS. This one has the same scripts and
+# guest scripts and a pin of its own that is unpublished, so a published pin
+# checked in to the repository cannot make this boot fetch a real disk.
+HARNESS="$SANDBOX/harness"
+mkdir -p "$HARNESS/guest-disks"
+ln -sfn "$REPO/scripts" "$HARNESS/scripts"
+ln -sfn "$REPO/vagrant" "$HARNESS/vagrant"
+printf '{"manifest_digest": "UNPUBLISHED"}\n' > "$HARNESS/guest-disks/$CFG_vm_guest-amd64.json"
+
+check_eq "$(FLTH_HARNESS="$HARNESS" up)" 1 "with no published disk the qemu engine does not boot"
 check_contains "$(cat "$SANDBOX/up-err")" "boots only a published disk" "and says so"
 check_eq "$([ -s "$STUBDIR/qemu-launches" ] && echo started || echo none)" none "no QEMU was started"
 
