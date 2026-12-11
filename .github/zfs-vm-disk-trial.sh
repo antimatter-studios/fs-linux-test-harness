@@ -515,10 +515,12 @@ inspect_disk "$work/scrub.txt" "$work/zfs.raw" "$build_id" "$builder_key" \
     --architecture "$disk_arch" --known-hosts "$work/build.known-hosts" --outside-sha256 "$outside_sha" \
     --sealed-sha256 "$sealed_sha" --metadata-dir "$out" --kernel-release "$release" >&3 ||
     fail "the sealed disk is not scrubbed"
-zfs_source="$(awk -F '\t' '$1 == "zfs-dkms" {print $4 "/" $5}' "$out/PACKAGES.tsv")"
-linux_source="$(awk -F '\t' -v p="linux-headers-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
+# THE GUEST INSTALLS NO DKMS AND NO HEADERS: the host's container built the
+# module into zfs-modules-<release>, so the OpenZFS source is the one behind
+# zfsutils-linux, the package that arrives on the disk.
+zfs_source="$(awk -F '\t' '$1 == "zfsutils-linux" {print $4 "/" $5}' "$out/PACKAGES.tsv")"
 image_source="$(awk -F '\t' -v p="linux-image-$release" '$1 == p {print $4 "/" $5}' "$out/PACKAGES.tsv")"
-if [[ -z "$zfs_source" || -z "$linux_source" || -z "$image_source" ]]; then
+if [[ -z "$zfs_source" || -z "$image_source" ]]; then
     fail "a source version is missing from the package list"
 fi
 box_stamp="${box_version%%.*}"
@@ -528,18 +530,18 @@ cat > "$out/SOURCES.md" <<SOURCES
 This Debian 13 $disk_arch test VM disk is based on the Vagrant box cloud-image/debian-13
 $box_version (SHA-256 $box_sha256), which the cloud-image project packaged
 from official Debian cloud images, with a kernel and OpenZFS from Debian added
-and the OpenZFS kernel module built from Debian's source by DKMS.
+and the OpenZFS kernel module built from Debian's OpenZFS source.
 
 | Part | Licence | Exact source |
 | --- | --- | --- |
 | Linux kernel image | GPL-2 (LICENSE.linux.txt, LICENSE.GPL-2.txt) | https://snapshot.debian.org/package/$image_source/ |
-| Linux kernel headers | GPL-2 (LICENSE.linux.txt, LICENSE.GPL-2.txt) | https://snapshot.debian.org/package/$linux_source/ |
 | OpenZFS tools and module | CDDL-1.0 and others (LICENSE.openzfs.txt) | https://snapshot.debian.org/package/$zfs_source/ |
 
 The kernel and OpenZFS packages came from
 https://snapshot.debian.org/archive/debian/20260915T000000Z/ (main contrib).
-The module is built by the zfs-dkms package's own source, also on this disk
-under /usr/src, with the recipe $setup in
+The module is built from Debian's OpenZFS source on the host, in a container,
+by $prepare, and the guest installs it as zfs-modules-$release with $setup,
+without headers or a compiler. Both recipes are in
 https://github.com/antimatter-studios/fs-linux-test-harness.
 
 Debian's source and build configuration for the base image are in the Debian
@@ -593,7 +595,8 @@ test "$(cat /etc/machine-id)" != "$2"
 modprobe zfs
 test -c /dev/zfs
 test "$(cat /sys/module/zfs/parameters/zfs_arc_max)" = 268435456
-for package in zfs-dkms zfsutils-linux; do
+# THE MODULE IS A PACKAGE, NOT zfs-dkms: the host built it for this kernel.
+for package in "zfs-modules-$1" zfsutils-linux; do
     test "$(dpkg-query -W -f='${Version}' "$package")" = "$4"
 done
 versions="$(zfs version)"
