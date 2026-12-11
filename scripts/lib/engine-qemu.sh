@@ -331,6 +331,40 @@ engine_qemu_guest_base() {
     return 1
 }
 
+# A GUEST'S BASE DISK IS THE BOX'S, UNCHANGED (#355): the disk-backed /tmp and
+# the masked tmp.mount are this machine's to prepare, once, on the kept disk every
+# later disposable boot chains from. As engine_vagrant_prepare_disk_tmp does for the
+# box Vagrant boots: boot it --persist, confirm what it did, then request
+# power-off, and only a machine that stopped has a base to boot.
+engine_qemu_prepare_disk_tmp() {
+    local ready="$FLTH_MACHINE_DIR/disk-tmp-ready" started="$FLTH_MACHINE_DIR/disk-tmp-started" state
+    state="$(engine_state)" || return 1
+    case "$state" in
+        absent) rm -f "$ready" "$started" || return 1 ;;
+        stopped) [ ! -f "$ready" ] || return 0 ;;
+        *) echo "vm: disk scratch preparation requires a stopped guest (state: $state)" >&2; return 1 ;;
+    esac
+    [ -f "$started" ] || : > "$started" || return 1
+    echo "[vm] preparing disk-backed /tmp on the guest base disk" >&2
+    engine_up --persist || return 1
+    if ! engine_run 'set -e
+test "$(systemctl is-enabled tmp.mount 2>/dev/null || true)" = masked
+case "$(findmnt -n -o FSTYPE -T /tmp)" in tmpfs|ramfs|"") exit 1 ;; esac
+sync
+systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' >&2; then
+        engine_down --force >&2 || true
+        echo "vm: disk scratch preparation could not verify /tmp and request power-off" >&2
+        return 1
+    fi
+    engine_down "" >&2 || return 1
+    state="$(engine_state)" || return 1
+    if [ "$state" != stopped ]; then
+        echo "vm: disk scratch preparation could not confirm shutdown (state: $state)" >&2
+        return 1
+    fi
+    mv -f "$started" "$ready"
+}
+
 # shellcheck disable=SC2120
 engine_up() {
     local disposable=1 base backing disk port state arch firmware vars="" rc=0
@@ -352,6 +386,11 @@ engine_up() {
         stopped | absent) ;;
         *) echo "vm: not booting: the VM's state could not be read ($state)." >&2; return 1 ;;
     esac
+    # THE BASE IS THE BOX'S, UNCHANGED: the disk scratch and the masked
+    # tmp.mount are prepared here once, on the kept disk this boot chains from.
+    if [ -z "${FLTH_PROFILE_ID:-}" ] && [ "${1:-}" != --persist ]; then
+        engine_qemu_prepare_disk_tmp || return 1
+    fi
     engine_qemu_forget_run_disk
     arch="$(engine_qemu_guest_arch)" || return 1
     if [ "$arch" = aarch64 ]; then
