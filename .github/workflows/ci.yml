@@ -464,11 +464,16 @@ jobs:
       # could not boot: the x86_64 kernel ran out of memory unpacking its
       # initramfs, and the arm64 GRUB could not load the kernel. 2176 MiB in
       # all (768 + 1024 + 384 of QEMU overhead), inside the CI budget of 3072.
-      # THE TRANSLATION CACHE IS NOT GUEST RAM: 1024 MiB of it, plus the
-      # 256 MiB kept for the pod, is 2432 MiB, and the pod has 2291, so
-      # admission refused the boot before it started. 768 keeps the same boot
-      # inside it (768 guest + 768 cache + 384 overhead + 256 = 2176).
-      FLTH_TCG_TB_SIZE_MIB: "768"
+      # THE TRANSLATION CACHE IS NOT GUEST RAM: it holds translated code and
+      # flushes when full, so a smaller one costs time, never correctness.
+      # Measured on this leg's own shape, three alternating boots of the
+      # aarch64 guest at 128 and 768 MiB (guest 768, `vm.sh run uname -m`):
+      # medians 199 s and 289 s, best 180 s and 207 s. The cache was not what
+      # the boot waited on, and 768 bought nothing measurable. 256 keeps the
+      # boot at 1664 MiB in all (768 guest + 256 cache + 384 overhead + 256
+      # kept for the pod), 400 MiB under the 2064 the pod had when admission
+      # refused 2176.
+      FLTH_TCG_TB_SIZE_MIB: "256"
       FLTH_GUEST_MEM: "768"
       FLTH_SHARED_CPUS: "2"
       FLTH_VM_GUEST: debian-12
