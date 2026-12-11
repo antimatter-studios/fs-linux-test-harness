@@ -47,7 +47,7 @@ for attempt in 1 2; do
     output="$(vm up 2>&1)"
     check_eq "$?" 1 "attempt $attempt: a memory refusal fails up"
     check_contains "$output" 'not enough host memory for the shared guest: 0 MiB available' "attempt $attempt: up names the refusal and the numbers"
-    check_contains "$output" '1536 MiB for the guest, 0 MiB of TCG cache' "attempt $attempt: what the guest needs"
+    check_contains "$output" '2048 MiB for the guest, 0 MiB of TCG cache' "attempt $attempt: what the guest needs"
     check_contains "$output" '2048 MiB left for the host' "attempt $attempt: what the host keeps"
     check_lacks "$output" 'setup script (setup.sh) failed inside the VM' "attempt $attempt: refusal is not called a setup failure"
     check_lacks "$output" 'The VM is left running' "attempt $attempt: refusal does not claim a running VM"

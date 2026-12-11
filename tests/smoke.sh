@@ -259,8 +259,8 @@ boot_or_stop "$rc"
 echo "  (boot + setup took $(( $(date +%s) - t0 ))s)"
 check_eq "$(state)" running "the VM is running"
 guest_ram_kib="$("$VM" run "awk '/^MemTotal:/ {print \$2}' /proc/meminfo" 2>/dev/null)"
-check_true '[[ "$guest_ram_kib" =~ ^[0-9]+$ ]] && ((guest_ram_kib >= 1310720 && guest_ram_kib <= 1572864))' \
-    "the kernel sees the low profile's 1536 MiB less its reserved pages" "MemTotal reported '${guest_ram_kib:-nothing}' KiB"
+check_true '[[ "$guest_ram_kib" =~ ^[0-9]+$ ]] && ((guest_ram_kib >= 1835008 && guest_ram_kib <= 2097152))' \
+    "the kernel sees the low profile's 2 GiB less its reserved pages" "MemTotal reported '${guest_ram_kib:-nothing}' KiB"
 boot_tmp_type="$("$VM" run 'findmnt -N 1 -n -o FSTYPE -T /tmp' 2>/dev/null)"
 check_true '[ -n "$boot_tmp_type" ] && [ "$boot_tmp_type" != tmpfs ] && [ "$boot_tmp_type" != ramfs ]' \
     "the guest's boot namespace has disk-backed /tmp" "findmnt reported '${boot_tmp_type:-nothing}'"
