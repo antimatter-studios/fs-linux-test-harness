@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publish a guest's base disk: the box's own disk, unchanged (#355, stage 2).
+# Publish a guest's base disk: the box's own disk, unchanged, or for a raw box
+# disk the same bytes as a qcow2 of whole GiB (#355, stage 2).
 #
 #   key NAME            print the content key and whether the registry has it
 #   build NAME DIR      fetch the box, check its pinned SHA-256, and write
@@ -110,10 +111,26 @@ build)
     got="$(sha256 < "$scratch/box")"
     [ "$got" = "$want" ] || { echo "box $url is $got, pinned $want" >&2; exit 1; }
     tar -xzf "$scratch/box" -C "$scratch" box.img
-    mv "$scratch/box.img" "$out/disk.qcow2"
     rm -f "$scratch/box"
+    # The Debian boxes carry a qcow2 of whole GiB, published as it is. The rpi
+    # box carries a raw image of 706 MiB, which published-disk.py cannot take:
+    # it becomes a qcow2 of the same bytes, its virtual size rounded up to the
+    # next GiB. The added space is past the last partition, so the guest sees
+    # the same disk.
+    info="$(qemu-img info --output=json "$scratch/box.img")"
+    format="$(jq -r .format <<<"$info")"
+    size="$(jq -r '."virtual-size"' <<<"$info")"
+    if [ "$format" = qcow2 ] && [ $((size % (1 << 30))) -eq 0 ]; then
+        mv "$scratch/box.img" "$out/disk.qcow2"
+    else
+        [ "$format" = qcow2 ] || [ "$format" = raw ] || { echo "box disk is $format, not qcow2 or raw" >&2; exit 1; }
+        qemu-img convert -f "$format" -O qcow2 "$scratch/box.img" "$out/disk.qcow2"
+        rm -f "$scratch/box.img"
+        qemu-img resize -f qcow2 "$out/disk.qcow2" "$(( (size + (1 << 30) - 1) >> 30 ))G" >/dev/null
+        converted=", converted to qcow2 and rounded up to whole GiB"
+    fi
     python3 -I .github/guest-disk-chunks.py "$out/disk.qcow2" > "$out/chunks.json"
-    jq -r --arg name "$name" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version), unchanged:\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n"' \
+    jq -r --arg name "$name" --arg how "${converted:-, unchanged}" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version)\($how):\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n"' \
         "$pin_in" > "$out/SOURCES.md"
     ;;
 push | pin)
