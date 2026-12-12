@@ -1628,7 +1628,8 @@ the layer for them passes every check; otherwise it is made over the box, as bef
 run the setup (a setup that changes a kernel makes no layer), scrub (machine id, host id,
 iSCSI initiator name, SSH host keys, cloud-init's instance data, random seed,
 apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
-hosts only, and not with a run profile. The box must already be downloaded.
+hosts only, and not with a run profile. The box's image is unpacked from the box its
+catalogue pins and checked by its SHA-256, so no Vagrant box cache is needed.
 
 - **Key:** box and version, disk size, architecture, setup, the harness's setup and scrub
   scripts, and the ISO week, so security updates arrive weekly. A job keeps the week it first

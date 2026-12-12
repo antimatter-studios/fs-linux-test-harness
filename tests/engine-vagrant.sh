@@ -146,7 +146,8 @@ rm -f "$BIN/uname"
     FLTH_VM_LAYER=/stale engine_vagrant_find_layer
     check_eq "${FLTH_VM_LAYER:-}|$ENGINE_VAGRANT_LAYER_ID" '|' "layers are off unless configured"
     CFG_vm_guest=debian-13
-    check_contains "$(engine_vagrant_box_pin)" "cloud-image/debian-13 " "the box and version come from the Vagrantfile"
+    check_contains "$(bash "$REPO/scripts/guest-layer.sh" box-pin debian-13)" "cloud-image/debian-13 " \
+        "the box and version come from the Vagrantfile"
 )
 
 # --- engine_alive ---------------------------------------------------------

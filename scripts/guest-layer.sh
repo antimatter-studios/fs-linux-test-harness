@@ -3,6 +3,7 @@
 # guest-layer.sh -- a prepared guest layer: what a guest's setup installs, built once.
 #
 #   guest-layer.sh key <box> <box-version> <kernel> <disk> <setup>
+#   guest-layer.sh box-pin <guest>            the "<box> <version>" the Vagrantfile pins
 #   guest-layer.sh box-image <box> <box-version>
 #   guest-layer.sh build <root> <key> <box-image>
 #   guest-layer.sh use <root> <key> <box-image>       prints the layer, or says why not
@@ -63,6 +64,21 @@ layer_key() {
         printf 'week %s\n' "$(layer_week)"
         printf 'setup %s\n' "$(sha < "$setup")"
     } | sha
+}
+
+# "<box> <version>" the Vagrantfile pins for a guest: the same box a run
+# profile's preparation starts from, named here because a layer is built over it.
+# FLTH_LAYER_BOX_PIN names one instead, for a test or a checkout without one.
+layer_box_pin() {
+    local guest="${1:-${CFG_vm_guest:-}}" pin
+    [ -n "$guest" ] || { say "no guest: its box is not named"; return 1; }
+    if [ -n "${FLTH_LAYER_BOX_PIN:-}" ]; then
+        printf '%s\n' "$FLTH_LAYER_BOX_PIN"
+        return 0
+    fi
+    pin="$(sed -n "s|^ *\"$guest\" => \[\"\(cloud-image[^\"]*\)\", \"\([^\"]*\)\"\].*|\1 \2|p" \
+        "$GUEST_LAYER_HERE/../vagrant/Vagrantfile" | sed -n 1p)"
+    [ -n "$pin" ] && printf '%s\n' "$pin"
 }
 
 # The box's URL and the SHA-256 of what it downloads, from its catalogue.
@@ -282,8 +298,9 @@ layer_build() {
 
 case "${1:-}" in
     key) [ "$#" = 6 ] || die "usage: key <box> <version> <kernel> <disk> <setup>"; shift; layer_key "$@" ;;
+    box-pin) [ "$#" = 2 ] || die "usage: box-pin <guest>"; shift; layer_box_pin "$@" ;;
     box-image) [ "$#" = 3 ] || die "usage: box-image <box> <version>"; shift; layer_box_image "$@" ;;
     build) [ "$#" = 4 ] || die "usage: build <root> <key> <box-image>"; shift; layer_build "$@" ;;
     use) [ "$#" = 4 ] || die "usage: use <root> <key> <box-image>"; shift; layer_use "$@" ;;
-    *) die "usage: guest-layer.sh key|box-image|build|use ..." ;;
+    *) die "usage: guest-layer.sh key|box-pin|box-image|build|use ..." ;;
 esac
