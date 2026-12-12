@@ -81,22 +81,6 @@ while IFS= read -r line; do
 done < "$(dirname "$0")/.generic-scripts.out"
 rm -f "$(dirname "$0")/.generic-scripts.out"
 
-# The CI box cache key is derived from the Vagrantfile's pin, so a box
-# bump re-keys the cache rather than restoring the old box under a new pin.
-# From a directory with no consumer config above it, so the key is the
-# default guest's and not whichever repository holds this checkout.
-nowhere="$(mktemp -d "${TMPDIR:-/tmp}/flth.XXXXXX")"
-pinned() { grep -E "^ *\"$1\" => " "$REPO/vagrant/Vagrantfile" | sed 's/.*", "\([^"]*\)"\].*/\1/'; }
-check_eq "$(cd "$nowhere" && "$REPO/scripts/ci-setup-linux.sh" --box-cache-key)" \
-    "vagrant-box-cloud-image-debian-12-$(pinned debian-12)-amd64" \
-    "ci-setup-linux.sh keys the box cache on the box and version the Vagrantfile pins"
-check_eq "$(cd "$nowhere" && FLTH_VM_GUEST=debian-13 "$REPO/scripts/ci-setup-linux.sh" --box-cache-key)" \
-    "vagrant-box-cloud-image-debian-13-$(pinned debian-13)-amd64" \
-    "  and on the debian-13 box for a consumer whose guest that is"
-check_eq "$(cd "$nowhere" && FLTH_GUEST_ARCH=aarch64 "$REPO/scripts/ci-setup-linux.sh" --box-cache-key)" \
-    "vagrant-box-cloud-image-debian-12-$(pinned debian-12)-arm64" \
-    "  and on the arm64 box for an emulated ARM64 guest"
-rmdir "$nowhere"
 check_eq "$(grep -c 'run: scripts/ci-setup-linux.sh$' "$REPO/.github/workflows/ci.yml" | tr -d ' ')" 3 \
     "the harness's own native smoke, TCG smoke and guest layer jobs set their runners up with the script consumers use"
 

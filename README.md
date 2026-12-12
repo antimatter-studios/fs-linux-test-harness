@@ -47,7 +47,7 @@ one, which is how an oracle goes unnoticed running against nothing.
 | `scripts/vm.sh` | The single entry point: every lifecycle command. |
 | `scripts/vm-session.sh` | A session: `vm.sh session <command...>` runs a command inside one, and a script that sources it becomes one. It is one run on the shared guest, ended when the command ends, however it ends; the guest stays up for the next run. |
 | `scripts/host-tools.sh` | Checks the host and prints exactly what to install. |
-| `scripts/ci-setup-linux.sh` | Sets a hosted x86_64 Linux CI runner up to boot the VM (KVM access, QEMU, Vagrant, vagrant-qemu), for the harness's CI and every consumer's; `--box-cache-key` prints the box cache key. |
+| `scripts/ci-setup-linux.sh` | Sets a hosted x86_64 Linux CI runner up to boot the VM (KVM access and QEMU), for the harness's CI and every consumer's. |
 | `.github/actions/install-virtiofsd` | Installs upstream virtiofsd's x86_64 Linux release build, pinned by SHA-256, and names it in `FLTH_VIRTIOFSD`. Every Linux CI job runs it before `ci-setup-linux.sh` (#274). |
 | `scripts/lib/` | `config.sh` (the TOML reader), `engine.sh` (the engine interface), `engine-vagrant.sh` (its Vagrant implementation), `common.sh` (paths). |
 | `vagrant/` | The Vagrantfile (chooses box, accelerator, plugins and sharing by host) and the guest-side `apt-ready.sh`, `deadline.sh` and `mount-share.sh`. |
@@ -451,7 +451,7 @@ pipeline are the same evidence:
 | Job | Runs on | Steps |
 | --- | --- | --- |
 | `unit` | `ubuntu-24.04` | `chore siblings`, `chore test:unit`, with no fixtures present. |
-| `fixtures` | `ubuntu-24.04` (x86_64, KVM) | `chore siblings`, `antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@<LINUX_HARNESS_REF>` (upstream virtiofsd 1.14.0; see [CI and automated merging](#ci-and-automated-merging)), `../fs-linux-test-harness/scripts/ci-setup-linux.sh` (KVM access, QEMU, Vagrant; its `box-cache-key` output keys an `actions/cache/restore` of `~/.vagrant.d/boxes`, saved from `main` by a workflow like the harness's `box-cache.yml`, since a merge queue run cannot read an entry another queue run saved), `chore fixtures`, upload the images as an artifact. |
+| `fixtures` | `ubuntu-24.04` (x86_64, KVM) | `chore siblings`, `antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@<LINUX_HARNESS_REF>` (upstream virtiofsd 1.14.0; see [CI and automated merging](#ci-and-automated-merging)), `../fs-linux-test-harness/scripts/ci-setup-linux.sh` (KVM access and QEMU), `chore fixtures`, upload the images as an artifact. |
 | `test` | `ubuntu-24.04` (x86_64, KVM) | `chore siblings`, `install-virtiofsd`, `ci-setup-linux.sh`, download the fixtures, `chore lint`, `chore test`. Every oracle tool call and every kernel mount happens in the VM this job boots — and a step checks the tools are NOT installed on the runner, so a green run is evidence of that. |
 | `test` (other architectures) | e.g. `ubuntu-24.04-arm` | GitHub's arm64 runners have no KVM, so no VM can run there: this job runs the tiers that need none (lint, the unit tier, the fixture-reading tests). The oracles read the same images on every architecture and are covered by the x86_64 job. |
 | `suite-in-vm` | `ubuntu-24.04` (x86_64, KVM) | `chore test:vm`: the suite compiled and run inside the guest. It is the macOS path, exercised on every pull request so it cannot rot. |
@@ -1447,8 +1447,8 @@ when the gate selects a self-hosted runner. The gate job runs on the `antimatter
 step, `runner-gate pick <class>`, answers the label the job runs on: one of
 our runners when the class has a free one, otherwise GitHub's. The classes
 here are `linux-x64` (`changes`, the Linux unit job, `ci-ok`, `release`),
-`linux-x64-kvm` (every job that boots a VM: the smoke jobs, the box cache
-save and the `kvm-probe` jobs), `linux-arm64` (the arm64 KVM probe) and
+`linux-x64-kvm` (every job that boots a VM: the smoke jobs and the
+`kvm-probe` jobs), `linux-arm64` (the arm64 KVM probe) and
 `macos-arm64` (the macOS unit job and `macos-host`). A gate has its job's
 `needs` and `if`, so it never picks a runner for a job that will not run; a
 matrix job has one gate for all its legs; `ci-ok`, which runs whatever became
@@ -1463,15 +1463,8 @@ it calls when `runner.environment` is `self-hosted`: the unit job its test
 tools, `ci-ok` `jq`, and `release` `gh` and `jq`. `ci-setup-linux.sh` installs
 what a VM job needs on either.
 
-The smoke jobs only restore the Vagrant box cache.
-[`.github/workflows/box-cache.yml`](./.github/workflows/box-cache.yml) saves
-it, from `main`, on every push and weekly, keyed by the box and version the
-Vagrantfile pins. GitHub scopes a cache to the ref that saved it and that
-ref's base branch, so an entry a merge queue run saves sits on its own
-`gh-readonly-queue` ref and no other queue run can restore it, while an entry
-saved from `main` serves every pull request and queue run (#148). A consumer
-that boots a VM in its own merge queue needs the same save on its own `main`;
-`tests/box-cache.sh` holds the harness to it.
+No job caches a Vagrant box: every guest's disk comes from a pin, checked by
+its SHA-256 (`scripts/published-disk.py`), and the QEMU engine boots it.
 
 Every job installs chore through
 [`.github/actions/install-chore`](./.github/actions/install-chore/action.yml),

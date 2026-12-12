@@ -89,27 +89,20 @@ run_setup ""
 check_eq "$rc" 0 "a preinstalled source that answers 403 cannot block setup"
 check_eq "$calls" "update: archive.ubuntu.com
 install: archive.ubuntu.com
-install: archive.ubuntu.com
-update: apt.releases.hashicorp.com
-install: archive.ubuntu.com apt.releases.hashicorp.com
-install: archive.ubuntu.com apt.releases.hashicorp.com" "QEMU uses Ubuntu alone and only Vagrant uses HashiCorp (each install a download, then the install)"
+install: archive.ubuntu.com" "Ruby and QEMU use Ubuntu alone (a download, then the installs)"
 
 check_contains "$(cat "$QEMU_INSTALL_ARGS")" "--no-install-recommends" \
     "headless QEMU setup installs required dependencies only"
 
-for host in archive.ubuntu.com apt.releases.hashicorp.com; do
-    run_setup "$host"
-    check_eq "$rc" 100 "a refusal from $host still fails setup"
-    check_contains "$out" "Failed to fetch https://$host" "the failure identifies $host"
-    check_lacks "$calls" "packages.microsoft.com" "setup never contacts the unrelated package source"
-done
+run_setup archive.ubuntu.com
+check_eq "$rc" 100 "a refusal from Ubuntu's archive still fails setup"
+check_contains "$out" "Failed to fetch https://archive.ubuntu.com" "the failure identifies it"
+check_lacks "$calls" "packages.microsoft.com" "setup never contacts the unrelated package source"
 
 export QEMU_INSTALLED=1
 run_setup ""
 check_eq "$rc" 0 "a runner that already has QEMU is set up"
-check_eq "$calls" "update: apt.releases.hashicorp.com
-install: archive.ubuntu.com apt.releases.hashicorp.com
-install: archive.ubuntu.com apt.releases.hashicorp.com" "without reading Ubuntu's package index, for which there is nothing to install"
+check_eq "$calls" "" "without an apt call, for which there is nothing to install"
 unset QEMU_INSTALLED
 
 rm "$APT_FIXTURE/sources.list.d/ubuntu.sources"

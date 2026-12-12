@@ -42,7 +42,6 @@ DISK_BUILDER = "${{ inputs.architecture == 'arm64' && 'linux-arm64' || 'linux-x6
 EXPECTED = {
   "ci.yml" => { "changes" => "linux-x64", "unit-linux" => "linux-x64", "unit-macos" => "macos-arm64",
                 "smoke-x86_64" => "linux-x64-kvm", "layer-x86_64" => "linux-x64-kvm", "smoke-tcg" => "linux-x64", "ci-ok" => "linux-x64", "release" => "linux-x64" },
-  "box-cache.yml" => { "save" => "linux-x64-kvm" },
   "kvm-probe.yml" => { "probe-arm64" => "linux-arm64", "probe-x64" => "linux-x64-kvm",
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },

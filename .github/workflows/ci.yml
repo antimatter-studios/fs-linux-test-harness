@@ -343,21 +343,10 @@ jobs:
       # uses the same action.
       - uses: ./.github/actions/install-virtiofsd
       # The same script every consumer's CI runs from its sibling
-      # checkout: KVM access, QEMU, Vagrant and vagrant-qemu, pinned.
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      # checkout: KVM access and QEMU, pinned. Every leg that boots a guest
+      # takes its disk from a pin, so none asks the script for a Vagrant box.
+      - name: KVM and QEMU
         run: scripts/ci-setup-linux.sh
-      # Restore only: box-cache.yml saves the entry from main, which every
-      # pull request and merge queue run can read; a save here would sit on
-      # this run's own ref, where no other queue run can (#148).
-      # The ZFS legs and the shared guests' legs boot a published disk or a
-      # profile instead. If a profile prepares one, Vagrant downloads the box.
-      - name: Restore the Vagrant box
-        if: "!matrix.zfs && matrix.engine != 'qemu'"
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore host:check
         run: chore host:check
       - name: chore smoke
@@ -426,7 +415,7 @@ jobs:
         with:
           version: ${{ env.CHORE_VERSION }}
       - uses: ./.github/actions/install-virtiofsd
-      - name: KVM, QEMU and Vagrant
+      - name: KVM and QEMU
         run: scripts/ci-setup-linux.sh
       - name: Build a layer and boot from it
         run: bash tests/smoke-layer/run.sh
@@ -513,8 +502,7 @@ jobs:
         with:
           version: ${{ env.CHORE_VERSION }}
       - uses: ./.github/actions/install-virtiofsd
-      - name: QEMU and Vagrant, without KVM
-        id: vm-host
+      - name: QEMU, without KVM
         run: scripts/ci-setup-linux.sh
       - name: chore host:check
         run: chore host:check
