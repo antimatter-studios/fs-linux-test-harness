@@ -17,7 +17,7 @@ vm() { (cd "$C" && "$VM" "$@"); }
 for t in disk up state ssh attach detach down destroy; do
     grep -q "^  $t:\$" "$REPO/vm.chores.yml"; check_eq "$?" 0 "vm:$t is a task in vm.chores.yml"
 done
-for c in disk state ssh attach detach; do
+for c in disk up state ssh attach detach down destroy; do
     grep -q "scripts/vm.sh\" $c\b" "$REPO/vm.chores.yml"; check_eq "$?" 0 "vm:$c calls vm.sh $c"
 done
 
@@ -49,6 +49,31 @@ check_contains "$(cat "$FLTH_TEST_STUB/calls")" "attach $run " "through the engi
 vm attach "$SANDBOX/missing" >/dev/null 2>&1; check_eq "$?" 1 "attach refuses a directory that does not exist"
 vm detach "$run" >/dev/null 2>&1; check_eq "$?" 0 "detach detaches it"
 check_contains "$(cat "$FLTH_TEST_STUB/calls")" "detach $run" "through the engine's detach_tree"
+
+calls_of() { grep -c "^$1\$" "$FLTH_TEST_STUB/calls" | tr -d ' '; }
+
+# --- up, ssh, down and destroy --------------------------------------------------------
+stub_state absent; stub_reset_calls
+vm up >/dev/null 2>&1; check_eq "$?" 0 "up boots an absent guest"
+check_eq "$(calls_of up)" 1 "through the engine's up, once"
+check_eq "$(vm state 2>/dev/null)" running "and state then says running"
+
+# --- ssh: the same path as exec, never boots ------------------------------------
+stub_reset_calls
+out="$(vm ssh 'echo from-guest; exit 4' 2>/dev/null)"
+check_eq "$?" 4 "ssh passes the guest command's exit status through"
+check_eq "$out" from-guest "and its stdout"
+check_eq "$(calls_of up)" 0 "without booting"
+vm ssh >/dev/null 2>&1; check_eq "$?" 1 "ssh with no command fails with its usage"
+
+vm down >/dev/null 2>&1; check_eq "$?" 0 "down stops it"
+check_eq "$(vm state 2>/dev/null)" stopped "and state then says stopped"
+out="$(vm ssh true 2>&1)"; check_eq "$?" 1 "ssh on a guest that is not running fails"
+check_contains "$out" "chore vm:up" "and names the task that boots it"
+vm up >/dev/null 2>&1; stub_reset_calls
+vm destroy >/dev/null 2>&1; check_eq "$?" 0 "destroy deletes it"
+check_eq "$(calls_of destroy)" 1 "through the engine's destroy"
+check_eq "$(vm state 2>/dev/null)" absent "and state then says absent"
 
 # --- disk ----------------------------------------------------------------------
 out="$(vm disk 2>&1)"; check_eq "$?" 1 "disk on an engine with no published disk says so and fails"
