@@ -59,6 +59,16 @@ permissions:
 
 env:
   CHORE_VERSION: "0.11.0"
+  # A boot that finds the host's memory in use waits for it to come back. The
+  # smoke jobs run on the same self-hosted pool as everything else, and a
+  # runner that has just finished a build can be a few hundred MiB short for a
+  # minute: `smoke (real VM, TCG, aarch64 guest on x86_64)` was refused for
+  # exactly that on vps-linux-x64-runner-vh625 in run 48813147889, and the
+  # btrfs and xfs jobs met the same refusal on 2026-12-12 (their workflows
+  # now wait too). scripts/vm.sh reads this, waits in 30 s steps and refuses
+  # the boot as before once the window is spent, so a host that is genuinely
+  # too small still fails; it says why after five bounded minutes.
+  FLTH_HOST_MEMORY_WAIT_SECONDS: "300"
 
 jobs:
   # Does this change need the full pipeline? rust-fs-core's
