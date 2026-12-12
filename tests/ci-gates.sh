@@ -51,7 +51,7 @@ EXPECTED = {
 }
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "smoke-tcg" => %w[ruby perl jq lsb-release],
-                        "ci-ok" => %w[jq], "release" => %w[gh jq] } }
+                        "ci-ok" => %w[jq curl], "release" => %w[gh jq] } }
 KVM = /ci-setup-linux\.sh|accel=kvm/
 
 def ok(msg) puts "ok\t#{msg}" end
