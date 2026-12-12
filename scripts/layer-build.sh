@@ -74,7 +74,7 @@ pin="$(engine_vagrant_box_pin)" || { echo "layer-build: no pinned box for $CFG_v
 box="${pin% *}"
 version="${pin#* }"
 image="$(layer_box_image "$box" "$version")" || {
-    echo "layer-build: add the box first: vagrant box add $box --box-version $version --provider libvirt" >&2
+    echo "layer-build: no box image for $box $version: its catalogue entry or the download failed" >&2
     exit 1
 }
 key="$(layer_key "$box" "$version" box "$CFG_vm_disk" "$setup")" || exit 1

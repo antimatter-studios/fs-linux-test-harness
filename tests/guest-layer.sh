@@ -137,10 +137,48 @@ check "a layer that is a link" 'skipped "" "is a link"'
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/$k"
 check "an empty folder with the key's name does not block a build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
 
-mkdir -p "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt"
-echo b > "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt/box.img"
-check "the box image is found where Vagrant keeps it" '[ "$(VAGRANT_HOME="$tmp/vh" layer box-image cloud-image/debian-12 1)" = "$tmp/vh/boxes/cloud-image-VAGRANTSLASH-debian-12/1/amd64/libvirt/box.img" ]'
-check "a box not downloaded has none" '! VAGRANT_HOME="$tmp/vh" layer box-image cloud-image/debian-12 2 2>/dev/null'
+# THE BOX IMAGE COMES FROM THE BOX, NOT VAGRANT'S CACHE: the catalogue pins the
+# box's URL and SHA-256, and box.img is unpacked from it once.
+catalogue="$tmp/catalogue" boxcache="$tmp/box-cache"
+mkdir -p "$catalogue" "$tmp/bin"
+printf 'image\n' > "$tmp/box.img"
+tar -czf "$tmp/box.tar" -C "$tmp" box.img
+mkdir -p "$tmp/other"
+printf 'other\n' > "$tmp/other/box.img"
+tar -czf "$tmp/other.box" -C "$tmp/other" box.img
+sum="$( { sha256sum "$tmp/box.tar" 2>/dev/null || shasum -a 256 "$tmp/box.tar"; } | awk '{print $1}')"
+cat > "$catalogue/debian-12.json" <<JSON
+{"name": "cloud-image/debian-12", "versions": [{"version": "1", "providers": [
+ {"name": "libvirt", "architecture": "amd64", "checksum_type": "sha256",
+  "url": "https://boxes.example/debian-12-1.box", "checksum": "$sum"}]}]}
+JSON
+cat > "$tmp/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo curl >> "$STUB_CALLS"
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then cp "$STUB_BOX" "$2"; exit 0; fi
+    shift
+done
+exit 3
+STUB
+chmod +x "$tmp/bin/curl"
+export STUB_CALLS="$tmp/curl-calls"
+: > "$STUB_CALLS"
+box_image() {
+    PATH="$tmp/bin:$PATH" STUB_BOX="${STUB_BOX:-$tmp/box.tar}" \
+        FLTH_LAYER_BOX_CATALOG="$catalogue" FLTH_LAYER_BOX_CACHE="$boxcache" FLTH_LAYER_ARCH=x86_64 \
+        layer box-image "${box_name:-cloud-image/debian-12}" "${version:-1}" 2>"$tmp/box-err"
+}
+# shellcheck disable=SC2034  # read inside check's eval
+image="$(box_image)"
+check "the box image is unpacked from the box the catalogue pins" '[ -f "$image" ] && [ "$(cat "$image")" = image ]'
+check "and it is read only" '[ ! -w "$image" ]'
+check "the next call reads the cache, not the box" '[ "$(box_image)" = "$image" ] && [ "$(wc -l < "$STUB_CALLS" | tr -d " ")" = 1 ]'
+check "another box than the catalogue pins is refused" \
+    'STUB_BOX="$tmp/other.box" boxcache="$tmp/other-cache" box_image && false || [ ! -e "$tmp/other-cache"/*/box.img ]'
+check "and it says which box it got" 'STUB_BOX="$tmp/other.box" boxcache="$tmp/other-cache-2" box_image; grep -F "pinned" "$tmp/box-err" >/dev/null'
+check "a box that is not in the catalogue has none" 'box_name=cloud-image/debian-13 box_image && false || grep -F "no catalogue entry" "$tmp/box-err" >/dev/null'
+check "a box version the catalogue does not pin has none" 'version=2 box_image && false || grep -F "no amd64 box" "$tmp/box-err" >/dev/null'
 
 # A build that died leaves only its temporary directory, which stops nobody.
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/.building-$k.dead"
