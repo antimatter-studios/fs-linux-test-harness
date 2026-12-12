@@ -466,4 +466,13 @@ STUB
 out="$(python3 -I "$REPO/.github/guest-disk-chunks.py" "$REGISTRY/disk" 2>&1)"
 check_eq "$?" 1 "a box disk with a backing file or partial GiB is refused"
 check_contains "$out" "expected a standalone qcow2" "and the refusal says why"
+
+# A STALE PIN (#381): the checked-in pin must name the fingerprint the bundled
+# profile resolves to. A profile change that does not republish the disk makes
+# published-disk.py select nothing, so the QEMU engine refuses the profile and
+# every Vagrant leg rebuilds from the box, with nothing red. Republish with
+# zfs-vm-disk-trial.yml and check in its zfs-disk-pin-amd64 artifact.
+pinned="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["profile_fingerprint"]' "$REPO/run-profiles/zfs-disk.json")"
+check_eq "$pinned" "$fingerprint" \
+    "run-profiles/zfs-disk.json pins the fingerprint run-profiles/zfs.toml resolves to (republish via zfs-vm-disk-trial.yml if not)"
 finish zfs-disk
