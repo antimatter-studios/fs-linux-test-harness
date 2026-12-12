@@ -120,6 +120,16 @@ check_contains "$err" "what stopped it: the guest powered itself off" \
     "a guest found shutting down is reported as powered off once QEMU has ended"
 check_lacks "$err" "hung or it crashed" "and not as hung"
 
+# AND A GUEST THAT IS STOPPING ANSWERS. systemd stops ssh late in the shutdown,
+# so the connection taken just after the call broke succeeds and the guest looks
+# up: CI run 48941972472 read "not the guest: it is up and answers" over a
+# console that records the power-off. Its console is what says it is going, and
+# no session's end stops the multi-user target, so that answer waits for QEMU.
+ANSWERS=1 CONSOLE='[  99.000000] Stopped target multi-user.target' VM_STATUS='VM status: running' lose 'exit 255'
+check_contains "$err" "what stopped it: the guest powered itself off" \
+    "a guest that answers while its console records the shutdown is the power-off"
+check_lacks "$err" "not the guest: it is up and answers" "and is not the guest that answers"
+
 # A STUCK STOP JOB HOLDS THE SHUTDOWN UP: one waited 25s in
 # systemd-random-seed, and the guest outlived the few looks a hang gets.
 ENDS_AFTER=7 CONSOLE='[  99.000000] systemd[1]: Stopping dbus.service - D-Bus System Message Bus...' \

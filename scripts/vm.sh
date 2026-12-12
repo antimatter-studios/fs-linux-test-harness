@@ -666,26 +666,43 @@ save_boot_console() {
 # answers is reported as both. All of it is on stderr and the status is not
 # touched: a consumer may read either. Status 255 is the only one that costs this.
 report_lost_guest() {
-    local alive=0 status="" answered=0 tries=0 limit console free dir overlay
+    local alive=0 status="" answered=0 stopping=0 tries=0 limit console free dir overlay
     echo "vm: exit 255: ssh lost its connection to the guest, or the command itself exited 255." >&2
 
     # A guest shutting down drops its connections a moment before QEMU ends. A
     # look at that moment finds QEMU running and a guest that does not answer,
     # which is not a hang, so that answer has to hold before it is believed.
+    #
+    # A GUEST THAT IS STOPPING ANSWERS TOO. systemd stops ssh late in the
+    # shutdown, so a connection taken just after the call broke succeeds, and
+    # that answer was believed at once: CI run 48941972472 read "not the guest:
+    # it is up and answers" over a console that records the power-off, kept the
+    # guest, and the step after it found the guest still running. The guest's own
+    # console is what says it is going, and no session's end prints the target
+    # it stops there, so the answer is asked again until QEMU ends.
     while :; do
         alive=0
         engine_alive "$(engine_identity)" || alive=$?
         [ "$alive" -eq 0 ] || break
         status="$(engine_vm_status)" || status=""
         case "$status" in *'VM status: paused'*) break ;; esac
+        console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
         if engine_guest_answers; then
+            case "$console" in
+                *'Power down'* | *'System halted'* | *'Reached target shutdown'* | *'Stopped target multi-user.target'*)
+                    stopping=1
+                    tries=$((tries + 1))
+                    [ "$tries" -lt "$LOST_GUEST_POWEROFF_TRIES" ] || break
+                    sleep "$LOST_GUEST_RETRY_WAIT"
+                    continue
+                    ;;
+            esac
             answered=1
             break
         fi
         tries=$((tries + 1))
         # A slow shutdown drops ssh long before QEMU ends: while the console
         # says it is shutting down, wait for QEMU instead of calling it a hang.
-        console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
         case "$console" in
             *'Power down'* | *'System halted'* | *'Stopping '*) limit="$LOST_GUEST_POWEROFF_TRIES" ;;
             *) limit="$LOST_GUEST_TRIES" ;;
@@ -716,6 +733,8 @@ report_lost_guest() {
             *)
                 if [ "$answered" = 1 ]; then
                     echo "vm: what stopped it: not the guest: it is up and answers, so ssh lost its connection, or the command itself exited 255." >&2
+                elif [ "$stopping" = 1 ]; then
+                    echo "vm: what stopped it: the guest powered itself off; it was stopping when ssh lost its connection, and its console records the shutdown." >&2
                 else
                     echo "vm: what stopped it: QEMU is running and the guest does not answer: it hung or it crashed." >&2
                 fi
