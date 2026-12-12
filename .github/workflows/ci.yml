@@ -268,21 +268,23 @@ jobs:
           # runner, and ran past them on one slower. They share nothing, so they run
           # side by side, each about half as long; tests/smoke-parts.sh holds that
           # every step is in a half and every guest runs both.
-          # THE SHARED GUEST'S HALF IS THE ENGINE WITHOUT VAGRANT (#355): the
-          # core half boots that guest from its pinned base disk, which the QEMU
-          # engine prepares and boots, so both guests run it on every pull
-          # request. The guests half still builds a run profile and boots two of
-          # its guests, which only Vagrant proves so far.
+          # THE SHARED GUEST'S HALVES ARE THE ENGINE WITHOUT VAGRANT (#355):
+          # the core half boots that guest from its pinned base disk, which the
+          # QEMU engine prepares and boots, and the guests half builds a run
+          # profile whose preparation is in the guest, which the same engine now
+          # prepares and boots. Both guests run both halves on every pull request.
           - guest: debian-12
             part: core
             engine: qemu
           - guest: debian-12
             part: guests
+            engine: qemu
           - guest: debian-13
             part: core
             engine: qemu
           - guest: debian-13
             part: guests
+            engine: qemu
           - guest: debian-13
             suite: zfs-gated
             zfs: true
@@ -338,8 +340,8 @@ jobs:
       # Restore only: box-cache.yml saves the entry from main, which every
       # pull request and merge queue run can read; a save here would sit on
       # this run's own ref, where no other queue run can (#148).
-      # The ZFS legs and the shared guests' core legs boot the published disk
-      # instead. If a profile prepares one, Vagrant downloads the box itself.
+      # The ZFS legs and the shared guests' legs boot a published disk or a
+      # profile instead. If a profile prepares one, Vagrant downloads the box.
       - name: Restore the Vagrant box
         if: "!matrix.zfs && matrix.engine != 'qemu'"
         uses: actions/cache/restore@v4
