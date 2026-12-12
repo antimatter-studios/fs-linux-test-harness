@@ -418,4 +418,33 @@ check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 2 "the preparation bo
 check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $BASE $(engine_qemu_kept_disk)" "the kept disk is made over the published base"
 check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $(engine_qemu_kept_disk) $(engine_qemu_run_disk)" "and the run disk over the kept one"
 
+# --- a run profile prepared in the guest ------------------------------------------
+
+# A PROFILE WITH NO HOST HALF IS PREPARED IN THE GUEST (lib/profile.sh): its
+# preparation boot starts from the guest's pinned base disk, and the disk it keeps
+# is the profile. The published-disk lookup is a stub here; tests/zfs-disk.sh
+# proves the real download and its checks.
+PROFILE_HARNESS="$SANDBOX/profile-harness"
+mkdir -p "$PROFILE_HARNESS/guest-disks"
+cp -R "$REPO/scripts" "$PROFILE_HARNESS/scripts"
+cat > "$PROFILE_HARNESS/scripts/published-disk.py" <<'STUB_PD'
+import os
+print(os.path.join(os.environ["STUBDIR"], "base.qcow2"))
+STUB_PD
+printf 'base\n' > "$STUBDIR/base.qcow2"
+: > "$PROFILE_HARNESS/guest-disks/debian-12-amd64.json"
+rm -f "$FLTH_MACHINE_DIR/published-base"
+: > "$STUBDIR/qemu-launches"
+check_eq "$(FLTH_PROFILE_ID=smoke FLTH_HARNESS="$PROFILE_HARNESS" up --persist)" 0 \
+    "a profile prepared in the guest boots from its base disk"
+check_contains "$(cat "$SANDBOX/up-err")" "using the verified published debian-12 disk" "and says which base it starts from"
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$STUBDIR/base.qcow2" "the base disk is what the machine boots"
+
+rm -f "$FLTH_MACHINE_DIR/published-base"
+: > "$STUBDIR/qemu-launches"
+check_eq "$(FLTH_PROFILE_ID=smoke FLTH_HARNESS="$PROFILE_HARNESS" up)" 1 \
+    "a profile prepared in the guest does not boot before that preparation"
+check_contains "$(cat "$SANDBOX/up-err")" "boots only a published disk" "and says it has no disk yet"
+check_eq "$([ -s "$STUBDIR/qemu-launches" ] && echo started || echo none)" none "no QEMU was started"
+
 finish engine-qemu

@@ -118,8 +118,8 @@ files.each do |wf|
       check legs.select { |leg| leg["engine"] == "qemu" && leg["suite"] }.map { |leg| leg["suite"] } == ["zfs-qemu"],
             "#{wf}: the ZFS profile is proven on the QEMU engine by the zfs-qemu leg"
       check legs.select { |leg| leg["engine"] == "qemu" && !leg["suite"] }.map { |leg| "#{leg["guest"]} #{leg["part"]}" }.sort ==
-            ["debian-12 core", "debian-13 core"],
-            "#{wf}: each shared guest's core half is proven on the QEMU engine"
+            ["debian-12 core", "debian-12 guests", "debian-13 core", "debian-13 guests"],
+            "#{wf}: each shared guest's two halves are proven on the QEMU engine"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end

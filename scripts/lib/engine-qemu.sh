@@ -371,7 +371,11 @@ engine_up() {
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
     rm -f "$(engine_qemu_up_log)"
-    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] && [ -z "${FLTH_PROFILE_ID:-}" ]; then
+    # A MACHINE WITH NO PROFILE, AND A PROFILE PREPARED IN THE GUEST, start from
+    # the guest's pinned base disk: that preparation boot runs the guest's own
+    # setup (lib/profile.sh's profile_prepare), and its kept disk is the profile.
+    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] &&
+        { [ -z "${FLTH_PROFILE_ID:-}" ] || [ "${1:-}" = --persist ]; }; then
         engine_qemu_guest_base || return 1
     fi
     if [ ! -s "$FLTH_MACHINE_DIR/published-base" ]; then
