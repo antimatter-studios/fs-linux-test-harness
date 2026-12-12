@@ -42,7 +42,6 @@ DISK_BUILDER = "${{ inputs.architecture == 'arm64' && 'linux-arm64' || 'linux-x6
 EXPECTED = {
   "ci.yml" => { "changes" => "linux-x64", "unit-linux" => "linux-x64", "unit-macos" => "macos-arm64",
                 "smoke-x86_64" => "linux-x64-kvm", "layer-x86_64" => "linux-x64-kvm", "smoke-tcg" => "linux-x64", "ci-ok" => "linux-x64", "release" => "linux-x64" },
-  "box-cache.yml" => { "save" => "linux-x64-kvm" },
   "kvm-probe.yml" => { "probe-arm64" => "linux-arm64", "probe-x64" => "linux-x64-kvm",
                        "debian-13-boot" => "linux-x64-kvm", "virtiofs-hotplug" => "linux-x64-kvm" },
   "macos-host.yml" => { "host" => "macos-arm64" },
@@ -113,13 +112,12 @@ files.each do |wf|
       legs = job.dig("strategy", "matrix", "include") || []
       check legs.select { |leg| leg["hosted"] }.map { |leg| leg["suite"] } == ["zfs-hosted"],
             "#{wf}: only the hosted ZFS smoke leg overrides the gate"
-      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted zfs-qemu],
-            "#{wf}: the ZFS profile runs on both KVM paths, and on the QEMU engine"
-      check legs.select { |leg| leg["engine"] == "qemu" && leg["suite"] }.map { |leg| leg["suite"] } == ["zfs-qemu"],
-            "#{wf}: the ZFS profile is proven on the QEMU engine by the zfs-qemu leg"
-      check legs.select { |leg| leg["engine"] == "qemu" && !leg["suite"] }.map { |leg| "#{leg["guest"]} #{leg["part"]}" }.sort ==
-            ["debian-12 core", "debian-12 guests", "debian-13 core", "debian-13 guests"],
-            "#{wf}: each shared guest's two halves are proven on the QEMU engine"
+      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted],
+            "#{wf}: the ZFS profile runs on both KVM paths"
+      check job.dig("env", "FLTH_ENGINE") == "qemu",
+            "#{wf}: #{id} boots every leg on the QEMU engine"
+      check legs.none? { |leg| leg.key?("engine") },
+            "#{wf}: no leg names an engine of its own"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end

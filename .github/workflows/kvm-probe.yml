@@ -95,6 +95,9 @@ jobs:
     needs: debian-13-boot-gate
     runs-on: ${{ needs.debian-13-boot-gate.outputs.runner }}
     timeout-minutes: 40
+    env:
+      # THE ENGINE, WITHOUT VAGRANT: the guest boots from its pinned base disk.
+      FLTH_ENGINE: qemu
     steps:
       - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -102,14 +105,8 @@ jobs:
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
       - uses: ./.github/actions/install-virtiofsd
-      - name: KVM, QEMU and Vagrant
+      - name: KVM and QEMU
         run: scripts/ci-setup-linux.sh
-      - name: Fetch the pinned boxes
-        run: |
-          for guest in debian-12 debian-13; do
-            FLTH_VM_GUEST="$guest" scripts/ci-setup-linux.sh --add-box
-          done
-          find ~/.vagrant.d/boxes -type f | xargs ls -l
       - name: The harness's own QEMU command line for the Debian 13 box
         run: |
           set +e
@@ -130,7 +127,12 @@ jobs:
       - name: Boot the Debian 13 box with each of the harness's additions
         run: |
           set +e
-          img="$(find ~/.vagrant.d/boxes -path "*debian-13*" -name '*.img' | head -1)"
+          # THE BOX IMAGE COMES FROM THE BOX (scripts/guest-layer.sh): its
+          # catalogue pins the URL and SHA-256, and no Vagrant cache is read.
+          export FLTH_LAYER_DIR="$RUNNER_TEMP/probe-layers"
+          pin="$(bash scripts/guest-layer.sh box-pin debian-13)" || exit 1
+          img="$(bash scripts/guest-layer.sh box-image ${pin% *} ${pin#* })" || exit 1
+          ls -l "$img"
           run() {
             tag="$1"; shift
             qemu-img create -q -f qcow2 -F qcow2 -b "$img" "/tmp/$tag.qcow2"
