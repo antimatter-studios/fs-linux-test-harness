@@ -169,6 +169,7 @@ box_image() {
         FLTH_LAYER_BOX_CATALOG="$catalogue" FLTH_LAYER_BOX_CACHE="$boxcache" FLTH_LAYER_ARCH=x86_64 \
         layer box-image "${box_name:-cloud-image/debian-12}" "${version:-1}" 2>"$tmp/box-err"
 }
+# shellcheck disable=SC2034  # read inside check's eval
 image="$(box_image)"
 check "the box image is unpacked from the box the catalogue pins" '[ -f "$image" ] && [ "$(cat "$image")" = image ]'
 check "and it is read only" '[ ! -w "$image" ]'
