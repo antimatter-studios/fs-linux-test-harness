@@ -112,13 +112,12 @@ files.each do |wf|
       legs = job.dig("strategy", "matrix", "include") || []
       check legs.select { |leg| leg["hosted"] }.map { |leg| leg["suite"] } == ["zfs-hosted"],
             "#{wf}: only the hosted ZFS smoke leg overrides the gate"
-      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted zfs-qemu],
-            "#{wf}: the ZFS profile runs on both KVM paths, and on the QEMU engine"
-      check legs.select { |leg| leg["engine"] == "qemu" && leg["suite"] }.map { |leg| leg["suite"] } == ["zfs-qemu"],
-            "#{wf}: the ZFS profile is proven on the QEMU engine by the zfs-qemu leg"
-      check legs.select { |leg| leg["engine"] == "qemu" && !leg["suite"] }.map { |leg| "#{leg["guest"]} #{leg["part"]}" }.sort ==
-            ["debian-12 core", "debian-12 guests", "debian-13 core", "debian-13 guests"],
-            "#{wf}: each shared guest's two halves are proven on the QEMU engine"
+      check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted],
+            "#{wf}: the ZFS profile runs on both KVM paths"
+      check job.dig("env", "FLTH_ENGINE") == "qemu",
+            "#{wf}: #{id} boots every leg on the QEMU engine"
+      check legs.none? { |leg| leg.key?("engine") },
+            "#{wf}: no leg names an engine of its own"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end

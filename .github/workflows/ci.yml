@@ -278,23 +278,19 @@ jobs:
           # runner, and ran past them on one slower. They share nothing, so they run
           # side by side, each about half as long; tests/smoke-parts.sh holds that
           # every step is in a half and every guest runs both.
-          # THE SHARED GUEST'S HALVES ARE THE ENGINE WITHOUT VAGRANT (#355):
-          # the core half boots that guest from its pinned base disk, which the
-          # QEMU engine prepares and boots, and the guests half builds a run
-          # profile whose preparation is in the guest, which the same engine now
-          # prepares and boots. Both guests run both halves on every pull request.
+          # THE SHARED GUEST'S HALVES, ON THE ONLY ENGINE (#355): the core
+          # half boots that guest from its pinned base disk, which the QEMU
+          # engine prepares and boots, and the guests half builds a run profile
+          # whose preparation is in the guest, which the same engine prepares
+          # and boots. Both guests run both halves on every pull request.
           - guest: debian-12
             part: core
-            engine: qemu
           - guest: debian-12
             part: guests
-            engine: qemu
           - guest: debian-13
             part: core
-            engine: qemu
           - guest: debian-13
             part: guests
-            engine: qemu
           - guest: debian-13
             suite: zfs-gated
             zfs: true
@@ -302,25 +298,15 @@ jobs:
             suite: zfs-hosted
             zfs: true
             hosted: true
-          # THE SAME PROFILE ON THE ENGINE WITHOUT VAGRANT (#355). The ZFS
-          # profile is a published disk, which is all the QEMU engine boots; this
-          # leg is the proof that it boots a host-prepared profile, before
-          # Vagrant goes.
-          # On the gate's own KVM runner, as zfs-gated is: only zfs-hosted
-          # overrides the gate.
-          - guest: debian-13
-            suite: zfs-qemu
-            zfs: true
-            engine: qemu
     env:
       # The guest smoke.sh boots, and the guest whose box ci-setup-linux.sh
       # caches.
       FLTH_SMOKE_GUEST: ${{ matrix.guest }}
       FLTH_VM_GUEST: ${{ matrix.guest }}
       FLTH_SMOKE_PART: ${{ matrix.part }}
-      # THE ENGINE, per leg. Vagrant is the default until both have run side
-      # by side for a release (#355); the zfs-qemu leg is the QEMU engine.
-      FLTH_ENGINE: ${{ matrix.engine || 'vagrant' }}
+      # THE ENGINE: the QEMU engine is the only one (#355), so every leg
+      # boots its guest from a pin, and no leg names an engine of its own.
+      FLTH_ENGINE: qemu
       # vm.sh's host check measures the runner pod's limit minus what the pod
       # already uses (about 2900 MiB in a 4 GiB pod), then keeps a workstation's
       # 2048 MiB back on top, which refuses even the 1408 MiB KVM guest. The pod
