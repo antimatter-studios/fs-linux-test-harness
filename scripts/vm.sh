@@ -66,6 +66,9 @@ CONSOLE_TAIL_LINES=60
 LOST_GUEST_CONSOLE_LINES=20
 LOST_GUEST_TRIES=5
 LOST_GUEST_RETRY_WAIT=3
+# A guest that is shutting down can take minutes in a stuck service stop, and
+# it drops ssh first. While its console says so, wait this many tries instead.
+LOST_GUEST_POWEROFF_TRIES=40
 
 usage() {
     sed -n '3,21p' "$SELF" | sed 's/^# \{0,1\}//'
@@ -250,6 +253,17 @@ up_lock_take() {
 # reclamation: a caller that read a dead pid must not remove a live caller's
 # replacement directory. The guard file stays at one inode; descriptor 4 holds
 # its kernel lock only for this short check, never for the boot or setup.
+# A KILLED PROCESS THAT IS NOT REAPED YET STILL ANSWERS `kill -0`: it holds
+# nothing and its teardown will not run, so it must not keep a session's end from
+# stopping the boot that process left (#134). Read the state as well.
+up_owner_alive() {
+    local state
+    kill -0 "$1" 2>/dev/null || return 1
+    state="$(ps -o stat= -p "$1" 2>/dev/null)" || return 1
+    case "$state" in '' | Z*) return 1 ;; esac
+    return 0
+}
+
 up_lock_try() {
     local lock="$FLTH_MACHINE_DIR/up.lock" owner
     exec 4>> "$FLTH_MACHINE_DIR/up.lock.guard" || return 1
@@ -259,7 +273,7 @@ up_lock_try() {
     fi
     until mkdir "$lock" 2>/dev/null; do
         owner="$(cat "$lock/pid" 2>/dev/null || true)"
-        if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then
+        if [ -z "$owner" ] || up_owner_alive "$owner"; then
             exec 4>&-
             return 1
         fi
@@ -424,7 +438,7 @@ boot_stopped_short() {
     local owner
     [ -f "$(unfinished_boot_marker)" ] || return 1
     owner="$(cat "$FLTH_MACHINE_DIR/up.lock/pid" 2>/dev/null || true)"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    if [ -n "$owner" ] && up_owner_alive "$owner"; then
         return 1
     fi
     return 0
@@ -652,7 +666,7 @@ save_boot_console() {
 # answers is reported as both. All of it is on stderr and the status is not
 # touched: a consumer may read either. Status 255 is the only one that costs this.
 report_lost_guest() {
-    local alive=0 status="" answered=0 tries=0 console free dir overlay
+    local alive=0 status="" answered=0 tries=0 limit console free dir overlay
     echo "vm: exit 255: ssh lost its connection to the guest, or the command itself exited 255." >&2
 
     # A guest shutting down drops its connections a moment before QEMU ends. A
@@ -669,7 +683,14 @@ report_lost_guest() {
             break
         fi
         tries=$((tries + 1))
-        [ "$tries" -lt "$LOST_GUEST_TRIES" ] || break
+        # A slow shutdown drops ssh long before QEMU ends: while the console
+        # says it is shutting down, wait for QEMU instead of calling it a hang.
+        console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
+        case "$console" in
+            *'Power down'* | *'System halted'* | *'Stopping '*) limit="$LOST_GUEST_POWEROFF_TRIES" ;;
+            *) limit="$LOST_GUEST_TRIES" ;;
+        esac
+        [ "$tries" -lt "$limit" ] || break
         sleep "$LOST_GUEST_RETRY_WAIT"
     done
 
@@ -678,7 +699,7 @@ report_lost_guest() {
         echo "vm: what stopped it: unknown; the process table could not be read." >&2
     elif [ "$alive" -ne 0 ]; then
         case "$console" in
-            *'Power down'* | *'System halted'*)
+            *'Power down'* | *'System halted'* | *'Stopping '* | *'Shutting down'*)
                 echo "vm: what stopped it: the guest powered itself off; QEMU then ended." >&2 ;;
             *)
                 echo "vm: what stopped it: QEMU ended and the guest's console records no power-off: it was killed or it crashed." >&2 ;;

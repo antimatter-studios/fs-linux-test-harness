@@ -26,6 +26,8 @@
 #   guest_answers  present: engine_guest_answers says the guest answers
 #   ends_on_probe  present: the VM stops when the guest is first probed, as one
 #                  shutting down does just after it drops its connections
+#   ends_after_probes  a number: the VM stops after that many guest probes, for a
+#                  slow shutdown a stuck service stop holds up
 #   gate_up        present: a successful up writes gate_up.reached and waits for
 #                  this file to go, with the VM not yet running
 #   host-bin       made by the engine: a `sync` that logs, first on every guest
@@ -283,9 +285,20 @@ engine_guest_report() {
 
 engine_guest_answers() {
     stub_log guest-answers
+    local left
     if [ -f "$STUB/ends_on_probe" ]; then
         rm -f "$STUB/ends_on_probe"
         echo stopped > "$STUB/state"
+    fi
+    if [ -f "$STUB/ends_after_probes" ]; then
+        left="$(cat "$STUB/ends_after_probes")"
+        left=$((left - 1))
+        if [ "$left" -le 0 ]; then
+            rm -f "$STUB/ends_after_probes"
+            echo stopped > "$STUB/state"
+        else
+            printf '%s\n' "$left" > "$STUB/ends_after_probes"
+        fi
     fi
     [ -f "$STUB/guest_answers" ]
 }
