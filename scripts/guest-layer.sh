@@ -65,16 +65,123 @@ layer_key() {
     } | sha
 }
 
-# The box's disk as Vagrant stores it.
+# The box's URL and the SHA-256 of what it downloads, from its catalogue.
+layer_box_source() {
+    local box="$1" version="$2" arch="$3" file rc
+    for file in "${FLTH_LAYER_BOX_CATALOG:-$GUEST_LAYER_HERE/../vagrant/boxes}"/*.json; do
+        [ -f "$file" ] || continue
+        python3 -I - "$file" "$box" "$version" "$arch" <<'PY_SOURCE'
+import json
+import sys
+
+path, box, version, arch = sys.argv[1:5]
+try:
+    entry = json.load(open(path))
+except ValueError:
+    sys.exit(1)
+if entry.get("name") != box:
+    sys.exit(2)
+# An older box's entry names one release and its own checksum, with no
+# architecture to choose: the rpi box is that shape.
+if not entry.get("versions"):
+    providers = [entry] if entry.get("sha256") else []
+else:
+    providers = [p for v in entry["versions"] if v.get("version") == version
+                 for p in v.get("providers", [])
+                 if p.get("name") == "libvirt" and p.get("architecture") == arch
+                 and p.get("checksum_type") == "sha256"]
+if len(providers) != 1:
+    sys.exit(3)
+print(providers[0]["url"])
+print(providers[0].get("checksum") or providers[0]["sha256"])
+PY_SOURCE
+        rc=$?
+        case "$rc" in
+            0) return 0 ;;
+            2) continue ;;
+            3) say "no $arch box $box $version in $file"; return 1 ;;
+            *) say "the catalogue entry $file is not readable"; return 1 ;;
+        esac
+    done
+    say "no catalogue entry for the box $box"
+    return 1
+}
+
+# THE BOX'S IMAGE COMES FROM THE BOX ITSELF, NOT VAGRANT'S CACHE: the box its
+# catalogue pins is downloaded, its SHA-256 checked, and its box.img unpacked into
+# a cache the next build reads. What Vagrant's cache held was the same image,
+# unpacked by `vagrant box add`, which is the only thing this needed it for.
 layer_box_image() {
-    local dir found
-    dir="${VAGRANT_HOME:-$HOME/.vagrant.d}/boxes/${1//\//-VAGRANTSLASH-}/$2"
-    found="$(find "$dir" -type f -name '*.img' -path '*libvirt*' 2>/dev/null)"
-    case "$found" in
-        '') say "no box image under $dir"; return 1 ;;
-        *$'\n'*) say "more than one box image under $dir"; return 1 ;;
+    local box="$1" version="$2" arch source url want cache dir image sum work
+    arch="${FLTH_LAYER_ARCH:-$(uname -m)}"
+    case "$arch" in
+        x86_64) arch=amd64 ;;
+        aarch64) arch=arm64 ;;
+        *) say "no box image for $arch"; return 1 ;;
     esac
-    printf '%s\n' "$found"
+    source="$(layer_box_source "$box" "$version" "$arch")" || return 1
+    url="$(printf '%s\n' "$source" | sed -n 1p)"
+    want="$(printf '%s\n' "$source" | sed -n 2p)"
+    # The cache sits with the layers it is built into, which layer_root has
+    # already judged: one this job writes, or one only somebody else may write.
+    cache="${FLTH_LAYER_BOX_CACHE:-${FLTH_LAYER_DIR:?set FLTH_LAYER_DIR}/boxes}"
+    dir="$cache/${box//\//-}-$version-$arch"
+    image="$dir/box.img"
+    if [ -f "$dir/pinned" ] && [ "$(cat "$dir/pinned")" = "$want" ] && [ -f "$image" ]; then
+        printf '%s\n' "$image"
+        return 0
+    fi
+    [ -d "$cache" ] || mkdir -p "$cache" || { say "no box cache at $cache"; return 1; }
+    # 775 is the umask of a group-writable host: a cache only this job writes,
+    # as layer_root's, or one somebody else made and only reads.
+    chmod go-w "$cache" 2>/dev/null || true
+    # A cache is this machine's or this job's, not one somebody else writes: what
+    # it holds is only as good as that.
+    { cache_trusted "$cache" && cache_trusted "$dir"; } || { say "not reading or writing $cache: somebody else can write it"; return 1; }
+    if [ -e "$dir" ]; then
+        if [ -f "$dir/pinned" ] && [ "$(cat "$dir/pinned")" = "$want" ] && [ -f "$image" ]; then
+            printf '%s\n' "$image"
+            return 0
+        fi
+        rm -rf "$dir" || return 1
+    fi
+    work="$cache/.unpack.$version.$$"
+    rm -rf "$work"
+    mkdir -p "$work" || return 1
+    if ! curl -fsSL --proto =https --proto-redir =https --retry 5 --retry-all-errors \
+            --speed-limit 100000 --speed-time 60 -o "$work/box" "$url"; then
+        say "the download of $url failed"
+        rm -rf "$work"
+        return 1
+    fi
+    sum="$(sha < "$work/box")"
+    if [ "$sum" != "$want" ]; then
+        say "the box $url is $sum, pinned $want"
+        rm -rf "$work"
+        return 1
+    fi
+    if ! tar -xzf "$work/box" -C "$work" box.img || [ ! -f "$work/box.img" ]; then
+        say "the box $url holds no box.img"
+        rm -rf "$work"
+        return 1
+    fi
+    rm -f "$work/box"
+    "$QEMU_IMG" check -q "$work/box.img" >/dev/null 2>&1 || {
+        say "the box's image fails qemu-img check"
+        rm -rf "$work"
+        return 1
+    }
+    if ! { chmod a-w "$work/box.img" && printf '%s\n' "$want" > "$work/pinned" &&
+        chmod go-w "$work/box.img" "$work/pinned"; }; then
+        rm -rf "$work"
+        return 1
+    fi
+    # The whole folder takes the name at once, or another build did first.
+    if ! mv "$work" "$dir" 2>/dev/null; then
+        rm -rf "$work"
+    fi
+    [ -f "$image" ] || { say "the box image did not reach $image"; return 1; }
+    printf '%s\n' "$image"
 }
 
 # layer_check <dir> <key> <box-image>: whether the directory is that layer, whole.

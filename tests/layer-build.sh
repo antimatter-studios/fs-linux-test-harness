@@ -62,9 +62,29 @@ make_consumer "$SANDBOX/c" layer-test
 export FLTH_CONFIG="$SANDBOX/c/fs-linux-test-harness.toml"
 cd "$SANDBOX/c" || exit 1
 pin="$(sed -n 's/^ *"debian-12" => \["cloud-image\/debian-12", "\([^"]*\)"\].*/\1/p' "$REPO/vagrant/Vagrantfile" | sed -n 1p)"
-export VAGRANT_HOME="$SANDBOX/vh"
-box="$VAGRANT_HOME/boxes/cloud-image-VAGRANTSLASH-debian-12/$pin/amd64/libvirt/box.img"
-mkdir -p "$(dirname "$box")" && echo box > "$box"
+# THE BOX IMAGE COMES FROM THE BOX ITSELF: the catalogue pins its URL and its
+# SHA-256, and the box's box.img is unpacked from it (tests/guest-layer.sh).
+printf 'box\n' > "$SANDBOX/box.img"
+tar -czf "$SANDBOX/box.box" -C "$SANDBOX" box.img
+sum="$( { sha256sum "$SANDBOX/box.box" 2>/dev/null || shasum -a 256 "$SANDBOX/box.box"; } | awk '{print $1}')"
+mkdir -p "$SANDBOX/catalogue"
+cat > "$SANDBOX/catalogue/debian-12.json" <<JSON
+{"name": "cloud-image/debian-12", "versions": [{"version": "$pin", "providers": [
+ {"name": "libvirt", "architecture": "amd64", "checksum_type": "sha256",
+  "url": "https://boxes.example/debian-12.box", "checksum": "$sum"}]}]}
+JSON
+cat > "$BIN/curl" <<'STUB'
+#!/usr/bin/env bash
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -o ]; then cp "$STUB_BOX" "$2"; exit 0; fi
+    shift
+done
+exit 3
+STUB
+chmod +x "$BIN/curl"
+export STUB_BOX="$SANDBOX/box.box"
+export FLTH_LAYER_BOX_CATALOG="$SANDBOX/catalogue" FLTH_LAYER_BOX_CACHE="$SANDBOX/layers/boxes"
+box="$FLTH_LAYER_BOX_CACHE/cloud-image-debian-12-$pin-amd64/box.img"
 export RUNNER_TEMP="$SANDBOX" FLTH_LAYER_DIR="$SANDBOX/layers" FLTH_LAYER_SETUP="$SANDBOX/setup.sh"
 echo 'true' > "$FLTH_LAYER_SETUP"
 steps() { grep -E '^(setup|scrub|poweroff)$|^vagrant (up|destroy)' "$STUBDIR/log" | awk '{print ($1 == "vagrant") ? $2 : $1}' | tr '\n' ' '; }
@@ -72,7 +92,10 @@ steps() { grep -E '^(setup|scrub|poweroff)$|^vagrant (up|destroy)' "$STUBDIR/log
 : > "$STUBDIR/log"; touch "$STUBDIR/setup-fails"
 bash "$REPO/scripts/layer-build.sh" > "$SANDBOX/out" 2>&1
 check_eq "$?" 1 "a failing setup fails the build"
-check_eq "$(find "$FLTH_LAYER_DIR" -mindepth 1 | wc -l | tr -d ' ')" 0 "and keeps neither a layer nor the building machine"
+# The box's image is a cache beside the layers, not a layer: what a failed
+# build must not keep is the layer it was making and the machine it made it on.
+check_eq "$(find "$FLTH_LAYER_DIR" \( -name 'layer.qcow2' -o -name '.machine.*' -o -name '.building*' \) | wc -l | tr -d ' ')" 0 \
+    "and keeps neither a layer nor the building machine"
 rm -f "$STUBDIR/setup-fails"
 
 : > "$STUBDIR/log"
@@ -83,7 +106,8 @@ check_contains "$(steps)" "destroy" "the building machine is destroyed"
 check_eq "$(grep '^vagrant up' "$STUBDIR/log" | grep -vc 'layer= build=1')" 0 "every building boot is over the box and keeps its SSH key"
 layer="$(find "$FLTH_LAYER_DIR" -name layer.qcow2)"
 check_eq "$(head -n 1 "$layer")" "backing $box" "the layer is over the box image"
-check_eq "$(find "$FLTH_LAYER_DIR" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" 1 "and is all that is left"
+check_eq "$(find "$FLTH_LAYER_DIR" -mindepth 1 -maxdepth 1 ! -name boxes | wc -l | tr -d ' ')" 1 \
+    "and is all that is left, beside the box cache it was built from"
 
 . "$REPO/scripts/lib/common.sh"
 flth_load
