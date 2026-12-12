@@ -39,10 +39,12 @@ vm up >/dev/null 2>&1 || bad "the stub VM did not come up"
 # lose <how the guest ends the call> [vm.sh command] -- sets $rc, $out and $err.
 lose() {
     local script="$1" command="${2:-exec}"
-    rm -f "$STUB/vm_status" "$STUB/guest_answers" "$STUB/ends_on_probe" "$STUB/ps_unreadable"
+    rm -f "$STUB/vm_status" "$STUB/guest_answers" "$STUB/ends_on_probe" \
+        "$STUB/ends_after_probes" "$STUB/ps_unreadable"
     [ -z "${VM_STATUS:-}" ] || printf '%s\n' "$VM_STATUS" > "$STUB/vm_status"
     [ -z "${ANSWERS:-}" ] || : > "$STUB/guest_answers"
     [ -z "${ENDS:-}" ] || : > "$STUB/ends_on_probe"
+    [ -z "${ENDS_AFTER:-}" ] || printf '%s\n' "$ENDS_AFTER" > "$STUB/ends_after_probes"
     printf '%s\n' "${CONSOLE:-[    1.000000] the last line the guest printed}" > "$STUB/console.log"
     stub_reset_calls
     rc=0
@@ -117,6 +119,19 @@ ENDS=1 CONSOLE='[  99.000000] reboot: Power down' VM_STATUS='VM status: running'
 check_contains "$err" "what stopped it: the guest powered itself off" \
     "a guest found shutting down is reported as powered off once QEMU has ended"
 check_lacks "$err" "hung or it crashed" "and not as hung"
+
+# A STUCK STOP JOB HOLDS THE SHUTDOWN UP: one waited 25s in
+# systemd-random-seed, and the guest outlived the few looks a hang gets.
+ENDS_AFTER=7 CONSOLE='[  99.000000] systemd[1]: Stopping dbus.service - D-Bus System Message Bus...' \
+    VM_STATUS='VM status: running' lose 'exit 255'
+check_contains "$err" "what stopped it: the guest powered itself off" \
+    "a slow shutdown is still reported as a power-off, not a hang"
+check_lacks "$err" "hung or it crashed" "and not as hung"
+
+# The same guest with no shutdown on its console is a hang, not a power-off.
+ENDS_AFTER=7 CONSOLE='[  99.000000] an ordinary line' VM_STATUS='VM status: running' lose 'exit 255'
+check_contains "$err" "what stopped it: QEMU is running and the guest does not answer" \
+    "a guest that stops answering with no shutdown on its console hung"
 
 # --- every path into the guest --------------------------------------------
 

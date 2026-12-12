@@ -86,4 +86,35 @@ wait "$first" || bad "the first contender failed ($(cat "$LOCK_CASE/first.log"))
 wait "$second" || bad "the second contender failed ($(cat "$LOCK_CASE/second.log"))"
 check_eq "$([ -d "$FLTH_MACHINE_DIR/up.lock" ] && echo held || echo free)" free \
     'the holder releases its directory lock'
+
+# A KILLED `up` THAT IS NOT REAPED IS A ZOMBIE (#134): `kill -0` answers for
+# it, but it holds nothing and will never run its teardown, so the lock is free
+# and the boot it left can be stopped instead of being kept running.
+perl -e 'my $c = fork; exit 0 unless $c; sleep 60' &
+keeper=$!
+# The child is found from the process table, not pgrep: macOS's pgrep does not
+# list a zombie, and a zombie is exactly what this case needs.
+zombie=""
+n=0
+while [ -z "$zombie" ] && [ "$n" -lt 100 ]; do
+    zombie="$(ps -axo pid=,ppid=,stat= 2>/dev/null |
+        awk -v p="$keeper" '$2 == p && substr($3, 1, 1) == "Z" { print $1; exit }')"
+    [ -n "$zombie" ] || command -p sleep 0.05
+    n=$((n + 1))
+done
+check_eq "$([ -n "$zombie" ] && echo found)" found "a killed up is a zombie its parent has not reaped"
+check_eq "$(bash -c '. "$LOCK_FUNCTIONS"; up_owner_alive "$1" && echo alive || echo dead' _ "$zombie")" dead \
+    "and a zombie owner is not alive"
+mkdir -p "$FLTH_MACHINE_DIR/up.lock"
+printf '%s\n' "$zombie" > "$FLTH_MACHINE_DIR/up.lock/pid" || bad 'the zombie owner was not recorded'
+LOCK_PAUSE=no LOCK_NAME=zombie bash "$SANDBOX/contender.sh" > "$LOCK_CASE/zombie.log" 2>&1
+check_eq "$(cat "$LOCK_CASE/zombie.status" 2>/dev/null)" 0 'a zombie owner leaves the lock free'
+mkdir -p "$FLTH_MACHINE_DIR/up.lock"
+printf '%s\n' "$zombie" > "$FLTH_MACHINE_DIR/up.lock/pid"
+: > "$FLTH_MACHINE_DIR/boot-unfinished"
+check_eq "$(bash -c '. "$LOCK_FUNCTIONS"; boot_stopped_short; echo $?' 2>/dev/null)" 0 \
+    'a zombie up leaves an unfinished boot to be stopped'
+rm -f "$FLTH_MACHINE_DIR/boot-unfinished"
+kill -KILL "$keeper" 2>/dev/null
+wait "$keeper" 2>/dev/null || true
 finish up-lock-race
