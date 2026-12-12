@@ -78,6 +78,23 @@ git -C "$TREE" tag v1.4.0
 run_guard v1.4.0
 check_eq "$RESULT" 1 "a README of another project fails even with vm.sh"
 
+# Only tags from the floor on are checked by default; an older bad tag is
+# history (v0.12.1 is left alone by #365) unless it is named.
+git -C "$TREE" tag v0.1.0 other
+run_guard v0.1.0
+check_eq "$RESULT" 1 "an old bad tag fails when named"
+FLTH_RELEASE_TAGS_FROM=v1.0.0 run_guard v1.0.0 v1.1.0
+check_eq "$RESULT" 0 "named tags are checked whatever the floor"
+(cd "$TREE" && git tag -d v1.2.0 v1.3.0 v1.4.0 >/dev/null && FLTH_RELEASE_TAGS_FROM=v1.0.0 "$GUARD") > "$SANDBOX/out" 2>&1
+RESULT=$?; OUT="$(cat "$SANDBOX/out")"
+check_eq "$RESULT" 0 "a bad tag below the floor is not checked by default"
+check_lacks "$OUT" "v0.1.0" "the tag below the floor is not listed"
+check_contains "$OUT" "ok    v1.0.0" "the floor itself is checked"
+(cd "$TREE" && FLTH_RELEASE_TAGS_FROM=v0.1.0 "$GUARD") > "$SANDBOX/out" 2>&1
+check_eq "$?" 1 "lowering the floor brings the old bad tag back in"
+(cd "$TREE" && FLTH_RELEASE_TAGS_FROM=v5.0.0 "$GUARD") > "$SANDBOX/out" 2>&1
+check_eq "$?" 2 "a floor above every tag is a usage error, not a pass"
+
 run_guard v9.9.9
 check_eq "$RESULT" 1 "a missing tag fails by name"
 check_contains "$OUT" "v9.9.9: no such tag" "the missing tag is named"

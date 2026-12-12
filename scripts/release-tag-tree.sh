@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # release-tag-tree.sh — every release tag names this repository's own tree.
 #
-#   scripts/release-tag-tree.sh            check every v* tag
+#   scripts/release-tag-tree.sh            check every v* tag from v0.13.2 on
 #   scripts/release-tag-tree.sh TAG...     check only these tags
+#
+# FLTH_RELEASE_TAGS_FROM sets that floor (default v0.13.2, the first version
+# after v0.13.1, the last good tag before the bad ones; issue #365). Older
+# tags are history: v0.12.1 is also another project's tree, and the issue
+# leaves it out.
 #
 # A tag passes when its commit has scripts/vm.sh (the file every consumer
 # drives this harness through), any README.md opens with this project's
@@ -22,8 +27,14 @@ git rev-parse --git-dir >/dev/null 2>&1 || die 'not inside a git repository'
 if [ "$#" -gt 0 ]; then
     tags=("$@")
 else
-    mapfile -t tags < <(git tag -l 'v*' --sort=v:refname)
-    [ "${#tags[@]}" -gt 0 ] || die 'no v* tags to check'
+    from="${FLTH_RELEASE_TAGS_FROM:-v0.13.2}"
+    tags=()
+    while IFS= read -r t; do
+        # At or above the floor: the floor sorts first (or equal) beside it.
+        [ "$(printf '%s\n%s\n' "${from#v}" "${t#v}" | sort -V | head -1)" = "${from#v}" ] &&
+            tags+=("$t")
+    done < <(git tag -l 'v*' --sort=v:refname)
+    [ "${#tags[@]}" -gt 0 ] || die "no v* tags from $from on to check"
 fi
 
 # The project a tree says it is, from its Cargo.toml or README heading.
