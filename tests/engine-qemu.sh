@@ -474,9 +474,11 @@ check_eq "$([ -s "$STUBDIR/qemu-launches" ] && echo started || echo none)" none 
     apply stopped k1; check_eq "$(seen)" 'k1|' "the same key keeps the machine"
     apply stopped k2; check_eq "$(seen)" 'k2|destroy' "another key destroys it and records the new one"
     apply stopped ''; check_eq "$(seen)" '|destroy' "a layer gone destroys the machine made over it"
-    apply unknown k4; check_eq "$?|$(seen)" '1|k2|' "an unread state destroys nothing and does not boot"
+    apply unknown k4; check_eq "$?|$(seen)" '1||' "an unread state destroys nothing and does not boot"
     rm -f "$record"
-)
+    # A check inside this subshell counts only if the subshell says so.
+    [ "$fails" = 0 ] || exit 1
+) || bad "a layer case failed"
 
 # A boot over a layer is an overlay of it, and needs no preparation boot: the
 # layer's own build ran the setup and the disk scratch.

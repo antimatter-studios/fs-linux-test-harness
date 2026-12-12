@@ -139,7 +139,9 @@ rm -f "$BIN/uname"
     apply stopped k3; check_eq "$(seen)" 'k3|destroy' "a machine made over the box is made again over a layer"
     apply unknown k4; check_eq "$?|$(seen)" '1|k3|' "an unread state destroys nothing and does not boot"
     rm -f "$record"
-)
+    # A check inside this subshell counts only if the subshell says so.
+    [ "$fails" = 0 ] || exit 1
+) || bad "a layer case failed"
 # shellcheck disable=SC2031
 (
     unset FLTH_LAYER_DIR FLTH_LAYER_SETUP
