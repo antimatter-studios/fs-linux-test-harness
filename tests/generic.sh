@@ -96,4 +96,15 @@ for p in tmp/sandbox tmp/logs/unit.log; do
     fi
 done
 
+# A COMMENT BETWEEN THE STAGES OF A PIPELINE HOLDS NO QUOTE. macOS runs
+# these tests with bash 3.2, which reads quotes in a comment inside "$( )":
+# one apostrophe there swallows the lines after it, so the log names a line
+# the file does not hold and skips the checks in between (#402). Linux bash
+# reads the same file without complaint, so only this check can see it.
+quoted="$(cd "$REPO" && awk '
+    FNR == 1 { prev = "" }
+    prev ~ /\|[[:space:]]*$/ && $0 ~ /^[[:space:]]*#/ && $0 ~ /[\047"`]/ { print FILENAME ":" FNR }
+    { prev = $0 }' scripts/*.sh scripts/lib/*.sh tests/*.sh tests/stubs/*.sh vagrant/guest/*.sh 2>/dev/null)"
+check_eq "$quoted" "" "no comment inside a pipeline holds a quote that bash 3.2 would read"
+
 finish generic
