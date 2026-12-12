@@ -11,6 +11,9 @@ repo="${GITHUB_REPOSITORY:-}"
 commit="$(git rev-parse --verify "refs/tags/$tag^{commit}" 2>/dev/null)" || die "tag $tag does not exist"
 [ "$(git rev-parse HEAD)" = "$commit" ] || die "the checkout does not match tag $tag"
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || die "tag $tag is not on main"
+# The tag must name this project's tree, not another repository's (#365).
+"$(dirname "${BASH_SOURCE[0]}")/release-tag-tree.sh" "$tag" >&2 ||
+    die "tag $tag is not this repository's tree"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/flth-release.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
