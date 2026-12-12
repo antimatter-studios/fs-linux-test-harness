@@ -41,6 +41,10 @@ tasks:
     desc: 'VM-free self-test: bash -n, shellcheck, and every unit test (CI job: unit)'
     cmds: ['./tests/run.sh']
 
+  release:tags:
+    desc: 'Check every v* tag names this repository''s tree, and name each that does not (#365)'
+    cmds: ['./scripts/release-tag-tree.sh']
+
   smoke:
     desc: 'Boot a real VM and drive the whole harness through it (CI jobs: smoke-*). Needs KVM or HVF.'
     # A hung boot or a guest that never answers must not hold the VM for

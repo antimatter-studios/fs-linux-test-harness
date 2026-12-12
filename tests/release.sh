@@ -31,7 +31,10 @@ cat > "$TREE/CHANGELOG.md" <<'NOTES'
 
 - Earlier notes do not leak into this release.
 NOTES
-git -C "$TREE" add CHANGELOG.md
+mkdir -p "$TREE/scripts"
+printf '#!/bin/sh\n' > "$TREE/scripts/vm.sh"
+printf '# fs-linux-test-harness\n' > "$TREE/README.md"
+git -C "$TREE" add CHANGELOG.md README.md scripts/vm.sh
 git -C "$TREE" commit -qm 'test: release notes are committed'
 git -C "$TREE" tag v1.2.3
 git -C "$TREE" update-ref refs/remotes/origin/main HEAD
@@ -138,6 +141,22 @@ for kind in empty duplicate; do
     run_publish v2.0.0
     check_eq "$RESULT" 1 "the $kind changelog section is refused"
 done
+
+# Another project's tree, tagged and on main, is refused before anything is
+# published (#365: v0.14.x named rust-fs-xfs commits).
+git -C "$TREE" rm -q -r scripts README.md
+printf '[package]\nname = "rust-fs-xfs"\n' > "$TREE/Cargo.toml"
+printf '## v3.0.0 — 2026-12-12\n\n- Notes.\n' > "$TREE/CHANGELOG.md"
+git -C "$TREE" add Cargo.toml CHANGELOG.md
+git -C "$TREE" commit -qm 'test: the checkout is another project'
+git -C "$TREE" tag v3.0.0
+git -C "$TREE" update-ref refs/remotes/origin/main HEAD
+: > "$RELEASE_LIST"
+rm -f "$RELEASE_CALLS"
+run_publish v3.0.0
+check_eq "$RESULT" 1 "another project's tree is refused"
+check_contains "$(cat "$SANDBOX/out")" "is rust-fs-xfs's tree" "the refusal names the project the tree belongs to"
+check_eq "$([ -e "$RELEASE_CALLS" ] && echo called || echo untouched)" untouched "another project's tree is never published"
 
 run_publish
 check_eq "$RESULT" 1 "an absent version argument is refused"
