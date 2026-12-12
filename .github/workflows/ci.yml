@@ -565,26 +565,39 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
+    # actions: read lets scripts/ci-ok.sh read this run's jobs, to name a job
+    # that was cancelled before a runner was assigned (#369).
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - name: jq for our runner
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/ci-ok.sh
+            scripts/job-memory.sh
+            scripts/report-peak-memory.sh
+          sparse-checkout-cone-mode: false
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: jq and curl for our runner
         if: runner.environment == 'self-hosted'
-        run: command -v jq >/dev/null || { sudo -n apt-get update -qq && sudo -n apt-get install -y --no-install-recommends jq; }
+        run: command -v jq >/dev/null && command -v curl >/dev/null || { sudo -n apt-get update -qq && sudo -n apt-get install -y --no-install-recommends jq curl; }
       - name: Every job ran and succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
           # false only for a change to documentation alone: then, and only
           # then, a skipped job is not a failed one.
           CODE: ${{ needs.changes.outputs.code }}
-        run: |
-          set -euo pipefail
-          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "code changed: $CODE"
-          bad="$(echo "$NEEDS" | jq -r --arg code "$CODE" '[to_entries[] | select(.value.result != "success" and ($code != "false" or .value.result != "skipped")) | .key] | join(", ")')"
-          if [ -n "$bad" ]; then
-            echo "::error::not green: $bad (failed, cancelled or skipped)"
-            exit 1
-          fi
-          echo "all required jobs succeeded"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-ok.sh
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
 
   release-gate:
     needs: ci-ok
