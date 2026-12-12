@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# engine-attach.sh — the Vagrant engine attaches a run's tree to the running guest
+# engine-attach.sh — an engine attaches a run's tree to the running guest
 # and detaches it (#222), against a stand-in QMP (tests/stubs/qmp-server.pl) that
 # keeps the devices it is given, and a stand-in virtiofsd that holds its socket.
 #
