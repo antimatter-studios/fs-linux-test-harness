@@ -12,8 +12,8 @@
 # A tag passes when its commit has scripts/vm.sh (the file every consumer
 # drives this harness through), any README.md opens with this project's
 # heading, and any Cargo.toml names this project. v0.12.1 and v0.14.0-2 were
-# pushed over rust-fs-xfs commits (issue #365): a consumer that took the newest
-# tag got another project's tree and failed at its first vm.sh call. A tag that
+# pushed over another repository's commits (issue #365): a consumer that took
+# the newest tag got that project's tree and failed at its first vm.sh call. A tag that
 # fails is reported with the project its tree belongs to, when the tree says.
 #
 # Exit 0 when every tag passes, 1 when any fails, 2 on a usage error.

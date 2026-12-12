@@ -31,7 +31,10 @@ TOOLCHAIN_WORDS='cargo|rustup|rustc|crates\.io|npm|yarn|pnpm|node_modules|pip|pi
 # variable for consumers that use Cargo, without invoking a build tool. A host's
 # value of that variable is still read, below FLTH_BUILD_JOBS.
 hits="$(cd "$REPO" && grep -rniE "(^|[^a-z0-9])($TOOLCHAIN_WORDS)([^a-z0-9]|$)" $PATHS 2>/dev/null |
-    grep -vE '^scripts/(vm.sh|lib/profile.sh):[0-9]+:export CARGO_BUILD_JOBS=\$CFG_vm_build_jobs$|^scripts/lib/config.sh:[0-9]+:    CFG_vm_build_jobs="\$\{FLTH_BUILD_JOBS:-\$\{CARGO_BUILD_JOBS:-\$CFG_vm_build_jobs\}\}"$')"
+    grep -vE '^scripts/(vm.sh|lib/profile.sh):[0-9]+:export CARGO_BUILD_JOBS=\$CFG_vm_build_jobs$|^scripts/lib/config.sh:[0-9]+:    CFG_vm_build_jobs="\$\{FLTH_BUILD_JOBS:-\$\{CARGO_BUILD_JOBS:-\$CFG_vm_build_jobs\}\}"$' |
+    # The release tag guard reads the package name from a tag's Cargo.toml, to
+    # say whose tree a wrong tag is (#365). It reads a file; it runs nothing.
+    grep -vE '^scripts/release-tag-tree.sh:[0-9]+:.*Cargo\.toml')"
 check_eq "$hits" "" "and no language, toolchain or package manager either"
 
 hits="$(cd "$REPO" && grep -rnE 'apt-get|apt |dnf |yum |apk ' vagrant 2>/dev/null)"
