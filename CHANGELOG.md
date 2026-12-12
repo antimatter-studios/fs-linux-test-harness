@@ -9,6 +9,101 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.15.0 — 2026-12-12
+
+### Added
+
+- **A QEMU machine boots a prepared guest layer.** The engine finds the layer
+  for the configured guest (`engine_qemu_find_layer`) and makes the machine over
+  it (`engine_qemu_apply_layer`), so the chain is box ← layer ← run disk and the
+  layer, which is read-only, is never written. A machine records the layer's key
+  and SHA-256, and a changed layer — or one that is gone — destroys it and makes
+  it again. A layer is prepared already, so a boot over one runs no disk-scratch
+  preparation of its own.
+
+- **A guest layer builds on the QEMU engine too.** `scripts/layer-build.sh`
+  asks the engine for the disk its building boot kept (`engine_layer_disk`)
+  instead of globbing a Vagrant path, and names the box through the layer tool's
+  own pin (`guest-layer.sh box-pin`) instead of the engine's. The QEMU engine
+  seeds a key of its own into the guest that runs the setup, so the scrub takes
+  that key out before the layer is sealed: a layer keeps the box's key only, and
+  any other key still stops the build.
+
+- **Published base disks for every guest.** Each guest's Vagrant box disk
+  (Debian 12 and 13 on amd64 and arm64, and the Raspberry Pi OS box) is
+  published unchanged to GHCR by a workflow on `main`, and pinned in
+  `guest-disks/`. With `FLTH_ENGINE=qemu` and no run profile, a Linux host boots
+  its guest's pinned disk with no Vagrant box. The disk is checked the same way
+  as the ZFS disk: the pinned manifest digest, its chunk map and every chunk's
+  SHA-256. A pin that is unpublished, or whose box no longer matches the
+  Vagrantfile and its catalog, is not used (#355).
+
+- The ZFS profile builds its pinned module in a container for **both** architectures: `run-profiles/zfs.toml` gives `[profile]` the same `prepare`/`setup` pair, and `run-profiles/build-zfs.sh` builds with `--platform linux/amd64` or `linux/arm64` from `FLTH_PROFILE_ARCH`. The arm64 guest installs the same `zfs-modules-<release>` package as the amd64 one, so `run-profiles/prepare-zfs-arm64.sh` (DKMS in the guest) is gone.
+
+- The Debian 13 ZFS profile builds its pinned module in a `debian:trixie` container on the host (`run-profiles/build-zfs.sh`, `[profile] prepare`) and the x86_64 guest installs the resulting `.deb`; the guest no longer installs `linux-headers` or `zfs-dkms` or compiles the module. The arm64 guest keeps DKMS until its container path is verified.
+
+### Changed
+
+- **A guest layer's box image comes from the box itself.** `scripts/guest-layer.sh`
+  unpacks `box.img` from the box its catalogue pins (`vagrant/boxes/*.json`),
+  checks the box's SHA-256, and keeps the image read-only beside the layers, so
+  `vagrant box add` is no longer what puts it there: a machine without Vagrant's
+  box cache can build a layer. A box whose SHA-256 does not match, or a version
+  the catalogue does not pin, is refused and leaves no image behind.
+
+- `run-profiles/prepare-zfs.sh` accepts either architecture; `tests/smoke-zfs/run.sh` checks only `zfs-modules-*` at the pinned version.
+
+### Fixed
+
+- **A guest's base disk boots with the QEMU engine.** The pins the base-disk
+  publisher wrote were checked in as `UNPUBLISHED`, so `scripts/published-disk.py`
+  selected nothing and `FLTH_ENGINE=qemu` refused a machine with no run profile.
+  The four disks that publisher built — Debian 12 and Debian 13 on amd64 and
+  aarch64 — are pinned with the manifest digests it wrote. The disk stays the
+  box's, unchanged, and the engine prepares it the way the Vagrant engine
+  prepares the box it boots: a first boot boots it `--persist`, checks the
+  disk-backed `/tmp` and the masked `tmp.mount`, powers it off, and every later
+  disposable boot chains from that kept disk.
+
+- **A run profile prepared in the guest boots on the QEMU engine.** A profile
+  with a guest-side `setup` and no host `prepare` has no published disk of its
+  own, and the engine refused its preparation boot with "boots only a published
+  disk". That boot now starts from the guest's pinned base disk, as one for a
+  machine with no profile does: the base is prepared there, the profile's setup
+  runs on it, and the disk the boot keeps is the profile.
+
+- A lost connection whose guest still answers is no longer called a guest that
+  is up when the guest is in fact stopping. systemd stops ssh late in the
+  shutdown, so the connection taken just after the call broke succeeds, and
+  that answer was believed at once: the report said "not the guest: it is up
+  and answers" over a console that records the shut-down, the guest was kept,
+  and the step after it found it still running (CI run 48941972472). The
+  report now reads the console before it believes an answer, and while that
+  console records the system going down — `Stopped target multi-user.target`,
+  `Reached target shutdown`, `Power down` or `System halted`, none of which a
+  session's end prints — it waits for QEMU to end and names the power-off.
+
+- **Releases from v0.15.0 on are this project's tree, and a release is refused when it is not.** The tags `v0.14.0`, `v0.14.1` and `v0.14.2` point at another project's commits and have no `scripts/vm.sh`; do not use them. `v0.15.0` is the first release above them that is this project's tree, and `latest` moves to it. `scripts/release.sh` now refuses a tag whose tree lacks `scripts/vm.sh`, a README opening with this project's heading, or a `Cargo.toml` naming this project.
+
+- **A guest that is shutting down is reported as a power-off, not a hang.** A
+  stuck stop job (`systemd-random-seed` waited 25 s) drops the connection long
+  before QEMU ends, and the lost-guest report called it a hang after five looks
+  three seconds apart. While the console says the guest is shutting down, the
+  report now waits for QEMU up to the window a power-off confirmation gets, and
+  names it a power-off.
+- **A killed `up` no longer keeps the machine it booted.** An `up` killed by a
+  caller's signal and not yet reaped still answers `kill -0`, so a session's end
+  believed the machine was in use and left an interrupted boot running with no
+  shares. A zombie holds nothing: the lock counts as free, and the boot is
+  stopped.
+
+- **The published ZFS disk pin names the profile it was built from.** The
+  pin was built before the profile's recipe changed, so its
+  `profile_fingerprint` no longer matched what `run-profiles/zfs.toml`
+  resolves and `scripts/published-disk.py` selected nothing: with
+  `FLTH_ENGINE=qemu` the zfs profile had no disk to boot. The pin is the
+  one the publish trial produced from the current profile.
+
 ## v0.13.1 — 2026-12-06
 
 ### Added
