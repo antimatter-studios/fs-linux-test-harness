@@ -408,6 +408,9 @@ jobs:
     runs-on: ${{ needs.layer-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     env:
+      # THE ENGINE, WITHOUT VAGRANT: the layer's box image comes from the box
+      # its catalogue pins, and the engine builds and boots the layer.
+      FLTH_ENGINE: qemu
       FLTH_VM_GUEST: debian-12
       # Both layer preparation and disposable boots must fit the 4 GiB runner.
       FLTH_RESOURCE_PROFILE: low
@@ -424,15 +427,7 @@ jobs:
           version: ${{ env.CHORE_VERSION }}
       - uses: ./.github/actions/install-virtiofsd
       - name: KVM, QEMU and Vagrant
-        id: vm-host
         run: scripts/ci-setup-linux.sh
-      - name: Restore the Vagrant box
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
-      - name: The pinned box
-        run: scripts/ci-setup-linux.sh --add-box
       - name: Build a layer and boot from it
         run: bash tests/smoke-layer/run.sh
       - name: Record job memory peak
