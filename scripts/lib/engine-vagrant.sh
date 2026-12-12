@@ -373,7 +373,7 @@ engine_vagrant_find_layer() {
     [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
     [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
     [ "$(uname -s)" = Linux ] || return 0
-    pin="$(engine_vagrant_box_pin)" || return 0
+    pin="$(bash "$tool" box-pin "$CFG_vm_guest")" || return 0
     box="${pin% *}"
     version="${pin#* }"
     image="$(bash "$tool" box-image "$box" "$version")" || return 0
@@ -385,11 +385,17 @@ engine_vagrant_find_layer() {
     ENGINE_VAGRANT_LAYER_ID="$key $sum"
 }
 
-# "<box> <version>" the Vagrantfile pins for the configured guest on Linux.
-engine_vagrant_box_pin() {
-    local pin
-    pin="$(sed -n "s|^ *\"$CFG_vm_guest\" => \[\"\(cloud-image[^\"]*\)\", \"\([^\"]*\)\"\].*|\1 \2|p" "$ENGINE_VAGRANT_DIR/Vagrantfile" | sed -n 1p)"
-    [ -n "$pin" ] && printf '%s\n' "$pin"
+# Vagrant seeds the box's own key, which a layer may keep: nothing to take out.
+engine_seed_key() { return 1; }
+
+# The disk a layer build kept: the machine's own qcow2 over the box, which the
+# provider links beside the machine.
+engine_layer_disk() {
+    local disk
+    for disk in "$VAGRANT_DOTFILE_PATH"/machines/default/qemu/*/linked-box.img; do
+        [ -f "$disk" ] && { printf '%s\n' "$disk"; return 0; }
+    done
+    return 1
 }
 
 # A machine's disk is made over one image for good, so a machine made over another layer

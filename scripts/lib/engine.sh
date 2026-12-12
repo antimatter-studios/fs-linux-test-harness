@@ -88,6 +88,11 @@
 #                              did not answer in time.
 #   engine_overlay_dir         print the directory holding a disposable
 #                              boot's overlay
+#   engine_layer_disk          print the disk a layer build kept, or nothing
+#                              when the engine kept none
+#   engine_seed_key            print the public key the engine seeds into a
+#                              guest to reach it, or nothing when it seeds
+#                              the box's own
 
 case "${FLTH_ENGINE:-vagrant}" in
     vagrant)

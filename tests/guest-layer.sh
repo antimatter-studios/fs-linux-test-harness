@@ -137,6 +137,13 @@ check "a layer that is a link" 'skipped "" "is a link"'
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/$k"
 check "an empty folder with the key's name does not block a build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
 
+# THE BOX A LAYER IS BUILT OVER is the one the Vagrantfile pins for the guest.
+pin() { CFG_vm_guest="$1" layer box-pin "$1"; }
+check "the box a guest runs is the one the Vagrantfile pins" 'pin debian-13 | grep -F "cloud-image/debian-13 " >/dev/null'
+check "another guest's box is another" '[ "$(pin debian-12)" != "$(pin debian-13)" ]'
+check "a guest the Vagrantfile does not pin has none" '! pin debian-10 2>/dev/null'
+check "a named pin is taken as it is" 'FLTH_LAYER_BOX_PIN="a/b 1" layer box-pin debian-13 | grep -Fx "a/b 1" >/dev/null'
+
 # THE BOX IMAGE COMES FROM THE BOX, NOT VAGRANT'S CACHE: the catalogue pins the
 # box's URL and SHA-256, and box.img is unpacked from it once.
 catalogue="$tmp/catalogue" boxcache="$tmp/box-cache"
@@ -222,6 +229,10 @@ echo "${refuses/exit 142/exec sh} $boxkey" > "$rootkeys"
 check "the box's key behind another command" refused
 echo "${refuses/debian/\$(sh)} $boxkey" > "$rootkeys"
 check "the box's key behind a refusal that runs something" refused
+echo "${refuses/debian/NONE} $boxkey" > "$rootkeys"
+check "the box's key behind the placeholder its image ships" 'LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null 2>&1'
+# That scrub passed, so it removed what the next refusals read: put one back.
+: > "$g/tmp/t"
 { echo "$refuses $boxkey"; echo 'ssh-ed25519 BBBB someone@host'; } > "$rootkeys"
 check "another key after root's refusal" refused
 echo "$refuses $boxkey" > "$rootkeys"
@@ -229,7 +240,18 @@ cp "$rootkeys" "$tmp/userkeys"; cp "$g/home/vagrant/.ssh/authorized_keys" "$tmp/
 cp "$tmp/userkeys" "$g/home/vagrant/.ssh/authorized_keys"
 check "root's refusal in a user's file" refused
 cp "$tmp/vagrantkeys" "$g/home/vagrant/.ssh/authorized_keys"
+# THE BUILDING ENGINE'S OWN KEY IS TAKEN OUT FIRST: the QEMU engine seeds one
+# into the guest to run the setup, and a layer keeps the box's key only.
+echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
+echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/vagrant/.ssh/authorized_keys"
+check "the building engine's own key is taken out" \
+    'FLTH_LAYER_SEED_KEY="ssh-ed25519 CCCC" LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null && ! grep -F "CCCC" "$g/home/vagrant/.ssh/authorized_keys" >/dev/null'
+echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
+echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/vagrant/.ssh/authorized_keys"
+echo 'ssh-ed25519 DDDD another key' >> "$g/home/vagrant/.ssh/authorized_keys"
+check "and another key still stops it" '! FLTH_LAYER_SEED_KEY="ssh-ed25519 CCCC" LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null'
 # The whole scrub below runs with root's file as the box makes it.
+cp "$tmp/vagrantkeys" "$g/home/vagrant/.ssh/authorized_keys"
 mkdir -p "$g/etc/iscsi"; echo hostid > "$g/etc/hostid"; echo 'InitiatorName=iqn.1993-08.org.debian:01:abc' > "$g/etc/iscsi/initiatorname.iscsi"
 check "the scrub" 'LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null'
 check "cloud-init instance data gone" '[ ! -e "$g/var/lib/cloud/instances" ] && [ ! -e "$g/var/log/cloud-init.log" ]'

@@ -61,6 +61,19 @@ engine_qemu_dir() { engine_identity; }
 engine_qemu_kept_dir() { printf '%s/qemu\n' "$FLTH_MACHINE_DIR"; }
 engine_qemu_kept_disk() { printf '%s/disk.qcow2\n' "$(engine_qemu_kept_dir)"; }
 engine_qemu_kept_vars() { printf '%s/efivars.fd\n' "$(engine_qemu_kept_dir)"; }
+# The public key this engine seeds into a guest, which a layer must not keep.
+engine_seed_key() {
+    local key="$FLTH_MACHINE_DIR/nocloud-seed/ssh-key.pub"
+    [ -f "$key" ] && awk 'NF >= 2 { print $1, $2 }' "$key"
+}
+
+# The disk a layer build kept: the kept disk, which a --persist boot writes and
+# nothing else does.
+engine_layer_disk() {
+    local disk
+    disk="$(engine_qemu_kept_disk)"
+    [ -f "$disk" ] && printf '%s\n' "$disk"
+}
 engine_qemu_run_vars() { printf '%s/%s-vars.fd\n' "$(engine_overlay_dir)" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_qemu_run_disk() { printf '%s/%s-run.qcow2\n' "$(engine_overlay_dir)" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 engine_qemu_socket() { printf '%s/qmp/%s.%s\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")" "$1"; }

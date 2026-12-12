@@ -52,7 +52,14 @@ export LAYER_SETUP_FILE=\"\$tmp\"
 $(cat "$FLTH_HARNESS/vagrant/guest/layer-setup.sh")
 rm -f \"\$tmp\""
 }
-step_scrub() { engine_run "$(cat "$FLTH_HARNESS/vagrant/guest/layer-scrub.sh")"; }
+# THE KEY THE ENGINE SEEDED IS TAKEN OUT TOO: a layer keeps the box's key and
+# nothing else, so the one this build reached the guest with is named to the scrub.
+step_scrub() {
+    local seed=""
+    seed="$(engine_seed_key 2>/dev/null)" || seed=""
+    engine_run "export FLTH_LAYER_SEED_KEY='$seed'
+$(cat "$FLTH_HARNESS/vagrant/guest/layer-scrub.sh")"
+}
 # Over the connection already open: the scrub removed the guest's host keys, so no new one
 # can be made.
 step_down() {
@@ -61,16 +68,10 @@ step_down() {
     engine_down "" >&2 || return
     built_down=1
 }
-step_disk() {
-    local disk
-    for disk in "$VAGRANT_DOTFILE_PATH"/machines/default/qemu/*/linked-box.img; do
-        [ -f "$disk" ] && printf '%s\n' "$disk" && return 0
-    done
-    return 1
-}
+step_disk() { engine_layer_disk; }
 export LAYER_BOOT=step_boot LAYER_SETUP=step_setup LAYER_SCRUB=step_scrub LAYER_DOWN=step_down LAYER_DISK=step_disk
 
-pin="$(engine_vagrant_box_pin)" || { echo "layer-build: no pinned box for $CFG_vm_guest" >&2; exit 1; }
+pin="$(layer_box_pin "$CFG_vm_guest")" || { echo "layer-build: no pinned box for $CFG_vm_guest" >&2; exit 1; }
 box="${pin% *}"
 version="${pin#* }"
 image="$(layer_box_image "$box" "$version")" || {
