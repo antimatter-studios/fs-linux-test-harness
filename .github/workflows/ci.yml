@@ -466,6 +466,9 @@ jobs:
       matrix:
         arch: [x86_64, aarch64]
     env:
+      # THE ENGINE, WITHOUT VAGRANT: the guests' base disks are published, so
+      # the QEMU engine boots them here too, on a runner pod with no KVM.
+      FLTH_ENGINE: qemu
       FLTH_ACCELERATOR: tcg
       # As the KVM smoke jobs: 256 MiB kept back for the pod, not 2048.
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
@@ -508,11 +511,6 @@ jobs:
       - name: QEMU and Vagrant, without KVM
         id: vm-host
         run: scripts/ci-setup-linux.sh
-      - name: Restore the Vagrant box
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: chore host:check
         run: chore host:check
       - name: Boot the guest and ask its architecture
