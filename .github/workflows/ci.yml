@@ -268,12 +268,19 @@ jobs:
           # runner, and ran past them on one slower. They share nothing, so they run
           # side by side, each about half as long; tests/smoke-parts.sh holds that
           # every step is in a half and every guest runs both.
+          # THE SHARED GUEST'S HALF IS THE ENGINE WITHOUT VAGRANT (#355): the
+          # core half boots that guest from its pinned base disk, which the QEMU
+          # engine prepares and boots, so both guests run it on every pull
+          # request. The guests half still builds a run profile and boots two of
+          # its guests, which only Vagrant proves so far.
           - guest: debian-12
             part: core
+            engine: qemu
           - guest: debian-12
             part: guests
           - guest: debian-13
             part: core
+            engine: qemu
           - guest: debian-13
             part: guests
           - guest: debian-13
@@ -284,8 +291,9 @@ jobs:
             zfs: true
             hosted: true
           # THE SAME PROFILE ON THE ENGINE WITHOUT VAGRANT (#355). The ZFS
-          # profile is the published-disk path, which is all the QEMU engine
-          # boots; this leg is the proof that it boots it, before Vagrant goes.
+          # profile is a published disk, which is all the QEMU engine boots; this
+          # leg is the proof that it boots a host-prepared profile, before
+          # Vagrant goes.
           # On the gate's own KVM runner, as zfs-gated is: only zfs-hosted
           # overrides the gate.
           - guest: debian-13
@@ -330,10 +338,10 @@ jobs:
       # Restore only: box-cache.yml saves the entry from main, which every
       # pull request and merge queue run can read; a save here would sit on
       # this run's own ref, where no other queue run can (#148).
-      # The ZFS legs boot the published disk instead. If they prepare one, Vagrant
-      # downloads the box itself.
+      # The ZFS legs and the shared guests' core legs boot the published disk
+      # instead. If a profile prepares one, Vagrant downloads the box itself.
       - name: Restore the Vagrant box
-        if: '!matrix.zfs'
+        if: "!matrix.zfs && matrix.engine != 'qemu'"
         uses: actions/cache/restore@v4
         with:
           path: ~/.vagrant.d/boxes

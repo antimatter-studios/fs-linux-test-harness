@@ -115,8 +115,11 @@ files.each do |wf|
             "#{wf}: only the hosted ZFS smoke leg overrides the gate"
       check legs.select { |leg| leg["zfs"] }.map { |leg| leg["suite"] }.sort == %w[zfs-gated zfs-hosted zfs-qemu],
             "#{wf}: the ZFS profile runs on both KVM paths, and on the QEMU engine"
-      check legs.select { |leg| leg["engine"] == "qemu" }.map { |leg| leg["suite"] } == ["zfs-qemu"],
-            "#{wf}: the QEMU engine is proven by the zfs-qemu leg"
+      check legs.select { |leg| leg["engine"] == "qemu" && leg["suite"] }.map { |leg| leg["suite"] } == ["zfs-qemu"],
+            "#{wf}: the ZFS profile is proven on the QEMU engine by the zfs-qemu leg"
+      check legs.select { |leg| leg["engine"] == "qemu" && !leg["suite"] }.map { |leg| "#{leg["guest"]} #{leg["part"]}" }.sort ==
+            ["debian-12 core", "debian-13 core"],
+            "#{wf}: each shared guest's core half is proven on the QEMU engine"
     else
       check job["runs-on"] == "${{ #{answer} }}", "#{wf}: #{id} runs where its gate answered"
     end

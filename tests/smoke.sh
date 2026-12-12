@@ -343,8 +343,13 @@ step "disposable: what a run leaves behind goes with its boot"
 # bytes: QEMU opens it read-only on a disposable boot, so a checksum taken
 # while the VM runs must still hold once the run has written and stopped.
 machine="$("$VM" config | sed -n 's/^machine=//p')"
+# THE BASE IS THE ENGINE'S: Vagrant links the box's disk beside the machine;
+# the QEMU engine boots the published disk it records in published-base, and
+# opens it read-only. Either is the disk this run must not change.
 disk="$(find "$machine" -name 'linked-box.img' 2>/dev/null | head -1)"
-check_true '[ -f "$disk" ]' "the machine's disk is at $disk" "no linked-box.img under $machine"
+[ -n "$disk" ] || disk="$(cat "$machine/published-base" 2>/dev/null)"
+check_true '[ -f "$disk" ]' "the machine's disk is at $disk" \
+    "no linked-box.img beside the machine and no published-base naming one"
 sum() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | awk '{print $1}'; }
 before="$(sum "$disk")"
 cache_guest="$(sed -n 's/^FLTH_CACHE_GUEST="\(.*\)"$/\1/p' "$REPO/scripts/lib/common.sh")"
@@ -827,9 +832,9 @@ perl -e 'alarm shift; exec @ARGV or exit 127' 1800 "$VM" session bash -c '
 ' flth-boot-signal "$VM" "$boot_signal_dir" > "$boot_signal_dir/session.log" 2>&1 &
 boot_signal_session=$!
 # The process table, not `status`: the signal has to land between QEMU starting
-# and the shares being mounted, and `status` asks Vagrant until QEMU is up.
-until ps -eo args= | awk -v want="$machine/vagrant/" '$1 ~ /qemu-system-/ && index($0, want) { found = 1 } END { exit !found }' ||
-    ! kill -0 "$boot_signal_session" 2>/dev/null; do
+# and the shares being mounted, and `status` asks the engine until the guest is
+# up. Whichever engine booted it, the machine's own QEMU names the machine.
+until [ -n "$(qemu_process 2>/dev/null)" ] || ! kill -0 "$boot_signal_session" 2>/dev/null; do
     sleep 0.2
 done
 check_true '[ ! -e "$boot_signal_dir/booted" ]' "the signal lands during the boot" "the boot finished before the signal, so this says nothing"
