@@ -456,4 +456,41 @@ check_eq "$(FLTH_PROFILE_ID=smoke FLTH_HARNESS="$PROFILE_HARNESS" up)" 1 \
 check_contains "$(cat "$SANDBOX/up-err")" "boots only a published disk" "and says it has no disk yet"
 check_eq "$([ -s "$STUBDIR/qemu-launches" ] && echo started || echo none)" none "no QEMU was started"
 
+# --- a prepared guest layer -------------------------------------------------------
+
+# THE LAYER IS THE BASE (lib/engine-qemu.sh): a machine is made over one layer
+# for good, so a machine made over another one, or over none, is made again.
+(
+    engine_state() { cat "$STUBDIR/layer-state"; }
+    engine_destroy() { echo destroy >> "$STUBDIR/layer-log"; rm -f "$(engine_qemu_layer_record)"; }
+    want=''
+    engine_qemu_find_layer() { ENGINE_QEMU_LAYER_ID="$want"; }
+    record="$(engine_qemu_layer_record)"
+    apply() { echo "$1" > "$STUBDIR/layer-state"; want="$2"; : > "$STUBDIR/layer-log"; engine_qemu_apply_layer 2>/dev/null; }
+    seen() { printf '%s|%s' "$(cat "$record" 2>/dev/null)" "$(cat "$STUBDIR/layer-log")"; }
+    rm -f "$record"
+    apply stopped ''; check_eq "$(seen)" '|' "with no layer nothing happens to a machine"
+    apply absent k1; check_eq "$(seen)" 'k1|' "a new machine records its layer's key"
+    apply stopped k1; check_eq "$(seen)" 'k1|' "the same key keeps the machine"
+    apply stopped k2; check_eq "$(seen)" 'k2|destroy' "another key destroys it and records the new one"
+    apply stopped ''; check_eq "$(seen)" '|destroy' "a layer gone destroys the machine made over it"
+    apply unknown k4; check_eq "$?|$(seen)" '1|k2|' "an unread state destroys nothing and does not boot"
+    rm -f "$record"
+)
+
+# A boot over a layer is an overlay of it, and needs no preparation boot: the
+# layer's own build ran the setup and the disk scratch.
+engine_qemu_apply_layer() { :; }
+printf 'layer\n' > "$STUBDIR/layer.qcow2"
+rm -rf "$FLTH_MACHINE_DIR/qemu" "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/disk-tmp-ready"
+rm -f "$STUBDIR/pid"
+: > "$STUBDIR/qemu-launches"
+: > "$STUBDIR/qemu-img-log"
+check_eq "$(FLTH_VM_LAYER="$STUBDIR/layer.qcow2" up)" 0 "a boot over a layer comes up"
+check_contains "$(cat "$STUBDIR/qemu-img-log")" "-b $STUBDIR/layer.qcow2 $(engine_qemu_run_disk)" \
+    "the run disk is an overlay of the layer"
+check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 1 "one boot, with no preparation boot"
+check_eq "$([ -f "$FLTH_MACHINE_DIR/disk-tmp-ready" ] && echo prepared || echo none)" none \
+    "and no disk scratch prepared again"
+
 finish engine-qemu

@@ -20,10 +20,17 @@ check() {
 }
 # shellcheck disable=SC2329  # called through check
 in_guest() { bash "$VM" run "$1"; }
+# What the machine is made over: Vagrant's linked box image, or the layer the
+# QEMU engine records its machine was made over.
 disk_backing() {
-    local disk
+    local disk record
     disk="$(find "$FLTH_CACHE_DIR/machines" -name linked-box.img | head -n 1)"
-    qemu-img info -U "$disk" | sed -n 's/^backing file: \([^ ]*\).*/\1/p'
+    if [ -n "$disk" ]; then
+        qemu-img info -U "$disk" | sed -n 's/^backing file: \([^ ]*\).*/\1/p'
+        return
+    fi
+    record="$(find "$FLTH_CACHE_DIR/machines" -name layer | head -n 1)"
+    [ -n "$record" ] && awk '{ print $1 }' "$record"
 }
 
 # What a consumer would run, the same on both machines: its host test, which must pass and
@@ -46,7 +53,11 @@ layer="$(find "$FLTH_LAYER_DIR" -name layer.qcow2)"
 echo "layer: $(du -h "$layer" | cut -f1)"
 
 bash "$VM" up || { echo "FAIL  a guest boots from the layer"; exit 1; }
-check "the machine's disk is over the layer" test "$(disk_backing)" = "$layer"
+if [ "${FLTH_ENGINE:-vagrant}" = qemu ]; then
+    check "the machine is made over the layer" test "$(disk_backing)" = "$(basename "$(dirname "$layer")")"
+else
+    check "the machine's disk is over the layer" test "$(disk_backing)" = "$layer"
+fi
 check "the guest holds what the layer's setup installed" in_guest 'test -f /etc/flth-layer-marker && command -v mkfs.exfat >/dev/null'
 check "with a machine id and SSH host keys of its own" in_guest 'test -s /etc/machine-id && test -f /etc/ssh/ssh_host_ed25519_key'
 same_tests layer
