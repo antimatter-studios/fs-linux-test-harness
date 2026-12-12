@@ -61,6 +61,56 @@ engine_qemu_dir() { engine_identity; }
 engine_qemu_kept_dir() { printf '%s/qemu\n' "$FLTH_MACHINE_DIR"; }
 engine_qemu_kept_disk() { printf '%s/disk.qcow2\n' "$(engine_qemu_kept_dir)"; }
 engine_qemu_kept_vars() { printf '%s/efivars.fd\n' "$(engine_qemu_kept_dir)"; }
+# A PREPARED GUEST LAYER (scripts/guest-layer.sh). Off unless FLTH_LAYER_DIR
+# and FLTH_LAYER_SETUP are both set, and not with a run profile, which prepares
+# a disk of its own. The layer is the machine's base, so the chain is box <-
+# layer <- run disk and nothing a boot writes reaches the layer.
+ENGINE_QEMU_LAYER_ID=''
+engine_qemu_layer_record() { printf '%s/layer\n' "$FLTH_MACHINE_DIR"; }
+
+engine_qemu_find_layer() {
+    local pin box version image key layer sum tool="$FLTH_HARNESS/scripts/guest-layer.sh"
+    export FLTH_VM_LAYER=''
+    ENGINE_QEMU_LAYER_ID=''
+    [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
+    [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
+    [ "$(uname -s)" = Linux ] || return 0
+    pin="$(bash "$tool" box-pin "$CFG_vm_guest")" || return 0
+    box="${pin% *}"
+    version="${pin#* }"
+    image="$(bash "$tool" box-image "$box" "$version")" || return 0
+    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP")" || return 0
+    layer="$(bash "$tool" use "$FLTH_LAYER_DIR" "$key" "$image")" || return 0
+    # `use` has just found the layer to be the sealed one, so the seal's hash is its hash.
+    sum="$(awk '{ print $3 }' "${layer%/*}/seal")" || return 0
+    FLTH_VM_LAYER="$layer"
+    ENGINE_QEMU_LAYER_ID="$key $sum"
+}
+
+# A machine is made over one layer for good, so a machine made over another
+# layer than the one wanted now (or over none) is destroyed and made again.
+engine_qemu_apply_layer() {
+    local record had='' state
+    record="$(engine_qemu_layer_record)"
+    engine_qemu_find_layer
+    [ ! -f "$record" ] || had="$(cat "$record")"
+    [ -n "$had$ENGINE_QEMU_LAYER_ID" ] || return 0
+    state="$(engine_state)" || return
+    if [ "$state" != absent ] && [ "$had" != "$ENGINE_QEMU_LAYER_ID" ]; then
+        [ "$state" = stopped ] || { echo "vm: the guest layer changed, but the machine is not stopped (state: $state)" >&2; return 1; }
+        echo "[vm] the guest layer changed: destroying the machine made over the old one" >&2
+        engine_destroy || return
+        state=absent
+    fi
+    [ "$state" = absent ] || return 0
+    if [ -n "$ENGINE_QEMU_LAYER_ID" ]; then
+        printf '%s\n' "$ENGINE_QEMU_LAYER_ID" > "$record"
+        echo "[vm] making the machine over the guest layer ${ENGINE_QEMU_LAYER_ID:0:12}" >&2
+    else
+        rm -f "$record"
+    fi
+}
+
 # The public key this engine seeds into a guest, which a layer must not keep.
 engine_seed_key() {
     local key="$FLTH_MACHINE_DIR/nocloud-seed/ssh-key.pub"
@@ -384,18 +434,26 @@ engine_up() {
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
     rm -f "$(engine_qemu_up_log)"
-    # A MACHINE WITH NO PROFILE, AND A PROFILE PREPARED IN THE GUEST, start from
-    # the guest's pinned base disk: that preparation boot runs the guest's own
-    # setup (lib/profile.sh's profile_prepare), and its kept disk is the profile.
-    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] &&
-        { [ -z "${FLTH_PROFILE_ID:-}" ] || [ "${1:-}" = --persist ]; }; then
-        engine_qemu_guest_base || return 1
+    # A LAYER IS THE BASE WHEN ONE IS THERE: its chain is box <- layer <- run
+    # disk, and the layer is read-only, so a boot cannot change it.
+    engine_qemu_apply_layer || return 1
+    if [ -n "${FLTH_VM_LAYER:-}" ]; then
+        base="$FLTH_VM_LAYER"
+    else
+        # A MACHINE WITH NO PROFILE, AND A PROFILE PREPARED IN THE GUEST, start
+        # from the guest's pinned base disk: that preparation boot runs the
+        # guest's own setup (lib/profile.sh's profile_prepare), and its kept disk
+        # is the profile.
+        if [ ! -s "$FLTH_MACHINE_DIR/published-base" ] &&
+            { [ -z "${FLTH_PROFILE_ID:-}" ] || [ "${1:-}" = --persist ]; }; then
+            engine_qemu_guest_base || return 1
+        fi
+        if [ ! -s "$FLTH_MACHINE_DIR/published-base" ]; then
+            echo "vm: the qemu engine boots only a published disk (#355), and this machine has none; use FLTH_ENGINE=vagrant." >&2
+            return 1
+        fi
+        IFS= read -r base < "$FLTH_MACHINE_DIR/published-base" || return 1
     fi
-    if [ ! -s "$FLTH_MACHINE_DIR/published-base" ]; then
-        echo "vm: the qemu engine boots only a published disk (#355), and this machine has none; use FLTH_ENGINE=vagrant." >&2
-        return 1
-    fi
-    IFS= read -r base < "$FLTH_MACHINE_DIR/published-base" || return 1
     [ -f "$base" ] || { echo "vm: the published disk $base is missing" >&2; return 1; }
     state="$(engine_state)"
     case "$state" in
@@ -405,7 +463,7 @@ engine_up() {
     esac
     # THE BASE IS THE BOX'S, UNCHANGED: the disk scratch and the masked
     # tmp.mount are prepared here once, on the kept disk this boot chains from.
-    if [ -z "${FLTH_PROFILE_ID:-}" ] && [ "${1:-}" != --persist ]; then
+    if [ -z "${FLTH_PROFILE_ID:-}" ] && [ -z "${FLTH_VM_LAYER:-}" ] && [ "${1:-}" != --persist ]; then
         engine_qemu_prepare_disk_tmp || return 1
     fi
     engine_qemu_forget_run_disk
@@ -589,7 +647,8 @@ engine_destroy() {
     fi
     rm -f "$FLTH_MACHINE_DIR/ssh-config" "$(engine_qemu_up_log)"
     rm -rf "$(engine_qemu_dir)" "$(engine_qemu_kept_dir)" || return 1
-    rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" &&
+    rm -f "$FLTH_MACHINE_DIR/published-base" "$FLTH_MACHINE_DIR/published-base.new" \
+        "$(engine_qemu_layer_record)" &&
         rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" "$FLTH_MACHINE_DIR/nocloud-seed.new" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return 1
     engine_vagrant_forget_attached
