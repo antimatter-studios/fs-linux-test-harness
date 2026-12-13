@@ -85,7 +85,7 @@ check_eq "$?" 0 "TCG accepts a Linux x86_64 host without requiring /dev/kvm"
 check_lacks "$out" "/dev/kvm" "TCG does not report a KVM requirement"
 
 # The order host-tools.sh checks is the engine's order of choice.
-engine_order="$(sed -n '/^engine_vagrant_virtiofsd() {/,/^}/p' "$REPO/scripts/lib/engine-vagrant.sh" | tr -s ' \\\n' ' ')"
+engine_order="$(sed -n '/^engine_vagrant_virtiofsd() {/,/^}/p' "$REPO/scripts/lib/engine-common.sh" | tr -s ' \\\n' ' ')"
 tools_order="$(sed -n '/^engine_virtiofsd() {/,/^}/p' "$REPO/scripts/host-tools.sh" | tr -s ' \\\n' ' ')"
 check_contains "$engine_order" '"${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/dev/null || true)" /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd' "the engine's order of choice is FLTH_VIRTIOFSD, PATH, then the distribution's paths"
 check_contains "$tools_order" '"${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/dev/null || true)" /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd' "and host-tools.sh checks the virtiofsd in that same order"

@@ -42,8 +42,8 @@
 # what is large and kept, a --persist boot's disk and its UEFI variables, is
 # with the machine in the cache.
 
-# shellcheck source=scripts/lib/engine-vagrant.sh
-. "$FLTH_HARNESS/scripts/lib/engine-vagrant.sh"
+# shellcheck source=scripts/lib/engine-common.sh
+. "$FLTH_HARNESS/scripts/lib/engine-common.sh"
 
 # A cold boot takes time; the Vagrantfile's boot_timeout. Then a graceful halt is
 # given this long before QEMU is killed.
@@ -52,7 +52,7 @@ ENGINE_QEMU_HALT_WAIT="${FLTH_QEMU_HALT_WAIT:-60}"
 
 # The directory whose path names a running QEMU on its command line (its pidfile
 # is in it), and which holds this engine's record of the machine: the pid, the
-# SSH port and `created`. engine_qemu_state_dir is in lib/engine-vagrant.sh,
+# SSH port and `created`. engine_qemu_state_dir is in lib/engine-common.sh,
 # which reads it to keep the two engines from booting beside each other.
 engine_identity() { engine_qemu_state_dir; }
 

@@ -35,6 +35,7 @@ on:
       - vagrant/**
       - scripts/host-tools.sh
       - scripts/lib/engine-vagrant.sh
+      - scripts/lib/engine-common.sh
       - .github/workflows/macos-host.yml
 
 permissions:

@@ -179,7 +179,7 @@ check_macos() {
 }
 
 # The virtiofsd the engine starts, in its order of choice
-# (engine_vagrant_virtiofsd in lib/engine-vagrant.sh; tests/host-tools-linux.sh
+# (engine_vagrant_virtiofsd in lib/engine-common.sh; tests/host-tools-linux.sh
 # holds the two to the same order).
 engine_virtiofsd() {
     local candidate
