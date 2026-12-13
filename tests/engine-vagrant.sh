@@ -8,8 +8,13 @@
 # Vagrant's machine lock; the process match that liveness and the reaper
 # rest on; and the rule that a script is only sent twice when the
 # connection changed.
+#
+# This is the Vagrant engine's own: it names its engine, as engine-qemu.sh names
+# its, so it holds on either FLTH_ENGINE a run sets. What both engines keep is
+# held to each by engine-common.sh, engine-attach.sh and engine-shared.sh (#355).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+export FLTH_ENGINE=vagrant
 TMPDIR="${FLTH_TEST_SOCKET_ROOT:-/tmp}" new_sandbox
 # These check the low profile's defaults.
 export FLTH_RESOURCE_PROFILE=low
@@ -89,12 +94,7 @@ engine_vagrant_prepare_disk_tmp() { :; }
 
 check_eq "$VAGRANT_DOTFILE_PATH" "$FLTH_CACHE_DIR/machines/shared-debian-12-disk-tmp/vagrant" "machine state goes to the shared guest's machine directory"
 check_eq "$VAGRANT_CWD" "$REPO/vagrant" "the Vagrantfile is the harness's own"
-check_eq "$FLTH_VM_NAME|$FLTH_VM_MEMORY|$FLTH_VM_CPUS|$FLTH_VM_DISK|$FLTH_VM_SSH_PORT|$FLTH_VM_DEADLINE_MINUTES" \
-    "shared-debian-12-disk-tmp|2G|2|64G|50200|480" "the low resource profile reaches the Vagrantfile through FLTH_VM_*"
-check_eq "${FLTH_SHARE_DIR-unset}|${FLTH_REPO_DIR-unset}" "unset|unset" "and no host directory to share at boot: a run attaches its own (#222)"
-# shellcheck disable=SC2153  # exported by engine_prepare
-check_contains "$FLTH_VM_QMP" "$FLTH_STATE_DIR/qmp/" "QMP's socket is under FLTH_STATE_DIR, where a socket path is short"
-check_eq "$FLTH_VM_SLOTS|$FLTH_VM_MEM_DIR" "32|$FLTH_STATE_DIR/tmp" "32 slots for runs' trees on every profile, and the memory backend beside the overlay"
+# What engine_prepare exports for every engine is engine-common.sh's.
 check_eq "$ID" "$VAGRANT_DOTFILE_PATH" "the identity is the dotfile path, which QEMU's disk path contains"
 
 # --- firmware links, by host ---------------------------------------------
@@ -152,31 +152,8 @@ rm -f "$BIN/uname"
         "the box and version come from the Vagrantfile"
 )
 
-# --- engine_alive ---------------------------------------------------------
-
-alive() { rc=0; engine_alive "$ID" || rc=$?; echo "$rc"; }
-printf '%s\n' "/usr/bin/qemu-system-aarch64 -machine virt -drive file=$ID/machines/default/qemu/vq_x/linked-box.img" > "$STUBDIR/ps"
-check_eq "$(alive)" 0 "a qemu-system process naming the machine's disk is alive"
-printf '%s\n' "qemu-system-x86_64 -drive file=$ID/machines/default/qemu/x/linked-box.img" > "$STUBDIR/ps"
-check_eq "$(alive)" 0 "matched by process name, with or without a path"
-printf '%s\n' "bash -c pgrep -f $ID/machines/default/qemu" "vim $ID/notes" > "$STUBDIR/ps"
-check_eq "$(alive)" 1 "a shell whose command line merely mentions the path is not a VM"
-printf '%s\n' "qemu-system-aarch64 -drive file=${ID}-old/machines/default/linked-box.img" > "$STUBDIR/ps"
-check_eq "$(alive)" 1 "another machine whose path merely starts with this one's is not this VM"
-touch "$STUBDIR/ps-fails"
-check_eq "$(alive)" 2 "an unreadable process table is 2, not 'not running'"
-rm -f "$STUBDIR/ps-fails"; : > "$STUBDIR/ps"
-check_eq "$(alive)" 2 "and so is an empty one"
+# The process table holds no QEMU of ours (engine_alive itself is engine-shared.sh's).
 printf 'init\n' > "$STUBDIR/ps"
-# A QEMU THAT EXITS BETWEEN pgrep FINDING IT AND ps READING IT (#205). A guest that
-# powered itself off was reported as "the process table could not be read", and the
-# console that said it powered off was never read. The pid pgrep gave is gone, so
-# `ps -p` finds nothing: that is a VM that has stopped, not an unreadable table.
-bash -c 'exit 0' & gone=$!; wait "$gone"
-printf '%s\n' "$gone" > "$STUBDIR/pgrep"
-: > "$STUBDIR/ps-p-gone"
-check_eq "$(alive)" 1 "a QEMU that exited after pgrep found it is not running, not an unreadable table"
-rm -f "$STUBDIR/pgrep" "$STUBDIR/ps-p-gone"
 
 # --- engine_state ---------------------------------------------------------
 
@@ -219,57 +196,6 @@ echo 3 > "$STUBDIR/locked"; : > "$STUBDIR/log"
 check_eq "$(state_for stopped)" stopped "a state behind Vagrant's machine lock is waited for"
 check_eq "$(grep -c 'vagrant status' "$STUBDIR/log" | tr -d ' ')" 4 "retrying until the lock is released"
 check_contains "$(cat "$STUBDIR/log")" "cwd=$REPO/vagrant" "running vagrant from the harness's Vagrantfile directory"
-
-# --- engine_run -----------------------------------------------------------
-
-printf 'Host default\n  Port 50122\n' > "$STUBDIR/ssh-config"
-rm -f "$FLTH_MACHINE_DIR/ssh-config"
-out="$(engine_run 'echo "quoted  spaces"; echo err >&2; exit 6' 2>"$SANDBOX/err")"
-check_eq "$?" 6 "run returns the script's exit status"
-check_eq "$out" "quoted  spaces" "and its stdout, quoting intact"
-check_eq "$(cat "$SANDBOX/err")" "err" "and its stderr"
-check_eq "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "$(cat "$STUBDIR/ssh-config")" "ssh settings are cached from vagrant ssh-config"
-check_contains "$(cat "$STUBDIR/ssh-log")" "-F $FLTH_MACHINE_DIR/ssh-config" "ssh is plain ssh with those settings"
-check_contains "$(cat "$STUBDIR/ssh-log")" "default -T sudo bash -s" "with the script on stdin, run as root"
-check_contains "$(cat "$STUBDIR/ssh-log")" "-o ControlPath=$FLTH_STATE_DIR/ssh/" "over a shared connection, whose socket is short and outside every repository"
-check_contains "$(cat "$STUBDIR/ssh-log")" "-o ControlMaster=yes" "the master is opened deliberately"
-check_contains "$(cat "$STUBDIR/stdin")" "export FLTH_GUEST=1" "a command run in the guest is told it is in the guest"
-check_contains "$(cat "$STUBDIR/ssh-log")" "-N -f default" "detached, with no command and none of the caller's streams"
-check_lacks "$(grep 'bash -s' "$STUBDIR/ssh-log")" "ControlMaster" "and the call that carries the script is only a client of it"
-
-: > "$STUBDIR/log"; : > "$STUBDIR/ssh-log"
-engine_run 'true'
-check_eq "$(grep -c ssh-config "$STUBDIR/log" | tr -d ' ')" 0 "a cached config costs no vagrant call"
-
-echo 255 > "$STUBDIR/ssh-exit"; : > "$STUBDIR/ssh-log"
-engine_run 'true'; rc=$?
-check_eq "$rc" 255 "a 255 with unchanged settings is returned, not retried"
-check_eq "$(grep -c 'bash -s' "$STUBDIR/ssh-log" | tr -d ' ')" 1 "so a script that may already have run is sent once"
-
-printf 'Host default\n  Port 50123\n' > "$STUBDIR/ssh-config"; : > "$STUBDIR/ssh-log"
-engine_run 'true'
-check_eq "$(grep -c 'bash -s' "$STUBDIR/ssh-log" | tr -d ' ')" 2 "a 255 after which the settings changed is sent again"
-check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "50123" "with the refreshed settings"
-rm -f "$STUBDIR/ssh-exit"
-
-# The keepalive gives up on a lost guest after about two minutes. The smoke run's
-# lost-guest step sets a shorter one for its own call, on a master of its own.
-: > "$STUBDIR/ssh-log"
-engine_run 'true'
-check_contains "$(cat "$STUBDIR/ssh-log")" "-o ServerAliveInterval=15 -o ServerAliveCountMax=8" "the keepalive gives up after two minutes by default"
-shared_control="$(engine_ssh_control)"
-: > "$STUBDIR/ssh-log"
-FLTH_TEST_SSH_ALIVE_INTERVAL=2 FLTH_TEST_SSH_ALIVE_COUNT=3 engine_run 'true'
-short_alive="$(FLTH_TEST_SSH_ALIVE_INTERVAL=2 FLTH_TEST_SSH_ALIVE_COUNT=3 engine_ssh_control; cat "$STUBDIR/ssh-log")"
-check_contains "$short_alive" "-o ServerAliveInterval=2 -o ServerAliveCountMax=3" "a test's shorter keepalive reaches ssh"
-check_lacks "$short_alive" "ServerAliveInterval=15" "in place of the default"
-short_control="$(printf '%s\n' "$short_alive" | sed -n 1p)"
-if [ -n "$short_control" ] && [ "$short_control" != "$shared_control" ]; then
-    ok "on a master of its own, so the shared one keeps its keepalive"
-else
-    bad "a shorter keepalive shares the default's master ($short_control)"
-fi
-check_contains "$short_alive" "ControlPath=$short_control" "and its calls go through that master"
 
 # --- the virtiofs socket's directory ---------------------------------------
 
@@ -346,12 +272,6 @@ engine_up 2>/dev/null
 check_eq "$(test -e "$FLTH_MACHINE_DIR/console.log" && echo stale || echo cleared)" cleared \
     "a boot clears the last boot's console before it starts"
 
-# --- engine_copy ------------------------------------------------------------
-
-echo data > "$SANDBOX/img.bin"
-check_eq "$(engine_copy "$SANDBOX/img.bin")" "/share/img.bin" "copy prints the guest path"
-check_eq "$(cat "$FLTH_SHARE_HOST/img.bin")" data "and the file is in the share"
-
 # --- the SSH forward port (#49) ---------------------------------------------
 
 # QEMU cannot forward a port another socket holds, and the configured one
@@ -390,8 +310,7 @@ printf 'root=UUID=profile-root ro console=ttyS0\n' > "$FLTH_MACHINE_DIR/boot/cmd
 engine_up 2>/dev/null
 check_contains "$(cat "$STUBDIR/log")" "kernel=$FLTH_MACHINE_DIR/boot/vmlinuz initrd=$FLTH_MACHINE_DIR/boot/initrd.img cmdline=root=UUID=profile-root ro console=ttyS0" \
     "the engine passes exact profile boot assets and command line to Vagrant"
-engine_forget_kernel
-check_eq "$([ -e "$FLTH_MACHINE_DIR/boot/cmdline" ] && echo stale)" '' "forgetting a prepared kernel also forgets its root command line"
+engine_forget_kernel  # what it forgets is engine-common.sh's
 
 # --- destruction behind another Vagrant action (#240) ----------------------
 
