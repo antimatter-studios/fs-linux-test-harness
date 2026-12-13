@@ -38,6 +38,28 @@ tasks:
       - '"{{.TASKFILE_DIR}}/scripts/vm.sh" up'
       - '"{{.TASKFILE_DIR}}/scripts/vm.sh" hold'
 
+  disk:
+    desc: Fetch the guest's published disk and verify its checksum, printing its path (FLTH_ENGINE=qemu)
+    cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" disk']
+
+  state:
+    desc: 'Print running, stopped, absent or unknown; unknown means the state could not be read and is never stopped (exit 0, 1, 1, 3)'
+    silent: true
+    cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" state']
+
+  ssh:
+    desc: 'Run a command as root in a guest that is already up: chore vm:ssh -- <command>'
+    # $CLI_ARGS for the same reason as `exec`.
+    cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" ssh "$CLI_ARGS"']
+
+  attach:
+    desc: 'Attach a host folder to the running guest and print its run id: chore vm:attach -- <directory>'
+    cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" attach "$CLI_ARGS"']
+
+  detach:
+    desc: 'Detach a folder vm:attach attached: chore vm:detach -- <run id>'
+    cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" detach "$CLI_ARGS"']
+
   down:
     desc: Stop the shared guest and confirm it stopped, unless a suite is using it (a run's writes go with the boot)
     cmds: ['"{{.TASKFILE_DIR}}/scripts/vm.sh" down']

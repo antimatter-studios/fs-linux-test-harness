@@ -15,6 +15,11 @@
 #   vm.sh session <cmd...> run a command on the host inside a session: the VM comes down when it ends
 #   vm.sh down             stop the shared guest and confirm it stopped, if nobody is using it
 #   vm.sh status           exit 0 when the VM is running, 1 otherwise
+#   vm.sh state            print running, stopped, absent or unknown (exit 0, 1, 1, 3)
+#   vm.sh ssh <cmd...>     run a command in the guest (the same as exec)
+#   vm.sh disk             fetch and verify the guest's published disk (FLTH_ENGINE=qemu)
+#   vm.sh attach <dir>     attach a host folder to the running guest; print its run id
+#   vm.sh detach <run>     detach it
 #   vm.sh hold             keep the VM up: reap leaves it, the guest deadline is cancelled
 #   vm.sh reap             stop a VM nothing cleaned up (the safety net)
 #   vm.sh destroy          delete the shared guest and its disk, if nobody is using it
@@ -71,7 +76,7 @@ LOST_GUEST_RETRY_WAIT=3
 LOST_GUEST_POWEROFF_TRIES=40
 
 usage() {
-    sed -n '3,21p' "$SELF" | sed 's/^# \{0,1\}//'
+    sed -n '3,26p' "$SELF" | sed 's/^# \{0,1\}//'
 }
 
 # Say what the host is missing before trying to boot. Without this the
@@ -1609,6 +1614,52 @@ vm_status() {
     esac
 }
 
+# Print exactly one of running, stopped, absent or unknown. A state that cannot
+# be read is `unknown`, never `stopped`: a guest taken for stopped on an unread
+# state is how two VMs end up running at once. Exit 0 running, 1 stopped or
+# absent, 3 unknown.
+vm_state() {
+    local state
+    state="$(engine_state 2>/dev/null)" || state=unknown
+    case "$state" in
+        running | stopped | absent) ;;
+        *) state=unknown ;;
+    esac
+    echo "$state"
+    case "$state" in
+        running) return 0 ;;
+        unknown) return 3 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Fetch the guest's published base disk and verify its checksum. Only the QEMU
+# engine boots a published disk; Vagrant has its box.
+vm_disk() {
+    declare -F engine_qemu_guest_base >/dev/null 2>&1 \
+        || flth_die "vm.sh disk needs FLTH_ENGINE=qemu: only that engine boots a published disk."
+    engine_qemu_guest_base || return
+    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
+        cat "$FLTH_MACHINE_DIR/published-base"
+    else
+        flth_die "no published disk is pinned for $CFG_vm_guest on this host."
+    fi
+}
+
+# Attach a host folder to the running guest; print the run id that names it.
+vm_attach() {
+    local run
+    [ -d "$1" ] || flth_die "no such directory: $1"
+    [ "$(vm_state)" = running ] || flth_die "the guest is not running; 'chore vm:up' boots it."
+    run="$(shared_new_run_id)" || return
+    engine_attach_tree "$run" "$(cd "$1" && pwd -P)" || return
+    echo "$run"
+}
+
+vm_detach() {
+    engine_detach_tree "$1"
+}
+
 # Run the consumer's [test] command on the host, from the repository
 # root, with the guest up, as a run of its own (vm-session.sh). The guest
 # stays up for the next run.
@@ -1912,7 +1963,7 @@ case "$command" in
         shift
         exec "$(dirname "$SELF")/vm-session.sh" "$@"
         ;;
-    up | up-boot | run | watchdog-end | watchdog-told | tree-lost | exec | put | share | provision | reload | test | build | guest-test | down | status | hold | reap | destroy | config | session-begin | session-end | run-id | guest-tree) ;;
+    up | up-boot | run | state | ssh | disk | attach | detach | watchdog-end | watchdog-told | tree-lost | exec | put | share | provision | reload | test | build | guest-test | down | status | hold | reap | destroy | config | session-begin | session-end | run-id | guest-tree) ;;
     *)
         echo "vm: unknown command '$command'" >&2
         usage >&2
@@ -1950,9 +2001,19 @@ case "$command" in
         # command belongs to the guest, not the host.
         guest_run_listed "$*"
         ;;
-    exec)
-        [ $# -gt 0 ] || flth_die "usage: vm.sh exec <command...>"
+    exec | ssh)
+        [ $# -gt 0 ] || flth_die "usage: vm.sh $command <command...>"
         vm_exec "$*"
+        ;;
+    state) vm_state ;;
+    disk) vm_disk ;;
+    attach)
+        [ $# -eq 1 ] || flth_die "usage: vm.sh attach <directory>"
+        vm_attach "$1"
+        ;;
+    detach)
+        [ $# -eq 1 ] || flth_die "usage: vm.sh detach <run id>"
+        vm_detach "$1"
         ;;
     put)
         [ $# -eq 1 ] || flth_die "usage: vm.sh put <file>"
