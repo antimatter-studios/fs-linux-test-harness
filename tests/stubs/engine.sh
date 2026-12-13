@@ -24,6 +24,7 @@
 #   console        what every boot, failed or not, writes to its console log
 #   vm_status      what engine_vm_status prints; absent: QEMU does not answer
 #   guest_answers  present: engine_guest_answers says the guest answers
+#   guest_stopping present: and that its systemd says it is shutting down
 #   ends_on_probe  present: the VM stops when the guest is first probed, as one
 #                  shutting down does just after it drops its connections
 #   ends_after_probes  a number: the VM stops after that many guest probes, for a
@@ -300,7 +301,8 @@ engine_guest_answers() {
             printf '%s\n' "$left" > "$STUB/ends_after_probes"
         fi
     fi
-    [ -f "$STUB/guest_answers" ]
+    [ -f "$STUB/guest_answers" ] || return 1
+    [ ! -f "$STUB/guest_stopping" ] || return 3
 }
 
 engine_overlay_dir() { printf '%s\n' "$STUB"; }
