@@ -19,6 +19,17 @@ setup="${FLTH_LAYER_SETUP:?set FLTH_LAYER_SETUP to the script that installs what
 . "$FLTH_HARNESS/scripts/guest-layer.sh"
 layer_root "$root" || exit 1
 machine="$(mktemp -d "$root/.machine.XXXXXX")" || exit 1
+# The building machine keeps its own state, but not its own copy of the pinned
+# base disk: the caller's cache already holds it, and that disk is read-only, so
+# hard links share it (a copy when the two are on different filesystems). A
+# damaged entry is replaced inside the machine, and the machine's cleanup drops
+# only its links. Without this the build downloads the whole disk again: run
+# 49161330087 fetched the same 429 MiB twice, the second time for 36 minutes at
+# about 121 KB/s, and that was the rest of the job's budget.
+if [ -d "${FLTH_CACHE_DIR:-}/published-disks" ]; then
+    cp -al "$FLTH_CACHE_DIR/published-disks" "$machine/" 2>/dev/null ||
+        cp -a "$FLTH_CACHE_DIR/published-disks" "$machine/"
+fi
 export FLTH_CACHE_DIR="$machine" FLTH_VM_LAYER_BUILD=1
 
 # shellcheck source=scripts/lib/common.sh
