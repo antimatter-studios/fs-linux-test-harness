@@ -442,14 +442,20 @@ jobs:
         run: runner-gate pick linux-x64
 
   smoke-tcg:
-    name: smoke (real VM, TCG, ${{ matrix.arch }} guest on x86_64)
+    name: smoke (real VM, TCG, ${{ matrix.guest }} ${{ matrix.arch }} guest on x86_64)
     needs: [changes, smoke-tcg-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.smoke-tcg-gate.outputs.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # ONE LEG PER PUBLISHED DEBIAN GUEST (#355): each boots that guest's
+      # pinned disk from guest-disks/ and fails unless the engine said it used
+      # the verified published disk. The KVM legs cover only x86_64; these are
+      # the only boots of the arm64 disks on Linux. rpi-arm64 has no leg yet:
+      # its pin is unpublished and the engine does not load its kernel.
       matrix:
+        guest: [debian-12, debian-13]
         arch: [x86_64, aarch64]
     env:
       # THE ENGINE, WITHOUT VAGRANT: the guests' base disks are published, so
@@ -475,7 +481,7 @@ jobs:
       FLTH_TCG_TB_SIZE_MIB: "256"
       FLTH_GUEST_MEM: "768"
       FLTH_SHARED_CPUS: "2"
-      FLTH_VM_GUEST: debian-12
+      FLTH_VM_GUEST: ${{ matrix.guest }}
       FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
     steps:
       - uses: actions/checkout@v4
@@ -504,12 +510,19 @@ jobs:
         run: |
           set -euo pipefail
           started=$(date +%s)
-          got="$(scripts/vm.sh run uname -m | tr -d '\r' | tail -n 1)"
+          log="$RUNNER_TEMP/vm-run.stderr"
+          got="$(scripts/vm.sh run uname -m 2> >(tee "$log" >&2) | tr -d '\r' | tail -n 1)"
           echo "guest uname -m: $got (after $(( $(date +%s) - started ))s)"
           if [ "$got" != "$WANT" ]; then
             echo "::error::the guest is $got, not $WANT"
             exit 1
           fi
+          # The boot must come from the pinned, checksum-verified disk.
+          if ! grep -q "using the verified published $FLTH_VM_GUEST disk" "$log"; then
+            echo "::error::$FLTH_VM_GUEST $WANT did not boot from its verified published disk"
+            exit 1
+          fi
+          echo "$FLTH_VM_GUEST $WANT booted from its verified published disk"
       - name: Destroy the guest
         if: always()
         run: scripts/vm.sh destroy || true
