@@ -82,7 +82,8 @@
 #                              ok, then `overlay: <size>` when it is known.
 #                              Non-zero, and nothing, when it does not answer.
 #   engine_guest_answers       exit 0 when the guest answers a new connection
-#                              within a limit
+#                              within a limit, 3 when it answers and says it
+#                              is shutting down (systemd's `stopping`)
 #   engine_guest_report        what vagrant/guest/watchdog-probe.sh says in the
 #                              guest, within a limit. Non-zero when the guest
 #                              did not answer in time.

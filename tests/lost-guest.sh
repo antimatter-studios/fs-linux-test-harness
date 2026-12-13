@@ -39,10 +39,11 @@ vm up >/dev/null 2>&1 || bad "the stub VM did not come up"
 # lose <how the guest ends the call> [vm.sh command] -- sets $rc, $out and $err.
 lose() {
     local script="$1" command="${2:-exec}"
-    rm -f "$STUB/vm_status" "$STUB/guest_answers" "$STUB/ends_on_probe" \
+    rm -f "$STUB/vm_status" "$STUB/guest_answers" "$STUB/guest_stopping" "$STUB/ends_on_probe" \
         "$STUB/ends_after_probes" "$STUB/ps_unreadable"
     [ -z "${VM_STATUS:-}" ] || printf '%s\n' "$VM_STATUS" > "$STUB/vm_status"
     [ -z "${ANSWERS:-}" ] || : > "$STUB/guest_answers"
+    [ -z "${STOPPING:-}" ] || : > "$STUB/guest_stopping"
     [ -z "${ENDS:-}" ] || : > "$STUB/ends_on_probe"
     [ -z "${ENDS_AFTER:-}" ] || printf '%s\n' "$ENDS_AFTER" > "$STUB/ends_after_probes"
     printf '%s\n' "${CONSOLE:-[    1.000000] the last line the guest printed}" > "$STUB/console.log"
@@ -128,6 +129,14 @@ check_lacks "$err" "hung or it crashed" "and not as hung"
 ANSWERS=1 CONSOLE='[  99.000000] Stopped target multi-user.target' VM_STATUS='VM status: running' lose 'exit 255'
 check_contains "$err" "what stopped it: the guest powered itself off" \
     "a guest that answers while its console records the shutdown is the power-off"
+check_lacks "$err" "not the guest: it is up and answers" "and is not the guest that answers"
+
+# THE CONSOLE LAGS THE SHUTDOWN: CI run 49030795573 answered before any line
+# of it reached the serial console, so the console alone read "up and answers".
+# The guest is asked too, and a systemd that says `stopping` is the power-off.
+ANSWERS=1 STOPPING=1 ENDS_AFTER=3 VM_STATUS='VM status: running' lose 'exit 255'
+check_contains "$err" "what stopped it: the guest powered itself off" \
+    "a guest whose systemd says it is stopping is the power-off, whatever its console says"
 check_lacks "$err" "not the guest: it is up and answers" "and is not the guest that answers"
 
 # A STUCK STOP JOB HOLDS THE SHUTDOWN UP: one waited 25s in

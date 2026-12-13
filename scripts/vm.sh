@@ -671,7 +671,7 @@ save_boot_console() {
 # answers is reported as both. All of it is on stderr and the status is not
 # touched: a consumer may read either. Status 255 is the only one that costs this.
 report_lost_guest() {
-    local alive=0 status="" answered=0 stopping=0 tries=0 limit console free dir overlay
+    local alive=0 status="" answered=0 stopping=0 tries=0 answer limit console free dir overlay
     echo "vm: exit 255: ssh lost its connection to the guest, or the command itself exited 255." >&2
 
     # A guest shutting down drops its connections a moment before QEMU ends. A
@@ -684,7 +684,10 @@ report_lost_guest() {
     # it is up and answers" over a console that records the power-off, kept the
     # guest, and the step after it found the guest still running. The guest's own
     # console is what says it is going, and no session's end prints the target
-    # it stops there, so the answer is asked again until QEMU ends.
+    # it stops there, so the answer is asked again until QEMU ends. The serial
+    # console lags the shutdown, though: CI run 49030795573 answered before any
+    # of those lines reached it. So the answer itself also asks the guest, and a
+    # guest whose systemd says `stopping` is a power-off too (exit 3).
     while :; do
         alive=0
         engine_alive "$(engine_identity)" || alive=$?
@@ -692,9 +695,11 @@ report_lost_guest() {
         status="$(engine_vm_status)" || status=""
         case "$status" in *'VM status: paused'*) break ;; esac
         console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
-        if engine_guest_answers; then
-            case "$console" in
-                *'Power down'* | *'System halted'* | *'Reached target shutdown'* | *'Stopped target multi-user.target'*)
+        answer=0
+        engine_guest_answers || answer=$?
+        if [ "$answer" -eq 0 ] || [ "$answer" -eq 3 ]; then
+            case "$answer:$console" in
+                3:* | *'Power down'* | *'System halted'* | *'Reached target shutdown'* | *'Stopped target multi-user.target'*)
                     stopping=1
                     tries=$((tries + 1))
                     [ "$tries" -lt "$LOST_GUEST_POWEROFF_TRIES" ] || break
@@ -720,8 +725,8 @@ report_lost_guest() {
     if [ "$alive" -eq 2 ]; then
         echo "vm: what stopped it: unknown; the process table could not be read." >&2
     elif [ "$alive" -ne 0 ]; then
-        case "$console" in
-            *'Power down'* | *'System halted'* | *'Stopping '* | *'Shutting down'*)
+        case "$stopping:$console" in
+            1:* | *'Power down'* | *'System halted'* | *'Stopping '* | *'Shutting down'*)
                 echo "vm: what stopped it: the guest powered itself off; QEMU then ended." >&2 ;;
             *)
                 echo "vm: what stopped it: QEMU ended and the guest's console records no power-off: it was killed or it crashed." >&2 ;;

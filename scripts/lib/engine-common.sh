@@ -673,13 +673,16 @@ engine_vm_status() {
 }
 
 # A connection of its own, because the shared one is what was lost. alarm outlasts
-# the exec, so ssh is killed at the limit wherever it has got to.
+# the exec, so ssh is killed at the limit wherever it has got to. The guest is
+# asked whether it is shutting down, since its console can lag the shutdown by
+# seconds: systemd says `stopping` from the moment the power-off job starts.
 engine_guest_answers() {
     local cfg
     cfg="$(engine_ssh_config)" || return 1
     perl -e 'alarm shift; exec @ARGV or exit 127' "$ENGINE_VAGRANT_ANSWER_LIMIT" \
         ssh -F "$cfg" -o ControlPath=none -o ConnectTimeout="$ENGINE_VAGRANT_ANSWER_LIMIT" \
-        -T default true </dev/null >/dev/null 2>&1
+        -T default '[ "$(systemctl is-system-running 2>/dev/null)" != stopping ] || exit 3' \
+        </dev/null >/dev/null 2>&1
 }
 
 # The watchdog's question (#190). A connection of its own, as above, since the shared
