@@ -442,7 +442,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   smoke-tcg:
-    name: smoke (real VM, TCG, ${{ matrix.guest }} ${{ matrix.arch }} guest on x86_64)
+    name: smoke (real VM, TCG, ${{ matrix.boot.guest }} ${{ matrix.arch }} guest on x86_64)
     needs: [changes, smoke-tcg-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.smoke-tcg-gate.outputs.runner }}
@@ -454,8 +454,19 @@ jobs:
       # the verified published disk. The KVM legs cover only x86_64; these are
       # the only boots of the arm64 disks on Linux. rpi-arm64 has no leg yet:
       # its pin is unpublished and the engine does not load its kernel.
+      #
+      # THE GUEST COMES FROM THE CONSUMER'S CONFIG, NOT FROM AN ENVIRONMENT:
+      # the QEMU engine boots the guest its `[vm] guest` names and exports
+      # FLTH_VM_GUEST from it, which is the Vagrant path's to read. A leg
+      # that set the environment alone booted debian-12's disk under its
+      # debian-13 legs (run 49076223971), so each guest has its own copy of
+      # the consumer's config here, as tests/smoke.sh gives one (#70).
       matrix:
-        guest: [debian-12, debian-13]
+        boot:
+          - guest: debian-12
+            config: fs-linux-test-harness.toml
+          - guest: debian-13
+            config: fs-linux-test-harness.debian-13.toml
         arch: [x86_64, aarch64]
     env:
       # THE ENGINE, WITHOUT VAGRANT: the guests' base disks are published, so
@@ -481,8 +492,7 @@ jobs:
       FLTH_TCG_TB_SIZE_MIB: "256"
       FLTH_GUEST_MEM: "768"
       FLTH_SHARED_CPUS: "2"
-      FLTH_VM_GUEST: ${{ matrix.guest }}
-      FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/fs-linux-test-harness.toml
+      FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/${{ matrix.boot.config }}
     steps:
       - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -507,6 +517,10 @@ jobs:
       - name: Boot the guest and ask its architecture
         env:
           WANT: ${{ matrix.arch }}
+          # The guest this leg's config pins, kept apart from the config so
+          # the assertion below names the guest the matrix asked for: a leg
+          # that booted another guest's disk fails on the boot's own line.
+          GUEST: ${{ matrix.boot.guest }}
         run: |
           set -euo pipefail
           started=$(date +%s)
@@ -518,11 +532,11 @@ jobs:
             exit 1
           fi
           # The boot must come from the pinned, checksum-verified disk.
-          if ! grep -q "using the verified published $FLTH_VM_GUEST disk" "$log"; then
-            echo "::error::$FLTH_VM_GUEST $WANT did not boot from its verified published disk"
+          if ! grep -q "using the verified published $GUEST disk" "$log"; then
+            echo "::error::$GUEST $WANT did not boot from its verified published disk"
             exit 1
           fi
-          echo "$FLTH_VM_GUEST $WANT booted from its verified published disk"
+          echo "$GUEST $WANT booted from its verified published disk"
       - name: Destroy the guest
         if: always()
         run: scripts/vm.sh destroy || true
