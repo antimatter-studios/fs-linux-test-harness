@@ -44,9 +44,11 @@ permissions:
 # A pull request titled "red:" holds only its failing test, and its run is the
 # red evidence: each push to it is a group of its own commit and is never
 # cancelled, so the push that adds the fix cannot cancel it (agent-core v8).
+# A draft's run is a group of its own too (#411): a draft run's every job
+# skips, and it must not cancel the promoted run of the head it was pushed on.
 # tests/ci-concurrency.sh holds this.
 concurrency:
-  group: macos-host-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}
+  group: macos-host-${{ github.event.pull_request.number || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 jobs:
