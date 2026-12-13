@@ -112,6 +112,13 @@ build)
     tar -xzf "$scratch/box" -C "$scratch" box.img
     mv "$scratch/box.img" "$out/disk.qcow2"
     rm -f "$scratch/box"
+    # The chunk map takes a whole number of GiB. A box whose disk is not one (the
+    # Pi's is 2.57 GiB) is rounded up: only the virtual size in the header grows,
+    # no data byte of the box changes, and the guest grows its root on first boot.
+    bytes="$(qemu-img info -f qcow2 --output=json "$out/disk.qcow2" | jq -er '.["virtual-size"]')"
+    if [ $((bytes % (1 << 30))) -ne 0 ]; then
+        qemu-img resize -f qcow2 "$out/disk.qcow2" "$(( (bytes >> 30) + 1 ))G"
+    fi
     python3 -I .github/guest-disk-chunks.py "$out/disk.qcow2" > "$out/chunks.json"
     jq -r --arg name "$name" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version), unchanged:\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n"' \
         "$pin_in" > "$out/SOURCES.md"
