@@ -107,7 +107,11 @@ def selected_guest(pin_path, guest, arch, size):
 def curl(url, *args):
     # The token is issued anonymously. curl drops Authorization when a blob
     # redirects to another host. Ignore ~/.curlrc and require HTTPS throughout.
-    return ["curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+    # HTTP/1.1, because ghcr.io drops a long blob stream over HTTP/2 with
+    # `curl: (92) ... PROTOCOL_ERROR` part-way, and the transfer then restarts
+    # from its first chunk: run 49150229479's debian-13 core smoke spent 69
+    # minutes on three tries that each ended that way before its guest booted.
+    return ["curl", "-q", "-fsSL", "--http1.1", "--proto", "=https", "--proto-redir", "=https",
             "--connect-timeout", "10", *args, url]
 
 
