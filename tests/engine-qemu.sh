@@ -497,12 +497,12 @@ check_eq "$([ -f "$FLTH_MACHINE_DIR/disk-tmp-ready" ] && echo prepared || echo n
 
 # Exercise the real Debian 11 pin with an offline stand-in for the disk fetch.
 out="$(
-    printf 'Linux\n' > "$STUBDIR/os"
-    printf 'x86_64\n' > "$STUBDIR/arch"
-    trap 'rm -f "$STUBDIR/os" "$STUBDIR/arch"' EXIT
+    STUBDIR="$SANDBOX/debian-11-stubdir"
     CFG_vm_guest=debian-11 FLTH_HARNESS="$REPO"
     FLTH_MACHINE_DIR="$SANDBOX/debian-11-machine"
-    mkdir -p "$FLTH_MACHINE_DIR"
+    mkdir -p "$STUBDIR" "$FLTH_MACHINE_DIR"
+    printf 'Linux\n' > "$STUBDIR/os"
+    printf 'x86_64\n' > "$STUBDIR/arch"
     python3() {
         [ "$2" = "$REPO/scripts/published-disk.py" ] && [ "$3" = guest ] &&
             [ "$4" = "$REPO/guest-disks/debian-11-amd64.json" ] || return 1
