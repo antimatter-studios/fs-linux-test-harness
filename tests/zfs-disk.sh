@@ -4,6 +4,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 require_tool python3 "install Python 3" || finish zfs-disk
+require_tool jq "apt-get install jq / brew install jq" || finish zfs-disk
+require_tool sha256sum "apt-get install coreutils / brew install coreutils" || finish zfs-disk
 
 harness="$SANDBOX/harness"
 export REGISTRY="$SANDBOX/registry"
@@ -68,6 +70,7 @@ for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
         "chunk_bytes": 1 << 20,
         "disk_bytes": len(disk),
         "disk_sha256": disk_sha,
+        "virtual_size_gib": 10,
         "chunks": [sha(disk[:1 << 20]), sha(disk[1 << 20:])],
     }).encode()
     manifest = json.dumps({
@@ -96,16 +99,24 @@ blip() {
     [[ "$*" == *"--retry 5 --retry-delay 2 --retry-connrefused"* ]] || exit 7
 }
 case "$url" in
-    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-zfs-disk:pull)
+    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-*-disk:pull)
         printf 'token\n' >> "$REGISTRY/requests"
         [[ "$*" != *Authorization:* ]]
+        if [ "${FLTH_TEST_REGISTRY_PRIVATE:-}" = 1 ] && [[ "$*" != *"-u fixture:fixture"* ]]; then
+            exit 22
+        fi
         [ "${ZFS_REGISTRY_FAIL:-}" != token ] || exit 22
         blip token "$@"
         echo '{"token":"fixture-token"}' > "$out"
         ;;
-    https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-zfs-disk/*)
-        printf '%s\n' "${url#*/fs-linux-test-harness-zfs-disk/}" >> "$REGISTRY/requests"
+    https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-*-disk/*)
+        printf '%s\n' "${url#*/fs-linux-test-harness-*-disk/}" >> "$REGISTRY/requests"
         [[ "$*" == *"Authorization: Bearer fixture-token"* ]]
+        if [[ "$url" == */manifests/debian-11-amd64-box* ]]; then
+            cat "$REGISTRY/$(cat "$REGISTRY/normal")" > "$out"
+            printf '200'
+            exit
+        fi
         case "${ZFS_REGISTRY_FAIL:-}:${url%/*}" in
             manifest:*/manifests) echo 'corrupt manifest' > "$out"; exit 0 ;;
             manifest-blip:*/manifests) blip manifest "$@" ;;
@@ -438,6 +449,20 @@ rpi_fetch() { python3 -I "$REPO/scripts/published-disk.py" guest "$rpi_pin" "$SA
 check_eq "$(rpi_fetch)" "$guest_disk" "the Pi guest's pin fetches its disk"
 ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
+
+# A publisher rerun can find the content tag after an interrupted read-back.
+publisher_pin() {
+    mkdir -p "$1"
+    (cd "$REPO" && GITHUB_ACTOR=fixture GHCR_TOKEN=fixture \
+        bash .github/guest-disk-publish.sh pin debian-11-amd64 "$1" "$normal")
+}
+out="$(FLTH_TEST_REGISTRY_PRIVATE=1 publisher_pin "$SANDBOX/private-pin" 2>&1)"
+check_eq "$?" 1 "an existing Debian 11 tag with no anonymous access fails publication"
+check_contains "$out" "published disk curl failed (exit 22)" "the failure comes from the anonymous consumer"
+out="$(publisher_pin "$SANDBOX/public-pin" 2>&1)"
+check_eq "$?" 0 "an existing Debian 11 tag with anonymous access can be pinned"
+check_eq "$(jq -r .manifest_digest "$SANDBOX/public-pin/debian-11-amd64.json")" "$normal" \
+    "the Debian 11 pin records the verified OCI digest"
 
 # The engine picks the guest's pin only with no run profile, and only on Linux.
 out="$(

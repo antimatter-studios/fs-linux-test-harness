@@ -6,7 +6,7 @@
 #                       DIR/disk.qcow2, DIR/chunks.json and DIR/SOURCES.md
 #   push NAME DIR KEY   push DIR as KEY unless the tag exists, read it back, and
 #                       write DIR/NAME.json, the pin to check in
-#   pin NAME DIR DIGEST write the pin for a tag that already exists
+#   pin NAME DIR DIGEST verify and write a new pin for a tag that already exists
 #
 # NAME identifies a guest disk. Use its pin in guest-disks/ or, before the
 # first pin is checked in, its source in .github/guest-disk-sources/.
@@ -74,21 +74,25 @@ write_pin() {
     size="$(jq -er .virtual_size_gib "$out/chunks.json")"
     jq --arg digest "$digest" --arg key "$key" --argjson size "$size" \
         '.manifest_digest = $digest | .virtual_size_gib = $size | .publisher_content_key = $key' \
-        "$source_in" > "$out/$name.json"
+        "$source_in" > "$scratch/$name.json"
 }
 
 # Read the published disk back the way a job will: anonymously, through the pin.
 read_back() {
     mkdir -p "$scratch/harness/guest-disks"
     ln -s "$PWD/scripts" "$PWD/vagrant" "$scratch/harness/"
-    cp "$out/$name.json" "$scratch/harness/guest-disks/"
+    cp "$scratch/$name.json" "$scratch/harness/guest-disks/"
     local guest arch got
     guest="$(jq -er .guest "$source_in")"
     arch="$(jq -er .architecture "$source_in")"
     got="$(env -u GHCR_TOKEN python3 -I scripts/published-disk.py guest "$scratch/harness/guest-disks/$name.json" \
         "$scratch/cache" "$guest" "$arch" 1024G)"
-    if [ -z "$got" ] || ! cmp "$got" "$out/disk.qcow2"; then
-        echo "the published $name disk did not read back anonymously as the built bytes" >&2
+    if [ -z "$got" ]; then
+        echo "the published $name disk did not read back anonymously through its pin" >&2
+        exit 1
+    fi
+    if [ "$#" -gt 0 ] && ! cmp "$got" "$1"; then
+        echo "the published $name disk did not match the built bytes" >&2
         exit 1
     fi
 }
@@ -142,6 +146,12 @@ push | pin)
             "$registry/blobs/$(jq -er '.layers[] | select(.annotations["org.opencontainers.image.title"] == "chunks.json") | .digest' "$scratch/tag.json")" \
             > "$out/chunks.json"
         write_pin "$tag_digest"
+        # A previous run may have created the tag and stopped before read-back.
+        # Download again when the tag would introduce a new consumer digest.
+        if [ "$tag_digest" != "$(jq -r '.manifest_digest // empty' "$source_in")" ]; then
+            read_back
+        fi
+        mv "$scratch/$name.json" "$out/$name.json"
         exit
     fi
     [ "${4:?content key}" = "$key" ] || { echo "content key changed: $4 != $key" >&2; exit 1; }
@@ -171,7 +181,8 @@ push | pin)
         echo "existing $image:$key ($tag_digest)"
     fi
     write_pin "$tag_digest"
-    read_back
+    read_back "$out/disk.qcow2"
+    mv "$scratch/$name.json" "$out/$name.json"
     ;;
 *) echo "unknown command $1" >&2; exit 2 ;;
 esac
