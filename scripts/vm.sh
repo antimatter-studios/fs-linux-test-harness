@@ -687,46 +687,47 @@ report_lost_guest() {
     # it stops there, so the answer is asked again until QEMU ends. The serial
     # console lags the shutdown, though: CI run 49030795573 answered before any
     # of those lines reached it. So the answer itself also asks the guest, and a
-    # guest whose systemd says `stopping` is a power-off too (exit 3).
+    # guest whose systemd says `stopping` is a power-off too (exit 3). Read the
+    # console after that probe, since the shutdown can advance while SSH answers.
     while :; do
         alive=0
         engine_alive "$(engine_identity)" || alive=$?
         [ "$alive" -eq 0 ] || break
         status="$(engine_vm_status)" || status=""
         case "$status" in *'VM status: paused'*) break ;; esac
-        console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
         answer=0
         engine_guest_answers || answer=$?
-        if [ "$answer" -eq 0 ] || [ "$answer" -eq 3 ]; then
-            case "$answer:$console" in
-                3:* | *'Power down'* | *'System halted'* | *'Reached target shutdown'* | *'Stopped target multi-user.target'*)
-                    stopping=1
-                    tries=$((tries + 1))
-                    [ "$tries" -lt "$LOST_GUEST_POWEROFF_TRIES" ] || break
-                    sleep "$LOST_GUEST_RETRY_WAIT"
-                    continue
-                    ;;
-            esac
+        console="$(lost_guest_console)"
+        # A service can stop for a restart. Stopping either system target is
+        # evidence of shutdown even when the SSH probe succeeded.
+        case "$answer:$console" in
+            3:* | *'Power down'* | *'System halted'* | *'Reached target shutdown'* | \
+            *'Stopped target multi-user.target'* | *'Stopped target basic.target'*) stopping=1 ;;
+        esac
+        if [ "$stopping" = 1 ]; then
+            limit="$LOST_GUEST_POWEROFF_TRIES"
+        elif [ "$answer" -eq 0 ]; then
             answered=1
             break
+        else
+            # A slow shutdown can drop SSH while systemd is still stopping services.
+            case "$console" in
+                *'Stopping '*) limit="$LOST_GUEST_POWEROFF_TRIES" ;;
+                *) limit="$LOST_GUEST_TRIES" ;;
+            esac
         fi
         tries=$((tries + 1))
-        # A slow shutdown drops ssh long before QEMU ends: while the console
-        # says it is shutting down, wait for QEMU instead of calling it a hang.
-        case "$console" in
-            *'Power down'* | *'System halted'* | *'Stopping '*) limit="$LOST_GUEST_POWEROFF_TRIES" ;;
-            *) limit="$LOST_GUEST_TRIES" ;;
-        esac
         [ "$tries" -lt "$limit" ] || break
         sleep "$LOST_GUEST_RETRY_WAIT"
     done
 
-    console="$(tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null || true)"
+    console="$(lost_guest_console)"
     if [ "$alive" -eq 2 ]; then
         echo "vm: what stopped it: unknown; the process table could not be read." >&2
     elif [ "$alive" -ne 0 ]; then
         case "$stopping:$console" in
-            1:* | *'Power down'* | *'System halted'* | *'Stopping '* | *'Shutting down'*)
+            1:* | *'Power down'* | *'System halted'* | *'Stopping '* | *'Shutting down'* | \
+            *'Stopped target multi-user.target'* | *'Stopped target basic.target'*)
                 echo "vm: what stopped it: the guest powered itself off; QEMU then ended." >&2 ;;
             *)
                 echo "vm: what stopped it: QEMU ended and the guest's console records no power-off: it was killed or it crashed." >&2 ;;
@@ -767,6 +768,12 @@ report_lost_guest() {
     if [ "$answered" = 0 ]; then
         echo "vm: this guest is shared, so every suite using it lost it too: $(shared_suites)." >&2
     fi
+}
+
+# systemd decorates unit names with ANSI color in the serial console.
+lost_guest_console() {
+    tail -n "$LOST_GUEST_CONSOLE_LINES" "$(engine_console_log)" 2>/dev/null |
+        sed -E $'s/\033\\[[0-9;]*m//g' || true
 }
 
 # A call into the guest. Keeps its status, and reports when that is ssh's own.
