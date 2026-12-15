@@ -521,6 +521,14 @@ jobs:
         run: scripts/ci-setup-linux.sh
       - name: chore host:check
         run: chore host:check
+      - name: Start the Debian 12 x86_64 smoke with an empty disk cache
+        if: matrix.boot.guest == 'debian-12' && matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          cache_dir=$(mktemp -d "$RUNNER_TEMP/flth-cold-cache.XXXXXX")
+          test ! -e "$cache_dir/published-disks"
+          echo "FLTH_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          echo "Published-disk cache is empty at $cache_dir"
       - name: Boot the guest and ask its architecture
         env:
           WANT: ${{ matrix.arch }}
