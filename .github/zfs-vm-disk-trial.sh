@@ -60,7 +60,7 @@ case "$disk_arch" in
         ;;
     arm64)
         qemu_packages=(qemu-system-arm qemu-efi-aarch64)
-        machine=(-machine "virt,highmem=on" -accel "tcg,thread=multi" -cpu "max,pauth-impdef=on")
+        machine=(-machine "virt,highmem=on" -cpu "max,pauth-impdef=on")
         ;;
 esac
 cache="${VAGRANT_HOME:-$HOME/.vagrant.d}/boxes/cloud-image-VAGRANTSLASH-debian-13/$box_version/$disk_arch/libvirt/box.img"
@@ -218,8 +218,13 @@ await_cloud_init() {
 }
 
 boot() {
-    local disk="$1" snapshot="$2" attempt public_key
+    local disk="$1" snapshot="$2" attempt public_key memory=2G accelerator
     local -a destination=() seed=() firmware=()
+    local -a boot_machine=("${machine[@]}")
+    if [ "$disk_arch" = arm64 ]; then
+        accelerator="$(scripts/qemu-tcg-accel.sh "$memory")" || return 1
+        boot_machine+=(-accel "$accelerator")
+    fi
     if [ "$phase" = build ]; then
         destination=(-drive "file=$work/zfs.raw,if=virtio,format=raw,cache=writeback,discard=unmap")
     fi
@@ -254,7 +259,7 @@ CLOUD
     else
         seed=(-drive "file=$work/$phase.seed,media=cdrom,format=raw,readonly=on")
     fi
-    "$qemu" "${machine[@]}" ${firmware[@]+"${firmware[@]}"} -m 2G -smp 2 \
+    "$qemu" "${boot_machine[@]}" ${firmware[@]+"${firmware[@]}"} -m "$memory" -smp 2 \
         -display none -monitor none -serial "file:$work/$phase.serial" \
         -drive "file=$disk,if=virtio,format=qcow2,cache=writeback,discard=unmap,snapshot=$snapshot" \
         ${destination[@]+"${destination[@]}"} \
