@@ -9,6 +9,45 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.16.0 — 2026-12-15
+
+### Added
+
+- **`chore vm:disk`, `vm:state`, `vm:ssh`, `vm:attach` and `vm:detach`** join `vm:up`, `vm:down` and
+  `vm:destroy` as the front door to the guest, whichever engine runs it. `vm:state` prints `running`,
+  `stopped`, `absent` or `unknown`, and a state that cannot be read is `unknown`, never `stopped`.
+  `vm:disk` fetches the guest's published disk and verifies its checksum (`FLTH_ENGINE=qemu`).
+
+### Fixed
+
+- The building machine shares the caller's pinned base disk instead of
+  downloading it again. `layer-build.sh` gave its machine a cache directory of
+  its own, so the 429 MiB disk a leg had just verified was fetched a second time
+  inside the build: run 49161330087 fetched it into `cache/published-disks/` at
+  20:44 and again into `layers/.machine.*/published-disks/` at 20:48, the second
+  time for 36 minutes at about 121 KB/s, which was the rest of that job's budget.
+  The read-only entry is hard-linked into the machine (copied across
+  filesystems); a damaged one is still replaced inside the machine, whose cleanup
+  drops only its own links.
+
+- A lost connection to a guest that is shutting down is no longer reported as
+  "it is up and answers" while its console has not caught up. The report waits
+  while the console records the shut-down, but the serial console lags it by
+  seconds: on main the answer arrived before any of those lines reached it (CI
+  run 49030795573), so a stopping guest was kept and the step after it found it
+  still running. The answer now asks the guest as well — `engine_guest_answers`
+  exits 3 when `systemctl is-system-running` says `stopping` — and the report
+  names the power-off from that answer, including when QEMU ends with nothing on
+  the console.
+
+- A published guest disk downloads over HTTP/1.1. ghcr.io drops a long blob
+  stream over HTTP/2 with `curl: (92) … PROTOCOL_ERROR` part-way, and every
+  retry restarts from the first chunk: run 49150229479's debian-13 core smoke
+  spent 69 minutes on three tries that each ended that way, then ran out of its
+  90-minute budget before the guest had finished its checks. The same fault
+  failed the `zfs-gated` and both TCG legs of run 49142270666. HTTP/1.1
+  transfers the same verified disk in seconds.
+
 ## v0.15.0 — 2026-12-12
 
 ### Added
