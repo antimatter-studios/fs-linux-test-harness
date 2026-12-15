@@ -1,0 +1,12 @@
+{
+  "repository": "antimatter-studios/fs-linux-test-harness-guest-disk",
+  "guest": "debian-11",
+  "architecture": "x86_64",
+  "virtual_size_gib": 10,
+  "box_name": "cloud-image/debian-11",
+  "box_version": "20260618.2513.0",
+  "box_url": "https://vagrantcloud.com/cloud-image/boxes/debian-11/versions/20260618.2513.0/providers/libvirt/amd64/vagrant.box",
+  "box_sha256": "56e17f251a7e3d13f7b71c4d810174c44b0c92a7b2069947acbef699a8d567d2",
+  "manifest_digest": "sha256:d8ae9043a20c04585466d6b5fc5266d97e65afe32862c3f190321764d69b7e2c",
+  "publisher_content_key": "debian-11-amd64-box56e17f251a7e3d13-r7a42ccff4a38ba70"
+}

@@ -297,6 +297,10 @@ jobs:
             part: core
           - guest: debian-13
             part: guests
+          # The Debian 11 pin preserves the original 5.10 guest kernel.
+          - guest: debian-11
+            suite: debian-11-published-boot
+            published_boot: true
           - guest: debian-13
             suite: zfs-gated
             zfs: true
@@ -342,15 +346,18 @@ jobs:
       - name: chore host:check
         run: chore host:check
       - name: chore smoke
-        if: '!matrix.zfs'
+        if: '!matrix.zfs && !matrix.published_boot'
         run: chore smoke
+      - name: Boot the verified Debian 11 disk and check its kernel over SSH
+        if: matrix.published_boot
+        run: bash tests/smoke-debian-11/run.sh
       - name: ZFS guest profile
         if: matrix.zfs
         env:
           FLTH_REQUIRE_JOB_PEAK: ${{ runner.environment == 'self-hosted' && '1' || '0' }}
         run: bash tests/smoke-zfs/run.sh
       - name: Collect results
-        if: always() && !matrix.zfs
+        if: always() && !matrix.zfs && !matrix.published_boot
         uses: actions/upload-artifact@v4
         with:
           name: smoke-x86_64-${{ matrix.suite || format('{0}-{1}', matrix.guest, matrix.part) }}-results

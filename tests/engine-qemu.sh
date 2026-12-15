@@ -495,4 +495,35 @@ check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 1 "one boot, with no 
 check_eq "$([ -f "$FLTH_MACHINE_DIR/disk-tmp-ready" ] && echo prepared || echo none)" none \
     "and no disk scratch prepared again"
 
+# Exercise the real Debian 11 pin with an offline stand-in for the disk fetch.
+out="$(
+    STUBDIR="$SANDBOX/debian-11-stubdir"
+    CFG_vm_guest=debian-11 FLTH_HARNESS="$REPO"
+    FLTH_MACHINE_DIR="$SANDBOX/debian-11-machine"
+    mkdir -p "$STUBDIR" "$FLTH_MACHINE_DIR"
+    printf 'Linux\n' > "$STUBDIR/os"
+    printf 'x86_64\n' > "$STUBDIR/arch"
+    python3() {
+        [ "$2" = "$REPO/scripts/published-disk.py" ] && [ "$3" = guest ] &&
+            [ "$4" = "$REPO/guest-disks/debian-11-amd64.json" ] || return 1
+        command python3 -I - "$4" "$6" "$7" <<'PYTHON'
+import json
+from pathlib import Path
+import re
+import sys
+
+path, guest, arch = sys.argv[1:]
+pin = json.loads(Path(path).read_text())
+assert pin["guest"] == guest == "debian-11"
+assert pin["architecture"] == arch == "x86_64"
+assert re.fullmatch(r"sha256:[0-9a-f]{64}", pin["manifest_digest"])
+assert pin["box_url"].startswith("https://")
+assert re.fullmatch(r"[0-9a-f]{64}", pin["box_sha256"])
+print("/offline/debian-11/disk.qcow2")
+PYTHON
+    }
+    engine_qemu_guest_base && [ -f "$FLTH_MACHINE_DIR/published-base" ] && cat "$FLTH_MACHINE_DIR/published-base"
+)"
+check_eq "$out" /offline/debian-11/disk.qcow2 "the QEMU engine selects a published Debian 11 amd64 pin"
+
 finish engine-qemu
