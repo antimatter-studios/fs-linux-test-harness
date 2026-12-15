@@ -451,6 +451,16 @@ ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
 
 # A publisher rerun can find the content tag after an interrupted read-back.
+debian_11_source="$REPO/.github/guest-disk-sources/debian-11-amd64.json"
+jq -e --slurpfile source "$debian_11_source" '
+    $source[0] as $box
+    | .name == $box.box_name and any(
+        .versions[] | select(.version == $box.box_version) | .providers[];
+        .name == "libvirt" and .architecture == "amd64" and
+        .url == $box.box_url and .checksum_type == "sha256" and .checksum == $box.box_sha256
+    )
+' "$REPO/vagrant/boxes/debian-11.json" >/dev/null
+check_eq "$?" 0 "the Debian 11 publisher source matches the libvirt catalog"
 publisher_pin() {
     mkdir -p "$1"
     (cd "$REPO" && GITHUB_ACTOR=fixture GHCR_TOKEN=fixture \
@@ -459,6 +469,8 @@ publisher_pin() {
 out="$(FLTH_TEST_REGISTRY_PRIVATE=1 publisher_pin "$SANDBOX/private-pin" 2>&1)"
 check_eq "$?" 1 "an existing Debian 11 tag with no anonymous access fails publication"
 check_contains "$out" "published disk curl failed (exit 22)" "the failure comes from the anonymous consumer"
+check_eq "$([ -e "$SANDBOX/private-pin/debian-11-amd64.json" ] && echo written)" "" \
+    "failed anonymous read-back leaves no Debian 11 pin artifact"
 out="$(publisher_pin "$SANDBOX/public-pin" 2>&1)"
 check_eq "$?" 0 "an existing Debian 11 tag with anonymous access can be pinned"
 check_eq "$(jq -r .manifest_digest "$SANDBOX/public-pin/debian-11-amd64.json")" "$normal" \
