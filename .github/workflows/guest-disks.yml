@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:
       - guest-disks/**
+      - .github/guest-disk-sources/**
       - vagrant/boxes/**
       - .github/guest-disk-publish.sh
       - .github/guest-disk-chunks.py
@@ -44,7 +45,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        disk: [debian-12-amd64, debian-12-arm64, debian-13-amd64, debian-13-arm64, rpi-arm64]
+        disk: [debian-11-amd64, debian-12-amd64, debian-12-arm64, debian-13-amd64, debian-13-arm64, rpi-arm64]
     permissions:
       contents: read
       packages: write

@@ -6,20 +6,28 @@
 #                       DIR/disk.qcow2, DIR/chunks.json and DIR/SOURCES.md
 #   push NAME DIR KEY   push DIR as KEY unless the tag exists, read it back, and
 #                       write DIR/NAME.json, the pin to check in
-#   pin NAME DIR DIGEST write the pin for a tag that already exists
+#   pin NAME DIR DIGEST verify and write a new pin for a tag that already exists
 #
-# NAME is a file in guest-disks/ (debian-12-amd64, ..., rpi-arm64). The disk is
-# checked the same way the ZFS disk is: a pinned OCI manifest digest, a chunk map
-# it vouches for, and every chunk's SHA-256 (scripts/published-disk.py).
+# NAME identifies a guest disk. Use its pin in guest-disks/ or, before the
+# first pin is checked in, its source in .github/guest-disk-sources/.
+# The disk is checked the same way the ZFS disk is: a pinned OCI manifest digest,
+# a chunk map it vouches for, and every chunk's SHA-256 (scripts/published-disk.py).
 set -euo pipefail
 
 name="${2:?guest disk name}"
-pin_in="guest-disks/$name.json"
-if [[ ! "$name" =~ ^(debian-1[23]-(amd64|arm64)|rpi-arm64)$ ]] || [ ! -f "$pin_in" ]; then
+if [[ ! "$name" =~ ^(debian-11-amd64|debian-1[23]-(amd64|arm64)|rpi-arm64)$ ]]; then
     echo "unknown guest disk $name" >&2
     exit 2
 fi
-repository="$(jq -er .repository "$pin_in")"
+source_in="guest-disks/$name.json"
+if [ ! -f "$source_in" ]; then
+    source_in=".github/guest-disk-sources/$name.json"
+fi
+if [ ! -f "$source_in" ]; then
+    echo "unknown guest disk $name" >&2
+    exit 2
+fi
+repository="$(jq -er .repository "$source_in")"
 image="ghcr.io/$repository"
 registry="https://ghcr.io/v2/$repository"
 token_url="https://ghcr.io/token?service=ghcr.io&scope=repository:$repository"
@@ -35,7 +43,7 @@ sha256() { sha256sum | cut -d' ' -f1; }
 
 content_key() {
     local box recipe
-    box="$(jq -er .box_sha256 "$pin_in")"
+    box="$(jq -er .box_sha256 "$source_in")"
     recipe="$(cat .github/guest-disk-publish.sh .github/guest-disk-chunks.py | sha256 | cut -c1-16)"
     printf '%s-box%s-r%s\n' "$name" "${box:0:16}" "$recipe"
 }
@@ -66,21 +74,25 @@ write_pin() {
     size="$(jq -er .virtual_size_gib "$out/chunks.json")"
     jq --arg digest "$digest" --arg key "$key" --argjson size "$size" \
         '.manifest_digest = $digest | .virtual_size_gib = $size | .publisher_content_key = $key' \
-        "$pin_in" > "$out/$name.json"
+        "$source_in" > "$scratch/$name.json"
 }
 
 # Read the published disk back the way a job will: anonymously, through the pin.
 read_back() {
     mkdir -p "$scratch/harness/guest-disks"
     ln -s "$PWD/scripts" "$PWD/vagrant" "$scratch/harness/"
-    cp "$out/$name.json" "$scratch/harness/guest-disks/"
+    cp "$scratch/$name.json" "$scratch/harness/guest-disks/"
     local guest arch got
-    guest="$(jq -er .guest "$pin_in")"
-    arch="$(jq -er .architecture "$pin_in")"
+    guest="$(jq -er .guest "$source_in")"
+    arch="$(jq -er .architecture "$source_in")"
     got="$(env -u GHCR_TOKEN python3 -I scripts/published-disk.py guest "$scratch/harness/guest-disks/$name.json" \
         "$scratch/cache" "$guest" "$arch" 1024G)"
-    if [ -z "$got" ] || ! cmp "$got" "$out/disk.qcow2"; then
-        echo "the published $name disk did not read back anonymously as the built bytes" >&2
+    if [ -z "$got" ]; then
+        echo "the published $name disk did not read back anonymously through its pin" >&2
+        exit 1
+    fi
+    if [ "$#" -gt 0 ] && ! cmp "$got" "$1"; then
+        echo "the published $name disk did not match the built bytes" >&2
         exit 1
     fi
 }
@@ -103,8 +115,8 @@ key)
 build)
     out="${3:?directory}"
     mkdir -p "$out"
-    url="$(jq -er .box_url "$pin_in")"
-    want="$(jq -er .box_sha256 "$pin_in")"
+    url="$(jq -er .box_url "$source_in")"
+    want="$(jq -er .box_sha256 "$source_in")"
     curl -fsSL --proto =https --proto-redir =https --retry 5 --retry-all-errors \
         --speed-limit 100000 --speed-time 60 -o "$scratch/box" "$url"
     got="$(sha256 < "$scratch/box")"
@@ -121,10 +133,15 @@ build)
     fi
     python3 -I .github/guest-disk-chunks.py "$out/disk.qcow2" > "$out/chunks.json"
     jq -r --arg name "$name" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version), unchanged:\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n"' \
-        "$pin_in" > "$out/SOURCES.md"
+        "$source_in" > "$out/SOURCES.md"
     ;;
 push | pin)
     out="${3:?directory}"
+    # A failed retry must not leave the previous run's pin as its output.
+    # Keep the source if the caller is updating a checked-in pin in place.
+    if ! [[ "$out/$name.json" -ef "$source_in" ]]; then
+        rm -f -- "$out/$name.json"
+    fi
     key="$(content_key)"
     if [ "$1" = pin ]; then
         token="$(registry_token pull)"
@@ -134,6 +151,12 @@ push | pin)
             "$registry/blobs/$(jq -er '.layers[] | select(.annotations["org.opencontainers.image.title"] == "chunks.json") | .digest' "$scratch/tag.json")" \
             > "$out/chunks.json"
         write_pin "$tag_digest"
+        # A previous run may have created the tag and stopped before read-back.
+        # Download again when the tag would introduce a new consumer digest.
+        if [ "$tag_digest" != "$(jq -r '.manifest_digest // empty' "$source_in")" ]; then
+            read_back
+        fi
+        mv "$scratch/$name.json" "$out/$name.json"
         exit
     fi
     [ "${4:?content key}" = "$key" ] || { echo "content key changed: $4 != $key" >&2; exit 1; }
@@ -163,7 +186,8 @@ push | pin)
         echo "existing $image:$key ($tag_digest)"
     fi
     write_pin "$tag_digest"
-    read_back
+    read_back "$out/disk.qcow2"
+    mv "$scratch/$name.json" "$out/$name.json"
     ;;
 *) echo "unknown command $1" >&2; exit 2 ;;
 esac

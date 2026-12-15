@@ -4,6 +4,8 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 require_tool python3 "install Python 3" || finish zfs-disk
+require_tool jq "apt-get install jq / brew install jq" || finish zfs-disk
+require_tool sha256sum "apt-get install coreutils / brew install coreutils" || finish zfs-disk
 
 harness="$SANDBOX/harness"
 export REGISTRY="$SANDBOX/registry"
@@ -63,13 +65,14 @@ def layer(name, kind, data, hash_override=None):
     }
 
 for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
-    chunks = json.dumps({
+    chunks = (json.dumps({
         "algorithm": "sha256",
         "chunk_bytes": 1 << 20,
         "disk_bytes": len(disk),
         "disk_sha256": disk_sha,
         "chunks": [sha(disk[:1 << 20]), sha(disk[1 << 20:])],
-    }).encode()
+        "virtual_size_gib": 10,
+    }, indent=0) + "\n").encode()
     manifest = json.dumps({
         "schemaVersion": 2,
         "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
@@ -89,23 +92,52 @@ set -eu
 url="${!#}"
 args=("$@")
 out=/dev/stdout
-for ((i = 0; i < $#; i++)); do [ "${args[i]}" != -o ] || out="${args[i+1]}"; done
+for ((i = 0; i < $#; i++)); do
+    case "${args[i]}" in
+        -o) out="${args[i+1]}" ;;
+        --data-binary) payload="${args[i+1]}" ;;
+    esac
+done
 # One dropped connection, which curl's own retry options would hide.
 blip() {
     [ "${ZFS_REGISTRY_FAIL:-}" = "$1-blip" ] || return 0
     [[ "$*" == *"--retry 5 --retry-delay 2 --retry-connrefused"* ]] || exit 7
 }
 case "$url" in
-    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-zfs-disk:pull)
+    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-guest-disk:pull,push)
+        [[ "$*" == *"-u fixture:fixture"* ]]
+        echo '{"token":"fixture-token"}' > "$out"
+        ;;
+    https://ghcr.io/token\?service=ghcr.io\&scope=repository:antimatter-studios/fs-linux-test-harness-*-disk:pull)
         printf 'token\n' >> "$REGISTRY/requests"
         [[ "$*" != *Authorization:* ]]
+        if [ "${FLTH_TEST_REGISTRY_PRIVATE:-}" = 1 ] && [[ "$*" != *"-u fixture:fixture"* ]]; then
+            exit 22
+        fi
         [ "${ZFS_REGISTRY_FAIL:-}" != token ] || exit 22
         blip token "$@"
         echo '{"token":"fixture-token"}' > "$out"
         ;;
-    https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-zfs-disk/*)
-        printf '%s\n' "${url#*/fs-linux-test-harness-zfs-disk/}" >> "$REGISTRY/requests"
+    https://ghcr.io/v2/antimatter-studios/fs-linux-test-harness-*-disk/*)
+        printf '%s\n' "${url#*/fs-linux-test-harness-*-disk/}" >> "$REGISTRY/requests"
         [[ "$*" == *"Authorization: Bearer fixture-token"* ]]
+        if [[ "$url" == */manifests/debian-11-amd64-box* ]]; then
+            if [ "${FLTH_TEST_REGISTRY_NEW:-}" != 1 ]; then
+                cat "$REGISTRY/$(cat "$REGISTRY/normal")" > "$out"
+                printf '200'
+            elif [[ "$*" == *"-X PUT"* ]]; then
+                [ ! -e "$REGISTRY/published-tag.json" ]
+                cp "${payload#@}" "$REGISTRY/published-tag.json"
+                printf '201'
+            elif [ -f "$REGISTRY/published-tag.json" ]; then
+                cat "$REGISTRY/published-tag.json" > "$out"
+                printf '200'
+            else
+                echo '{"errors":[{"code":"MANIFEST_UNKNOWN"}]}' > "$out"
+                printf '404'
+            fi
+            exit
+        fi
         case "${ZFS_REGISTRY_FAIL:-}:${url%/*}" in
             manifest:*/manifests) echo 'corrupt manifest' > "$out"; exit 0 ;;
             manifest-blip:*/manifests) blip manifest "$@" ;;
@@ -125,6 +157,22 @@ case "$url" in
         fi
         ;;
     *) echo "unexpected request $url" >&2; exit 99 ;;
+esac
+STUB
+cat > "$SANDBOX/bin/oras" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+    login) [ "$(cat)" = fixture ] ;;
+    push)
+        [ "$2" = --export-manifest ]
+        manifest="$REGISTRY/$(cat "$REGISTRY/normal")"
+        chunks="$(jq -er '.layers[] | select(.annotations["org.opencontainers.image.title"] == "chunks.json") | .digest' "$manifest")"
+        cmp disk.qcow2 "$REGISTRY/disk"
+        cmp chunks.json "$REGISTRY/$chunks"
+        cp "$manifest" "$3"
+        ;;
+    *) exit 99 ;;
 esac
 STUB
 cat > "$SANDBOX/bin/qemu-img" <<'STUB'
@@ -438,6 +486,55 @@ rpi_fetch() { python3 -I "$REPO/scripts/published-disk.py" guest "$rpi_pin" "$SA
 check_eq "$(rpi_fetch)" "$guest_disk" "the Pi guest's pin fetches its disk"
 ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
+
+# A publisher rerun can find the content tag after an interrupted read-back.
+debian_11_source="$REPO/.github/guest-disk-sources/debian-11-amd64.json"
+jq -e --slurpfile source "$debian_11_source" '
+    $source[0] as $box
+    | .name == $box.box_name and any(
+        .versions[] | select(.version == $box.box_version) | .providers[];
+        .name == "libvirt" and .architecture == "amd64" and
+        .url == $box.box_url and .checksum_type == "sha256" and .checksum == $box.box_sha256
+    )
+' "$REPO/vagrant/boxes/debian-11.json" >/dev/null
+check_eq "$?" 0 "the Debian 11 publisher source matches the libvirt catalog"
+publisher() {
+    local verb="$1"
+    shift
+    (cd "$REPO" && GITHUB_ACTOR=fixture GHCR_TOKEN=fixture GITHUB_SERVER_URL=https://github.com \
+        GITHUB_REPOSITORY=fixture/harness GITHUB_SHA=fixture \
+        bash .github/guest-disk-publish.sh "$verb" debian-11-amd64 "$@")
+}
+mkdir -p "$SANDBOX/private-pin" "$SANDBOX/public-pin" "$SANDBOX/first-push"
+out="$(FLTH_TEST_REGISTRY_PRIVATE=1 publisher pin "$SANDBOX/private-pin" "$normal" 2>&1)"
+check_eq "$?" 1 "an existing Debian 11 tag with no anonymous access fails publication"
+check_contains "$out" "published disk curl failed (exit 22)" "the failure comes from the anonymous consumer"
+check_eq "$([ -e "$SANDBOX/private-pin/debian-11-amd64.json" ] && echo written)" "" \
+    "failed anonymous read-back leaves no Debian 11 pin artifact"
+out="$(publisher pin "$SANDBOX/public-pin" "$normal" 2>&1)"
+check_eq "$?" 0 "an existing Debian 11 tag with anonymous access can be pinned"
+check_eq "$(jq -r .manifest_digest "$SANDBOX/public-pin/debian-11-amd64.json")" "$normal" \
+    "the Debian 11 pin records the verified OCI digest"
+out="$(FLTH_TEST_REGISTRY_PRIVATE=1 publisher pin "$SANDBOX/public-pin" "$normal" 2>&1)"
+check_eq "$?" 1 "a reused output directory still requires anonymous read-back"
+check_eq "$([ -e "$SANDBOX/public-pin/debian-11-amd64.json" ] && echo written)" "" \
+    "a failed retry leaves no stale pin artifact in a reused directory"
+
+out="$(FLTH_TEST_REGISTRY_NEW=1 GITHUB_OUTPUT="$SANDBOX/publisher-key" publisher key 2>&1)"
+check_eq "$?" 0 "the publisher recognizes an unpublished Debian 11 content key"
+check_contains "$(cat "$SANDBOX/publisher-key")" "exists=false" "the first run needs to publish the box disk"
+key="$(sed -n 's/^key=//p' "$SANDBOX/publisher-key")"
+cp "$REGISTRY/disk" "$SANDBOX/first-push/disk.qcow2"
+python3 -I "$REPO/.github/guest-disk-chunks.py" "$REGISTRY/disk" > "$SANDBOX/first-push/chunks.json"
+out="$(FLTH_TEST_REGISTRY_NEW=1 FLTH_TEST_REGISTRY_PRIVATE=1 publisher push "$SANDBOX/first-push" "$key" 2>&1)"
+check_eq "$?" 1 "a new upload whose anonymous read-back fails is rejected"
+check_contains "$out" "published disk curl failed (exit 22)" "the new upload fails at anonymous read-back"
+check_eq "$([ -e "$SANDBOX/first-push/debian-11-amd64.json" ] && echo written)" "" \
+    "the first upload leaves no pin artifact until it is anonymously readable"
+out="$(FLTH_TEST_REGISTRY_NEW=1 publisher pin "$SANDBOX/first-push" "$normal" 2>&1)"
+check_eq "$?" 0 "the publisher can recover a first upload once it is anonymously readable"
+check_eq "$(jq -r .manifest_digest "$SANDBOX/first-push/debian-11-amd64.json")" "$normal" \
+    "the first upload yields a pin with the anonymously verified digest"
 
 # The engine picks the guest's pin only with no run profile, and only on Linux.
 out="$(
