@@ -163,6 +163,10 @@ files.each do |wf|
   end
 end
 
+guest_disks = YAML.load_file(File.join(github, "workflows", "guest-disks.yml"))
+disks = guest_disks.dig("jobs", "publish", "strategy", "matrix", "disk")
+check Array(disks).include?("debian-11-amd64"), "guest-disks.yml: the publisher builds debian-11-amd64"
+
 ci = YAML.load_file(File.join(github, "workflows", "ci.yml"))
 jobs = ci["jobs"]
 %w[smoke-x86_64 layer-x86_64 smoke-tcg].each do |id|
