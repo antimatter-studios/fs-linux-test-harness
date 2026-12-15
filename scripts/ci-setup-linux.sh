@@ -33,6 +33,8 @@
 #   FLTH_APT_MIRRORS            archive.ubuntu.com, then mirrors.edge.kernel.org:
 #                               the mirrors an attempt after a stall moves to
 #   FLTH_GUEST_ARCH              aarch64 to prepare for an emulated arm guest
+#   FLTH_ENGINE                 qemu, the only engine this setup prepares: unset
+#                               becomes qemu, here and in $GITHUB_ENV (#416)
 #
 # It uses sudo and apt-get and changes the machine: it is for disposable
 # CI runners, not for a workstation (see README "Host setup").
@@ -150,6 +152,23 @@ if ! qemu_installed || ! command -v ruby >/dev/null 2>&1; then
     fi
 fi
 "$qemu" --version | sed -n 1p   # not head: SIGPIPE under pipefail
+endgroup
+
+group "Engine"
+# Nothing here installs Vagrant (#397): a guest boots from its pin, on the QEMU
+# engine. The engine elsewhere still defaults to Vagrant, so an unset engine is
+# made the QEMU engine here, for host-tools.sh and, through $GITHUB_ENV, every
+# later step of the job (#416). Any other engine cannot boot on this runner.
+case "${FLTH_ENGINE:-qemu}" in
+    qemu) ;;
+    *)
+        echo "ci-setup-linux: FLTH_ENGINE=$FLTH_ENGINE cannot boot here: this setup installs no Vagrant (#397). Unset it, or set FLTH_ENGINE=qemu." >&2
+        exit 1
+        ;;
+esac
+export FLTH_ENGINE=qemu
+[ -z "${GITHUB_ENV:-}" ] || echo "FLTH_ENGINE=qemu" >> "$GITHUB_ENV"
+echo "engine: qemu"
 endgroup
 
 "$HARNESS/scripts/host-tools.sh"
