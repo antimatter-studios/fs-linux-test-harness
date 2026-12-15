@@ -87,6 +87,7 @@ vm down > "$SANDBOX/down" 2>&1
 output="$(GITHUB_ACTIONS='' FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
 check_eq "$?" 0 "off CI the job budget does not apply"
 vm down > "$SANDBOX/down" 2>&1
+rm -f "$other/stub.alive"
 check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB kept for the runner)' \
     "a guest alone over the budget names the job ceiling too"
 
