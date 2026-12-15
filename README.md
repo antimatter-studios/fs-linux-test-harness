@@ -552,7 +552,7 @@ relative, and must not leave the repository.
 | `FLTH_ACCELERATOR` | KVM on Linux, HVF on Apple Silicon | Set to `tcg` on any host to use QEMU software emulation of the guest `FLTH_GUEST_ARCH` names. Export it for all VM commands, including `down` and `destroy`. |
 | `FLTH_VM_MEM` | unset | Vagrant TCG cache override in MiB. When unset, use `FLTH_TCG_TB_SIZE_MIB`. Set it to empty or `0` for QEMU automatic sizing, or to at least `128` to apply the guest RAM ratio below. |
 | `FLTH_GUEST_MEM` | `FLTH_SHARED_MEMORY` or the resource profile | Guest RAM in whole MiB. With a configured `FLTH_VM_MEM` cap, guest RAM can be at most 75% of the cap, rounded down. If unset, the fallback is limited to that ceiling. Both settings take effect at boot. |
-| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for Vagrant TCG and standalone launches using `scripts/qemu-tcg-accel.sh`. |
+| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for direct QEMU, Vagrant TCG, and standalone launches using `scripts/qemu-tcg-accel.sh`. |
 | `FLTH_SHARED_DEADLINE` | `480` | Minutes the shared guest stays up **with nothing asking anything of it**, unless held. Every `run` and `exec` re-arms it when the call starts and when it ends, so a suite of many calls is never cut off however long it runs; only a single call longer than this is. The setup call re-arms it too. The guest takes new logins until it powers off. Re-arming happens at most once in a sixth of this, and at most once a minute, so the poweroff can fall up to that much early. |
 | `FLTH_SHARED_MIN_AVAILABLE` | `2048` | MiB of the shared guest's available memory below which a suite joining it is told the numbers and who is using it. At most a quarter of the guest's total memory counts, so a small guest is not warned for its size. |
 | `FLTH_WATCHDOG` | on | `off` starts no [watchdog](#what-stops-a-vm) with a guest. |
@@ -1216,6 +1216,11 @@ memory evidence on stderr; it prints no argument when admission fails. The
 128 MiB default leaves room above the measured Alpine boot/workload, while
 limiting the code cache well below its 1024 MiB QEMU default on the measured
 Apple Silicon host. Linux suite performance and overhead may differ.
+
+The CI workflow's manual `tcg_memory_trial` input adds two Debian 12 arm64
+jobs to compare the default cache with a 256 MiB override. Each job runs the
+smoke consumer's in-guest suite and reports its work time, QEMU's peak RSS
+sampled from `smaps_rollup`, and the job cgroup's `memory.peak`.
 
 A consumer's VM-free stub tests can set `FLTH_TEST_MEMINFO` to a Linux
 memory report containing `MemAvailable: 67108864 kB`, for example. The

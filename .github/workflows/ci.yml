@@ -45,6 +45,10 @@ on:
         description: Published stable version to advance latest to
         type: string
         required: false
+      tcg_memory_trial:
+        description: Compare the default TCG cache and 256 MiB on Debian 12 arm64
+        type: boolean
+        default: false
 
 # A pull request titled "red:" holds only its failing test, and its run is the
 # red evidence: each push to it is a group of its own commit and is never
@@ -449,7 +453,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   smoke-tcg:
-    name: smoke (real VM, TCG, ${{ matrix.boot.guest }} ${{ matrix.arch }} guest on x86_64)
+    name: smoke (real VM, TCG, ${{ matrix.boot.guest }} ${{ matrix.arch }} guest on x86_64)${{ matrix.trial != 'smoke' && format(' [{0} cache trial]', matrix.trial) || '' }}
     needs: [changes, smoke-tcg-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.smoke-tcg-gate.outputs.runner }}
@@ -475,6 +479,9 @@ jobs:
           - guest: debian-13
             config: fs-linux-test-harness.debian-13.toml
         arch: [x86_64, aarch64]
+        trial: [smoke]
+        # A separate runner job for each cap gives each trial its own cgroup peak.
+        include: ${{ inputs.tcg_memory_trial && fromJSON('[{"boot":{"guest":"debian-12","config":"fs-linux-test-harness.toml"},"arch":"aarch64","trial":"default"},{"boot":{"guest":"debian-12","config":"fs-linux-test-harness.toml"},"arch":"aarch64","trial":"256"}]') || fromJSON('[]') }}
     env:
       # THE ENGINE, WITHOUT VAGRANT: the guests' base disks are published, so
       # the QEMU engine boots them here too, on a runner pod with no KVM.
@@ -528,11 +535,37 @@ jobs:
           # the assertion below names the guest the matrix asked for: a leg
           # that booted another guest's disk fails on the boot's own line.
           GUEST: ${{ matrix.boot.guest }}
+          TRIAL: ${{ matrix.trial }}
         run: |
           set -euo pipefail
+          case "$TRIAL" in
+            default) unset FLTH_TCG_TB_SIZE_MIB ;;
+            256) export FLTH_TCG_TB_SIZE_MIB=256 ;;
+          esac
+          cache=${FLTH_TCG_TB_SIZE_MIB:-128}
+          if [ "$TRIAL" != smoke ]; then
+            pidfile="$(scripts/vm.sh config | sed -n 's/^identity=//p')/qemu.pid"
+            sample_dir="$(mktemp -d "$RUNNER_TEMP/tcg-memory.XXXXXX")"
+            (
+              peak=0
+              while [ ! -e "$sample_dir/stop" ]; do
+                if [[ -r "$pidfile" ]] && read -r pid < "$pidfile" && [[ "$pid" =~ ^[0-9]+$ ]]; then
+                  rss="$(awk '/^Rss:/ {print $2; exit}' "/proc/$pid/smaps_rollup" 2>/dev/null)" || rss=
+                  if [[ "$rss" =~ ^[0-9]+$ ]] && [ "$rss" -gt "$peak" ]; then
+                    peak="$rss"
+                  fi
+                fi
+                sleep 1
+              done
+              printf '%s\n' "$peak" > "$sample_dir/peak"
+            ) &
+            sampler=$!
+            trap 'touch "$sample_dir/stop"; wait "$sampler"' EXIT
+          fi
           started=$(date +%s)
           log="$RUNNER_TEMP/vm-run.stderr"
-          got="$(scripts/vm.sh run uname -m 2> >(tee "$log" >&2) | tr -d '\r' | tail -n 1)"
+          got="$(scripts/vm.sh run uname -m 2>"$log" | tr -d '\r' | tail -n 1)" || { cat "$log" >&2; exit 1; }
+          cat "$log" >&2
           echo "guest uname -m: $got (after $(( $(date +%s) - started ))s)"
           if [ "$got" != "$WANT" ]; then
             echo "::error::the guest is $got, not $WANT"
@@ -544,6 +577,32 @@ jobs:
             exit 1
           fi
           echo "$GUEST $WANT booted from its verified published disk"
+          # The published disk line comes from the engine after preflight.
+          if ! awk -v cache="$cache" -v guest="$GUEST" '
+            /^\[vm\] qemu-memory accelerator=tcg / && index($0, " tb_mib=" cache " ") { admitted = 1 }
+            index($0, "using the verified published " guest " disk") { found = admitted; exit }
+            END { exit !found }
+          ' "$log"; then
+            echo "::error::TCG admission for the ${cache} MiB cache was not logged before the boot"
+            exit 1
+          fi
+          if [ "$TRIAL" != smoke ]; then
+            work_started=$(date +%s%N)
+            scripts/vm.sh guest-test
+            work_ms=$(( ($(date +%s%N) - work_started) / 1000000 ))
+            touch "$sample_dir/stop"
+            wait "$sampler"
+            trap - EXIT
+            read -r rss_peak < "$sample_dir/peak"
+            source scripts/lib/host-memory-peak.sh
+            cgroup_peak="$(flth_host_memory_peak_bytes)"
+            if [ "$rss_peak" -eq 0 ] || [ "$cgroup_peak" = unknown ]; then
+              echo "::error::TCG trial requires QEMU smaps_rollup RSS and cgroup v2 memory.peak"
+              exit 1
+            fi
+            printf 'TCG trial: cache_mib=%s qemu_peak_rss_kib=%s cgroup_peak_bytes=%s work_ms=%s\n' \
+              "$cache" "$rss_peak" "$cgroup_peak" "$work_ms" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Destroy the guest
         if: always()
         run: scripts/vm.sh destroy || true

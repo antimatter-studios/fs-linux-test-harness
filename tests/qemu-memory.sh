@@ -87,6 +87,7 @@ vm down > "$SANDBOX/down" 2>&1
 output="$(GITHUB_ACTIONS='' FLTH_SHARED_MEMORY=1536M vm up 2>&1)"
 check_eq "$?" 0 "off CI the job budget does not apply"
 vm down > "$SANDBOX/down" 2>&1
+rm -f "$other/stub.alive"
 check_contains "$(GITHUB_ACTIONS=true accel 4G 2>&1)" '(a 4096 MiB job, 1024 MiB kept for the runner)' \
     "a guest alone over the budget names the job ceiling too"
 
@@ -146,6 +147,39 @@ for guest in '' 0 2G -1; do
     out="$(FLTH_GUEST_MEM="$guest" vm config 2>&1)"
     check_eq "$?" 1 "invalid explicit guest size '$guest' is rejected"
     check_contains "$out" 'FLTH_GUEST_MEM' "the rejection names the guest setting"
+done
+
+# Keep the stand-in lifecycle, but use the direct engine's real accelerator
+# probe. FLTH_QEMU_ACCEL alone selects TCG for this engine.
+mv "$STUB_HARNESS/scripts/lib/engine.sh" "$STUB_HARNESS/scripts/lib/engine-stub.sh"
+cat > "$STUB_HARNESS/scripts/lib/engine.sh" <<'STUB'
+. "$FLTH_HARNESS/scripts/lib/engine-qemu.sh"
+. "$FLTH_HARNESS/scripts/lib/engine-stub.sh"
+STUB
+tcg_vm() { FLTH_ENGINE=qemu FLTH_QEMU_ACCEL=tcg FLTH_SHARED_MEMORY=2G vm "$@"; }
+
+for cap in default 64; do
+    unset FLTH_TCG_TB_SIZE_MIB
+    if [ "$cap" = default ]; then
+        limit=2560
+    else
+        export FLTH_TCG_TB_SIZE_MIB="$cap"
+        limit=2496
+    fi
+    below=$((limit - 1))
+    FLTH_HOST_MEMORY_LIMIT_MIB="$below" accel 2G > "$SANDBOX/accel" 2> "$evidence"
+    check_eq "$?" 1 "standalone TCG refuses one MiB below the $cap cache estimate"
+    : > "$FLTH_TEST_STUB/calls"
+    output="$(FLTH_HOST_MEMORY_LIMIT_MIB="$below" tcg_vm up 2>&1)"
+    check_eq "$?" 1 "direct QEMU refuses one MiB below the $cap cache estimate"
+    check_contains "$output" "$(sed -n '/^\[vm\] qemu-memory /p' "$evidence")" \
+        "direct QEMU budgets the same $cap TCG cache as the standalone helper"
+    check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 0 "the direct engine is never called after refusal"
+    output="$(FLTH_HOST_MEMORY_LIMIT_MIB="$limit" tcg_vm up 2>&1)"
+    check_eq "$?" 0 "direct QEMU admits equality at the $cap cache estimate"
+    check_eq "$(grep -c '^up$' "$FLTH_TEST_STUB/calls")" 1 "only the admitted direct boot calls the engine"
+    tcg_vm down > "$SANDBOX/down" 2>&1
+    check_eq "$?" 0 "the admitted direct guest stops"
 done
 
 finish qemu-memory
