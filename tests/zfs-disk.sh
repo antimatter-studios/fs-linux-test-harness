@@ -443,7 +443,7 @@ vagrantfile = (repo / "vagrant/Vagrantfile").read_text()
 for name in names:
     pin = json.loads((repo / "guest-disks" / f"{name}.json").read_bytes())
     assert pin["repository"] == "antimatter-studios/fs-linux-test-harness-guest-disk", name
-    assert pin["manifest_digest"] == "UNPUBLISHED" or pin["manifest_digest"].startswith("sha256:"), name
+    assert pin["manifest_digest"].startswith("sha256:"), f"{name}: {pin['manifest_digest']}"
     arch = name.rsplit("-", 1)[1]
     assert pin["architecture"] == {"amd64": "x86_64", "arm64": "aarch64"}[arch], name
     if pin["guest"] == "rpi":
