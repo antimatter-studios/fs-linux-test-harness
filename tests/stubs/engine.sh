@@ -25,6 +25,7 @@
 #   vm_status      what engine_vm_status prints; absent: QEMU does not answer
 #   guest_answers  present: engine_guest_answers says the guest answers
 #   guest_stopping present: and that its systemd says it is shutting down
+#   console_on_probe replaces the console log as the first SSH probe returns
 #   ends_on_probe  present: the VM stops when the guest is first probed, as one
 #                  shutting down does just after it drops its connections
 #   ends_after_probes  a number: the VM stops after that many guest probes, for a
@@ -287,6 +288,9 @@ engine_guest_report() {
 engine_guest_answers() {
     stub_log guest-answers
     local left
+    if [ -f "$STUB/console_on_probe" ]; then
+        mv "$STUB/console_on_probe" "$STUB/console.log"
+    fi
     if [ -f "$STUB/ends_on_probe" ]; then
         rm -f "$STUB/ends_on_probe"
         echo stopped > "$STUB/state"
