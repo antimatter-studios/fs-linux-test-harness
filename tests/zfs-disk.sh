@@ -426,7 +426,7 @@ import json, sys
 from pathlib import Path
 repo = Path(sys.argv[1])
 names = sorted(p.stem for p in (repo / "guest-disks").glob("*.json"))
-assert names == ["debian-12-amd64", "debian-12-arm64", "debian-13-amd64", "debian-13-arm64", "rpi-arm64"], names
+assert names == ["debian-11-amd64", "debian-12-amd64", "debian-12-arm64", "debian-13-amd64", "debian-13-arm64", "rpi-arm64"], names
 vagrantfile = (repo / "vagrant/Vagrantfile").read_text()
 for name in names:
     pin = json.loads((repo / "guest-disks" / f"{name}.json").read_bytes())
