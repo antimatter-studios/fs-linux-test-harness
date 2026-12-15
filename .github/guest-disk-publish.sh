@@ -137,6 +137,11 @@ build)
     ;;
 push | pin)
     out="${3:?directory}"
+    # A failed retry must not leave the previous run's pin as its output.
+    # Keep the source if the caller is updating a checked-in pin in place.
+    if ! [[ "$out/$name.json" -ef "$source_in" ]]; then
+        rm -f -- "$out/$name.json"
+    fi
     key="$(content_key)"
     if [ "$1" = pin ]; then
         token="$(registry_token pull)"
