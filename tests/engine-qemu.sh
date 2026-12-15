@@ -56,11 +56,24 @@ echo "qemu-img $*" >> "$STUBDIR/qemu-img-log"
 args=("$@")
 printf 'overlay\n' > "${args[$(($# - 2))]}"
 STUB
-# ssh: logs; a script on stdin (a -T call) is kept, never run; exits $STUBDIR/ssh-exit or 0.
+# ssh: logs and keeps scripts sent on stdin without running them.
 cat > "$BIN/ssh" <<'STUB'
 #!/usr/bin/env bash
 echo "ssh $*" >> "$STUBDIR/ssh-log"
-case " $* " in *" -T "*) cat >> "$STUBDIR/ssh-stdin" ;; esac
+case " $* " in
+    *" -T "*)
+        script="$(tee -a "$STUBDIR/ssh-stdin")"
+        case "$script" in
+            *"cloud-init status --wait"*)
+                if [ -f "$STUBDIR/restart-ssh" ]; then
+                    rm "$STUBDIR/restart-ssh"
+                    exit 255
+                fi
+                [ ! -f "$STUBDIR/cloud-init-exit" ] || exit "$(cat "$STUBDIR/cloud-init-exit")"
+                ;;
+        esac
+        ;;
+esac
 [ -f "$STUBDIR/ssh-exit" ] && exit "$(cat "$STUBDIR/ssh-exit")"
 exit 0
 STUB
@@ -304,6 +317,26 @@ FLTH_QEMU_ACCEL=tcg up >/dev/null
 check_eq "$(arg_after -machine)|$(arg_after -cpu)" "q35|max" "without KVM: q35 and the emulated CPU"
 check_contains "$(arg_after -accel)" "tcg,thread=multi,tb-size=" "on TCG with its translation cache sized (qemu-tcg-accel.sh)"
 check_contains "$(cat "$SANDBOX/up-err")" "running the guest in software" "and says it is slow"
+engine_down >/dev/null 2>&1
+
+# The readiness probe succeeds, then the first cloud-init status call loses SSH
+# when the guest restarts sshd (#426). The same boot must finish provisioning.
+: > "$STUBDIR/qemu-launches"
+: > "$STUBDIR/ssh-stdin"
+touch "$STUBDIR/restart-ssh"
+check_eq "$(FLTH_QEMU_ACCEL=tcg up)" 0 \
+    "TCG survives sshd restarting during cloud-init ($(tail -n 2 "$SANDBOX/up-err" | tr '\n' ' '))"
+check_eq "$(grep -c 'cloud-init status --wait' "$STUBDIR/ssh-stdin")" 2 "cloud-init status is checked again after the disconnect"
+check_contains "$(cat "$SANDBOX/up-err")" "provisioning: deadline" "the same guest finishes provisioning"
+check_eq "$(wc -l < "$STUBDIR/qemu-launches" | tr -d ' ')" 1 "only one QEMU launch is needed"
+engine_down >/dev/null 2>&1
+
+: > "$STUBDIR/ssh-stdin"
+echo 1 > "$STUBDIR/cloud-init-exit"
+check_eq "$(FLTH_QEMU_ACCEL=tcg up)" 1 "a cloud-init command failure still fails the boot"
+check_eq "$(grep -c 'cloud-init status --wait' "$STUBDIR/ssh-stdin")" 1 "a cloud-init command failure is not retried"
+check_lacks "$(cat "$SANDBOX/up-err")" "provisioning: disk-tmp" "a failed cloud-init does not start later provisioning"
+rm "$STUBDIR/cloud-init-exit"
 engine_down >/dev/null 2>&1
 
 # --- an aarch64 host --------------------------------------------------------------
