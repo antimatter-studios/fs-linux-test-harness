@@ -532,13 +532,12 @@ engine_up() {
         return 1
     fi
     engine_ssh_config >/dev/null || return 1
-    engine_qemu_wait_ssh || return 1
     engine_qemu_provision "$disposable"
 }
 
 # Until the guest answers SSH, or QEMU has gone, or the boot timeout.
 engine_qemu_wait_ssh() {
-    local cfg deadline=$((SECONDS + ENGINE_QEMU_BOOT_TIMEOUT))
+    local cfg deadline="$1"
     cfg="$(engine_ssh_config)" || return 1
     echo "[vm] waiting for the guest to answer SSH on port $FLTH_VM_SSH_PORT" >&2
     until perl -e 'alarm shift; exec @ARGV or exit 127' 20 \
@@ -556,11 +555,29 @@ engine_qemu_wait_ssh() {
     done
 }
 
+# Cloud-init may restart sshd just after the readiness probe succeeds (#426).
+# Its status check is safe to repeat. Keep the original SSH readiness deadline
+# and leave the commands that change the guest outside this loop.
+engine_qemu_wait_cloud_init() {
+    local deadline=$((SECONDS + ENGINE_QEMU_BOOT_TIMEOUT)) rc
+    while engine_qemu_wait_ssh "$deadline"; do
+        rc=0
+        engine_qemu_guest_script cloud-init 'cloud-init status --wait >/dev/null || test "$?" = 2' || rc=$?
+        [ "$rc" -ne 0 ] || return 0
+        [ "$rc" -eq 255 ] && [ "$SECONDS" -lt "$deadline" ] || return 1
+        engine_ssh_close
+        echo "[vm] SSH disconnected during cloud-init; waiting to check its status again" >&2
+        sleep 2 || return 1
+        [ "$SECONDS" -lt "$deadline" ] || return 1
+    done
+    return 1
+}
+
 # What the Vagrantfile's provisioners ran on every boot, in their order, as root.
 engine_qemu_provision() {
     local disposable="$1" guest="$FLTH_HARNESS/vagrant/guest" mode=verify
     [ "$disposable" = 1 ] || mode=prepare
-    engine_qemu_guest_script "cloud-init" 'cloud-init status --wait >/dev/null || test "$?" = 2' || return 1
+    engine_qemu_wait_cloud_init || return 1
     engine_qemu_guest_script disk-tmp "$(cat "$guest/disk-tmp.sh")" "$mode" || return 1
     engine_qemu_guest_script apt-ready "$(cat "$guest/apt-ready.sh")" || return 1
     if [ "$disposable" = 1 ]; then

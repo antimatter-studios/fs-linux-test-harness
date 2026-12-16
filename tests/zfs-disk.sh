@@ -150,6 +150,13 @@ case "$url" in
                 head -c 1048580 "$REGISTRY/${url##*/}"
                 exit 56
             fi
+            if [ "${ZFS_REGISTRY_FAIL:-}" = disk-truncated ]; then
+                cat "$REGISTRY/${url##*/}"
+                if [[ "$*" == *"--write-out %{stderr}%{url_effective}"* ]]; then
+                    printf '%s' 'https://blob.example.test/signed?token=fixture-signature' >&2
+                fi
+                exit 18
+            fi
             cat "$REGISTRY/${url##*/}"
         else
             blip map "$@"
@@ -218,6 +225,10 @@ failure() {
     check_eq "$rc" 1 "$1 fails the boot"
     check_contains "$out" "$2" "the failure names $1"
     check_lacks "$out" "fixture-token" "the error omits registry authorization"
+    if [ -n "${3:-}" ]; then
+        check_contains "$out" "$3" "the failure identifies the serving host and runner"
+        check_lacks "$out" "fixture-signature" "the error omits the signed redirect query"
+    fi
     check_eq "$(find "$SANDBOX/bad" -name disk.qcow2 -o -name '*.partial')" "" "a failed pull leaves no disk or staging copy"
 }
 ZFS_REGISTRY_FAIL=token failure "the anonymous registry request" "curl failed (exit 22)"
@@ -229,7 +240,8 @@ disk_blob="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["layers"][0]["d
 disk_requests() { grep -c "blobs/$disk_blob" "$REGISTRY/requests"; }
 printf 'short' > "$REGISTRY/$disk_blob"
 : > "$REGISTRY/requests"
-failure "a truncated disk transfer" "ended at chunk 0"
+RUNNER_NAME=fixture-runner ZFS_REGISTRY_FAIL=disk-truncated failure "a truncated disk transfer" \
+    "ended at chunk 0" "curl exit 18, endpoint blob.example.test, runner fixture-runner"
 check_eq "$(disk_requests)" 3 "a transfer that keeps ending early is tried three times"
 cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
 printf 'X' | dd of="$REGISTRY/$disk_blob" bs=1 seek=1048576 conv=notrunc 2>/dev/null

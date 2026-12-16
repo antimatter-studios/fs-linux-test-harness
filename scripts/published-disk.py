@@ -10,7 +10,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from urllib.parse import urlsplit
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.antimatter-studios.vm-disk.v1"
@@ -197,19 +199,30 @@ def verify_disk(stream, spec, output=None):
 
 def transfer_disk(disk, url, auth, spec):
     # Slow is allowed, stopped is not: a fixed limit would fail a working slow link.
-    with disk.open("wb") as output, subprocess.Popen(
-            curl(url, "--speed-limit", "100000", "--speed-time", "60", *auth),
-            stdout=subprocess.PIPE) as fetch:
-        try:
-            verify_disk(fetch.stdout, spec, output)
-        except TransferEnded as error:
-            fetch.stdout.close()
-            raise TransferEnded(f"{error} (curl exit {fetch.wait()})") from None
-        except BaseException:
-            fetch.kill()
-            raise
-        # Every byte arrived and matched, so curl's own status adds nothing to that.
-        fetch.wait()
+    # Keep curl's final URL off the disk stream and out of logs. A registry
+    # redirect can carry a signed URL, so report only the serving hostname.
+    command = curl(url, "--speed-limit", "100000", "--speed-time", "60",
+                   "--no-show-error", "--write-out", "%{stderr}%{url_effective}", *auth)
+    with tempfile.TemporaryFile(dir=disk.parent) as report, disk.open("wb") as output:
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=report) as fetch:
+            try:
+                verify_disk(fetch.stdout, spec, output)
+            except TransferEnded as error:
+                fetch.stdout.close()
+                status = fetch.wait()
+                report.seek(0)
+                try:
+                    endpoint = urlsplit(report.read().decode(errors="replace")).hostname
+                except ValueError:
+                    endpoint = None
+                runner = os.environ.get("RUNNER_NAME") or os.uname().nodename
+                raise TransferEnded(f"{error} (curl exit {status}, "
+                                    f"endpoint {endpoint or urlsplit(url).hostname}, runner {runner})") from None
+            except BaseException:
+                fetch.kill()
+                raise
+            # Every byte arrived and matched, so curl's own status adds nothing to that.
+            fetch.wait()
 
 
 def download(directory, pin, expected):
