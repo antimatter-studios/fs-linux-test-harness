@@ -40,12 +40,13 @@ vm up >/dev/null 2>&1 || bad "the stub VM did not come up"
 lose() {
     local script="$1" command="${2:-exec}"
     rm -f "$STUB/vm_status" "$STUB/guest_answers" "$STUB/guest_stopping" "$STUB/ends_on_probe" \
-        "$STUB/ends_after_probes" "$STUB/ps_unreadable"
+        "$STUB/ends_after_probes" "$STUB/console_on_probe" "$STUB/ps_unreadable"
     [ -z "${VM_STATUS:-}" ] || printf '%s\n' "$VM_STATUS" > "$STUB/vm_status"
     [ -z "${ANSWERS:-}" ] || : > "$STUB/guest_answers"
     [ -z "${STOPPING:-}" ] || : > "$STUB/guest_stopping"
     [ -z "${ENDS:-}" ] || : > "$STUB/ends_on_probe"
     [ -z "${ENDS_AFTER:-}" ] || printf '%s\n' "$ENDS_AFTER" > "$STUB/ends_after_probes"
+    [ -z "${CONSOLE_ON_PROBE:-}" ] || printf '%s\n' "$CONSOLE_ON_PROBE" > "$STUB/console_on_probe"
     printf '%s\n' "${CONSOLE:-[    1.000000] the last line the guest printed}" > "$STUB/console.log"
     stub_reset_calls
     rc=0
@@ -138,6 +139,22 @@ ANSWERS=1 STOPPING=1 ENDS_AFTER=3 VM_STATUS='VM status: running' lose 'exit 255'
 check_contains "$err" "what stopped it: the guest powered itself off" \
     "a guest whose systemd says it is stopping is the power-off, whatever its console says"
 check_lacks "$err" "not the guest: it is up and answers" "and is not the guest that answers"
+
+# Debian 12 printed this shutdown target as the fresh SSH probe returned.
+# Its console colors the unit name and prints its description after the name.
+ANSWERS=1 ENDS_AFTER=3 VM_STATUS='VM status: running' \
+    CONSOLE_ON_PROBE=$'[\033[0;32m  OK  \033[0m] Stopped target \033[0;1;39mbasic.target\033[0m - Basic System.' \
+    lose 'exit 255'
+check_eq "$rc" 255 "a guest that starts shutting down during the SSH probe keeps its exit status"
+check_contains "$err" "what stopped it: the guest powered itself off; QEMU then ended" \
+    "a shutdown recorded during a successful SSH probe waits for QEMU to stop"
+check_lacks "$err" "not the guest: it is up and answers" "the SSH answer does not mask the shutdown"
+
+# A service can stop for an ordinary restart while the system keeps running.
+ANSWERS=1 VM_STATUS='VM status: running' \
+    CONSOLE_ON_PROBE='         Stopping ssh.service - OpenBSD Secure Shell server...' lose 'exit 255'
+check_contains "$err" "what stopped it: not the guest: it is up and answers" \
+    "stopping an ordinary service does not make an answering guest a shutdown"
 
 # A STUCK STOP JOB HOLDS THE SHUTDOWN UP: one waited 25s in
 # systemd-random-seed, and the guest outlived the few looks a hang gets.
