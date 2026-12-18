@@ -59,7 +59,9 @@ case "$disk_arch" in
         machine=(-machine "q35,accel=kvm" -cpu host)
         ;;
     arm64)
-        qemu_packages=(qemu-system-arm qemu-efi-aarch64)
+        # qemu-system-arm only Recommends ipxe-qemu on Ubuntu arm64, and the
+        # virtio-net-pci boot needs its efi-virtio.rom (#432).
+        qemu_packages=(qemu-system-arm qemu-efi-aarch64 ipxe-qemu)
         machine=(-machine "virt,highmem=on" -cpu "max,pauth-impdef=on")
         ;;
 esac
