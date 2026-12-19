@@ -36,8 +36,15 @@ artifact_type=application/vnd.antimatter-studios.vm-disk.v1
 layers=(
     disk.qcow2:application/vnd.antimatter-studios.qcow2
     chunks.json:application/vnd.antimatter-studios.chunk-map.v1+json
-    SOURCES.md:text/markdown
 )
+if [ "$name" = rpi-arm64 ]; then
+    layers+=(
+        vmlinuz:application/vnd.antimatter-studios.kernel.v1
+        initrd.img:application/vnd.antimatter-studios.initrd.v1
+        cmdline:application/vnd.antimatter-studios.cmdline.v1
+    )
+fi
+layers+=(SOURCES.md:text/markdown)
 
 sha256() { sha256sum | cut -d' ' -f1; }
 
@@ -121,7 +128,18 @@ build)
         --speed-limit 100000 --speed-time 60 -o "$scratch/box" "$url"
     got="$(sha256 < "$scratch/box")"
     [ "$got" = "$want" ] || { echo "box $url is $got, pinned $want" >&2; exit 1; }
-    tar -xzf "$scratch/box" -C "$scratch" box.img
+    if [ "$name" = rpi-arm64 ]; then
+        # The Pi box boots from the kernel, initrd and root command line
+        # shipped inside the box, not its own bootloader. Publish them beside
+        # the disk so the QEMU engine boots the published disk directly.
+        tar -xzf "$scratch/box" -C "$scratch" box.img vmlinuz initrd.img Vagrantfile
+        cp "$scratch/vmlinuz" "$out/vmlinuz" || exit 1
+        cp "$scratch/initrd.img" "$out/initrd.img" || exit 1
+        sed -n 's/.*"-append", "\([^"]*\)".*/\1/p' "$scratch/Vagrantfile" > "$out/cmdline"
+        [ -s "$out/cmdline" ] || { echo "the rpi box names no boot command line" >&2; exit 1; }
+    else
+        tar -xzf "$scratch/box" -C "$scratch" box.img
+    fi
     mv "$scratch/box.img" "$out/disk.qcow2"
     rm -f "$scratch/box"
     # The chunk map takes a whole number of GiB. A box whose disk is not one (the
@@ -132,7 +150,7 @@ build)
         qemu-img resize -f qcow2 "$out/disk.qcow2" "$(( (bytes >> 30) + 1 ))G"
     fi
     python3 -I .github/guest-disk-chunks.py "$out/disk.qcow2" > "$out/chunks.json"
-    jq -r --arg name "$name" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version), unchanged:\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n"' \
+    jq -r --arg name "$name" '"# Guest disk \($name)\n\nThe disk of the Vagrant box \(.box_name) \(.box_version), unchanged:\n\n- box: \(.box_url)\n- box SHA-256: \(.box_sha256)\n\(if $name == "rpi-arm64" then "\nIts boot files are published beside it: vmlinuz, initrd.img and cmdline, from the box.\n" else "" end)"' \
         "$source_in" > "$out/SOURCES.md"
     ;;
 push | pin)

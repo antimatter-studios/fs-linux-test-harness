@@ -395,17 +395,9 @@ engine_down >/dev/null 2>&1
 # --- macOS ------------------------------------------------------------------------
 
 echo Darwin > "$STUBDIR/os"
-check_eq "$(FLTH_QEMU_ACCEL='' FLTH_FIRMWARE_CODE='' FLTH_FIRMWARE_VARS='' FLTH_QEMU_DIR="$SANDBOX/nofw" up)" 1 \
-    "on macOS the firmware is looked for in Homebrew's QEMU, or FLTH_QEMU_DIR"
+check_eq "$(FLTH_ACCELERATOR=tcg FLTH_QEMU_ACCEL='' FLTH_FIRMWARE_CODE='' FLTH_FIRMWARE_VARS='' FLTH_QEMU_DIR="$SANDBOX/nofw" up)" 1 \
+    "on macOS under TCG the Debian guest's firmware is looked for in Homebrew's QEMU, or FLTH_QEMU_DIR"
 check_contains "$(cat "$SANDBOX/up-err")" "$SANDBOX/nofw/edk2-aarch64-code.fd is not readable" "under the names it ships"
-check_eq "$(FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the aarch64 guest"
-check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=hvf|host" "under HVF"
-check_contains "$(cat "$STUBDIR/qemu-binary")" "qemu-system-aarch64" "from qemu-system-aarch64"
-check_contains "$(cat "$STUBDIR/qemu-args")" "memory-backend-file,id=flth_mem,size=$CFG_vm_memory,mem-path=$FLTH_VM_MEM_DIR,share=on" \
-    "with the shared memory a file, as macOS has no memfd"
-check_lacks "$(cat "$STUBDIR/qemu-args")" "memory-backend-memfd" "and no memfd"
-check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting, which macOS's QEMU cannot do"
-engine_down >/dev/null 2>&1
 
 # The Mac's own published guest disk is the Pi box's disk, booted from the
 # kernel, initrd and command line published beside it under HVF, with no UEFI.
@@ -429,6 +421,11 @@ rm -f "$FLTH_MACHINE_DIR/published-base"
 check_eq "$(FLTH_HARNESS="$RPI_HARNESS" FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the Pi's published guest disk under HVF"
 check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$STUBDIR/rpi/disk.qcow2" "selecting the pinned Pi disk"
 check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=hvf|host" "with HVF's virt machine and host CPU"
+check_contains "$(cat "$STUBDIR/qemu-binary")" "qemu-system-aarch64" "from qemu-system-aarch64"
+check_contains "$(cat "$STUBDIR/qemu-args")" "memory-backend-file,id=flth_mem,size=$CFG_vm_memory,mem-path=$FLTH_VM_MEM_DIR,share=on" \
+    "with the shared memory a file, as macOS has no memfd"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "memory-backend-memfd" "and no memfd"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting"
 check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-net-device,netdev=net0" "and a virtio-net-device network"
 check_lacks "$(cat "$STUBDIR/qemu-args")" "if=pflash" "with no UEFI firmware: the Pi box boots directly"
 check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting"

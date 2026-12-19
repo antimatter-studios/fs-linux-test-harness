@@ -4,8 +4,11 @@
 # no Vagrant (#355, stage 1). Chosen with FLTH_ENGINE=qemu; Vagrant stays the
 # default until both have run side by side for a release.
 #
-# WHAT IT BOOTS. Only a run profile's published disk (scripts/published-disk.py,
-# which lib/profile.sh records in the machine directory as `published-base`). That
+# WHAT IT BOOTS. A guest's published disk (scripts/published-disk.py, which the
+# engine or lib/profile.sh records in the machine directory as `published-base`).
+# On Linux it is the Debian cloud box's disk; on macOS under HVF it is the Pi
+# box's disk, booted from the kernel, initrd and root command line published
+# beside that disk, with no UEFI firmware. The
 # disk is read-only and is never written: each boot runs on a qcow2 overlay whose
 # backing file it is. A disposable boot's overlay is unlinked as soon as QEMU has
 # it open, so it is gone when QEMU exits, however it exits, as snapshot=on did
@@ -289,9 +292,14 @@ engine_qemu_args() {
         x86_64) machine=q35 net=virtio-net-pci ;;
         aarch64)
             machine=virt,highmem=on net=virtio-net-device
-            code="$(engine_qemu_firmware)" || return 1
-            code="${code%% *}"
-            [ -n "$vars" ] || { echo "vm: an aarch64 boot needs its UEFI variables" >&2; return 1; }
+            if [ "$(flth_guest_box)" = rpi ]; then
+                # The Pi box has no bootloader: it boots its kernel directly.
+                code=""
+            else
+                code="$(engine_qemu_firmware)" || return 1
+                code="${code%% *}"
+                [ -n "$vars" ] || { echo "vm: an aarch64 boot needs its UEFI variables" >&2; return 1; }
+            fi
             ;;
     esac
     case "$name" in
@@ -366,6 +374,20 @@ engine_qemu_args() {
         printf '%s\n' -kernel "$kdir/vmlinuz" -initrd "$kdir/initrd.img" \
             -append "$(cat "$kdir/cmdline") systemd.mask=tmp.mount"
     fi
+    # The Pi box's own published kernel, initrd and root command line.
+    if [ "$(flth_guest_box)" = rpi ]; then
+        IFS= read -r published < "$FLTH_MACHINE_DIR/published-base" || return 1
+        kdir="${published%/disk.qcow2}"
+        for path in "$kdir/vmlinuz" "$kdir/initrd.img" "$kdir/cmdline"; do
+            if [ ! -s "$path" ]; then
+                echo "vm: the Pi's published boot file $path is missing" >&2
+                return 1
+            fi
+            engine_qemu_plain_path "$path" || return 1
+        done
+        printf '%s\n' -kernel "$kdir/vmlinuz" -initrd "$kdir/initrd.img" \
+            -append "$(cat "$kdir/cmdline") systemd.mask=tmp.mount"
+    fi
 }
 
 # A machine with no run profile boots its guest's base disk: the box's own disk,
@@ -373,22 +395,30 @@ engine_qemu_args() {
 # guest-disks/<guest>-<amd64|arm64>.json (#355, stage 2). It is fetched and
 # checked by scripts/published-disk.py exactly as a profile's disk is. An
 # unpublished pin, or one whose box no longer matches the Vagrantfile's, selects
-# nothing. The macOS guest (rpi-arm64) is published too, but boots from its own
-# kernel, which this engine does not load yet, so it is not selected here.
+# nothing. The macOS guest (rpi-arm64) is published too: its box boots its own
+# kernel, initrd and root command line, which the publisher puts beside the
+# disk, and this engine loads them under HVF.
 engine_qemu_guest_base() {
-    local arch pin disk published="$FLTH_MACHINE_DIR/published-base"
-    [ "$(uname -s)" = Linux ] || return 0
-    arch="$(engine_qemu_guest_arch)" || return 1
-    case "$arch" in
-        x86_64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-amd64.json" ;;
-        aarch64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-arm64.json" ;;
-        *) return 0 ;;
-    esac
+    local arch guest pin disk published="$FLTH_MACHINE_DIR/published-base"
+    if [ "$(flth_guest_box)" = rpi ]; then
+        guest=rpi
+        arch=aarch64
+        pin="$FLTH_HARNESS/guest-disks/rpi-arm64.json"
+    else
+        [ "$(uname -s)" = Linux ] || return 0
+        guest="$CFG_vm_guest"
+        arch="$(engine_qemu_guest_arch)" || return 1
+        case "$arch" in
+            x86_64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-amd64.json" ;;
+            aarch64) pin="$FLTH_HARNESS/guest-disks/$CFG_vm_guest-arm64.json" ;;
+            *) return 0 ;;
+        esac
+    fi
     [ -f "$pin" ] || return 0
     disk="$(python3 -I "$FLTH_HARNESS/scripts/published-disk.py" guest "$pin" "$FLTH_CACHE_DIR" \
-        "$CFG_vm_guest" "$arch" "$CFG_vm_disk")" || return 1
+        "$guest" "$arch" "$CFG_vm_disk")" || return 1
     [ -n "$disk" ] || return 0
-    echo "[vm] using the verified published $CFG_vm_guest disk (${disk%/disk.qcow2})" >&2
+    echo "[vm] using the verified published $guest disk (${disk%/disk.qcow2})" >&2
     printf '%s\n' "$disk" > "$published.new" && mv -f "$published.new" "$published" && return
     rm -f "$published.new"
     return 1
@@ -468,7 +498,7 @@ engine_up() {
     fi
     engine_qemu_forget_run_disk
     arch="$(engine_qemu_guest_arch)" || return 1
-    if [ "$arch" = aarch64 ]; then
+    if [ "$arch" = aarch64 ] && [ "$(flth_guest_box)" != rpi ]; then
         firmware="$(engine_qemu_firmware)" || return 1
     fi
     mkdir -p "$(engine_qemu_dir)" "$(engine_qemu_kept_dir)" "$(engine_overlay_dir)" "$(dirname "$(engine_qemu_socket mon)")" || return 1
@@ -502,7 +532,7 @@ engine_up() {
             return 1
         }
     fi
-    if [ "$arch" = aarch64 ]; then
+    if [ "$arch" = aarch64 ] && [ "$(flth_guest_box)" != rpi ]; then
         vars="$(engine_qemu_make_vars "$disposable" "${firmware#* }")" || {
             echo "vm: could not make the guest's UEFI variables from ${firmware#* }" >&2
             [ "$disposable" = 0 ] || rm -f "$disk"

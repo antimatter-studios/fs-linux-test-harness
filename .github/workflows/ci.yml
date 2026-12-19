@@ -463,8 +463,9 @@ jobs:
       # ONE LEG PER PUBLISHED DEBIAN GUEST (#355): each boots that guest's
       # pinned disk from guest-disks/ and fails unless the engine said it used
       # the verified published disk. The KVM legs cover only x86_64; these are
-      # the only boots of the arm64 disks on Linux. rpi-arm64 has no leg yet:
-      # its pin is unpublished and the engine does not load its kernel.
+      # the only boots of the arm64 disks on Linux. rpi-arm64 has no leg here:
+      # its Pi box boots its own kernel under macOS HVF, which these Linux
+      # runners cannot nest.
       #
       # THE GUEST COMES FROM THE CONSUMER'S CONFIG, NOT FROM AN ENVIRONMENT:
       # the QEMU engine boots the guest its `[vm] guest` names and exports

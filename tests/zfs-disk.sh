@@ -79,13 +79,6 @@ for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
         layer("disk.qcow2", "qcow2", disk, disk_sha),
         layer("chunks.json", "chunk-map.v1+json", chunks),
     ]
-    if name == "normal":
-        layers += [
-            layer("vmlinuz", "kernel.v1", boot["vmlinuz"]),
-            layer("initrd.img", "initrd.v1", boot["initrd.img"]),
-            layer("cmdline", "text/plain", boot["cmdline"]),
-        ]
-        (registry / "pi").write_bytes(b"")
     manifest = json.dumps({
         "schemaVersion": 2,
         "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
@@ -95,7 +88,19 @@ for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
     (registry / digest).write_bytes(manifest)
     (registry / name).write_text(digest)
     if name == "normal":
-        (registry / "pi").write_text(digest)
+        layers += [
+            layer("vmlinuz", "kernel.v1", boot["vmlinuz"]),
+            layer("initrd.img", "initrd.v1", boot["initrd.img"]),
+            layer("cmdline", "cmdline.v1", boot["cmdline"]),
+        ]
+        pi = json.dumps({
+            "schemaVersion": 2,
+            "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
+            "layers": layers,
+        }).encode()
+        pi_digest = "sha256:" + sha(pi)
+        (registry / pi_digest).write_bytes(pi)
+        (registry / "pi").write_text(pi_digest)
 PY
 
 cat > "$SANDBOX/bin/curl" <<'STUB'
@@ -517,11 +522,14 @@ printf 'X' > "${rpi_disk%/*}/vmlinuz"
 out="$(rpi_fetch 2>&1)"
 check_eq "$?" 0 "a damaged cached Pi boot file is fetched again"
 check_eq "$(cat "${rpi_disk%/*}/vmlinuz")" kernel-bytes "restoring the publisher's kernel bytes"
-set_pin "$normal"
+rpi_set_pin() {
+    ruby -rjson -e 'path, digest = ARGV; pin = JSON.parse(File.read(path)); pin["manifest_digest"] = digest; File.write(path, JSON.generate(pin))' "$rpi_pin" "$1"
+}
+rpi_set_pin "$normal"
 out="$(rpi_fetch 2>&1)"
 check_eq "$?" 1 "a Pi pin whose manifest has no boot files fails"
 check_contains "$out" "unexpected OCI layer for vmlinuz" "naming the missing boot file"
-set_pin "$pi_digest"
+rpi_set_pin "$pi_digest"
 ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
 
