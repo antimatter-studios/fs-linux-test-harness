@@ -16,6 +16,12 @@ BIN="$SANDBOX/bin"
 mkdir -p "$BIN"
 export STUBDIR="$SANDBOX/stubdir"
 mkdir -p "$STUBDIR"
+# On a Mac under HVF the guest is the Pi box, whose SSH uses Vagrant's
+# insecure key. The stand-in host supplies it, as tests/engine-qemu.sh does, so
+# the test needs no Vagrant installation or real key.
+mkdir -p "$SANDBOX/vagrant-home"
+printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
+export VAGRANT_HOME="$SANDBOX/vagrant-home"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/sleep"
 # vagrant: `ssh-config` prints $STUBDIR/ssh-config; everything is logged.
 cat > "$BIN/vagrant" <<'STUB'
@@ -48,6 +54,11 @@ cat "$STUBDIR/pgrep"
 STUB
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
+# The QEMU engine on macOS boots the Pi box, whose SSH config uses Vagrant's
+# insecure key; a stand-in host here has none, so provide the fixture key.
+mkdir -p "$SANDBOX/vagrant-home"
+printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
+export VAGRANT_HOME="$SANDBOX/vagrant-home"
 
 make_consumer "$SANDBOX/c" "engine-shared-$ENGINE"
 export FLTH_CONFIG="$SANDBOX/c/fs-linux-test-harness.toml"
