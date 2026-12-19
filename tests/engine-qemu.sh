@@ -417,7 +417,11 @@ printf 'initrd\n' > "$STUBDIR/rpi/initrd.img"
 printf 'root=/dev/vda2 console=ttyAMA0\n' > "$STUBDIR/rpi/cmdline"
 printf 'base\n' > "$STUBDIR/rpi/disk.qcow2"
 rm -f "$FLTH_MACHINE_DIR/published-base"
+mkdir -p "$SANDBOX/vagrant-home"
+printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
+export VAGRANT_HOME="$SANDBOX/vagrant-home"
 : > "$STUBDIR/qemu-args"
+: > "$STUBDIR/ssh-stdin"
 check_eq "$(FLTH_HARNESS="$RPI_HARNESS" FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the Pi's published guest disk under HVF"
 check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$STUBDIR/rpi/disk.qcow2" "selecting the pinned Pi disk"
 check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=hvf|host" "with HVF's virt machine and host CPU"
@@ -432,10 +436,13 @@ check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page rep
 check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kernel"
 check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
 check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
-check_contains "$(cat "$STUBDIR/ssh-stdin")" "cloud-init status --wait" "provisioning the Pi guest as the others"
+check_lacks "$(cat "$STUBDIR/ssh-stdin")" "cloud-init status --wait" "with no cloud-init wait, as the Pi box has none"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's vagrant user"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $SANDBOX/vagrant-home/insecure_private_key" "with the key the box trusts"
+check_contains "$(cat "$STUBDIR/ssh-stdin")" "set -- verify" "verifying the Pi's disk scratch"
 engine_down >/dev/null 2>&1
 rm -f "$STUBDIR/os" "$STUBDIR/arch"
-unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS
+unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS VAGRANT_HOME
 export FLTH_GUEST_ARCH=x86_64
 
 # --- what a boot leaves on the host ---------------------------------------------
