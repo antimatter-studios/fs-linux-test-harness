@@ -406,6 +406,37 @@ check_contains "$(cat "$STUBDIR/qemu-args")" "memory-backend-file,id=flth_mem,si
 check_lacks "$(cat "$STUBDIR/qemu-args")" "memory-backend-memfd" "and no memfd"
 check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting, which macOS's QEMU cannot do"
 engine_down >/dev/null 2>&1
+
+# The Mac's own published guest disk is the Pi box's disk, booted from the
+# kernel, initrd and command line published beside it under HVF, with no UEFI.
+RPI_HARNESS="$SANDBOX/rpi-harness"
+mkdir -p "$RPI_HARNESS/guest-disks" "$STUBDIR/rpi"
+cp -R "$REPO/scripts" "$RPI_HARNESS/scripts"
+ln -s "$REPO/vagrant" "$RPI_HARNESS/vagrant"
+cat > "$RPI_HARNESS/scripts/published-disk.py" <<'STUB_PD'
+import os, sys
+if sys.argv[4:6] != ["rpi", "aarch64"]:
+    sys.exit(1)
+print(os.path.join(os.environ["STUBDIR"], "rpi", "disk.qcow2"))
+STUB_PD
+: > "$RPI_HARNESS/guest-disks/rpi-arm64.json"
+printf 'kernel\n' > "$STUBDIR/rpi/vmlinuz"
+printf 'initrd\n' > "$STUBDIR/rpi/initrd.img"
+printf 'root=/dev/vda2 console=ttyAMA0\n' > "$STUBDIR/rpi/cmdline"
+printf 'base\n' > "$STUBDIR/rpi/disk.qcow2"
+rm -f "$FLTH_MACHINE_DIR/published-base"
+: > "$STUBDIR/qemu-args"
+check_eq "$(FLTH_HARNESS="$RPI_HARNESS" FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the Pi's published guest disk under HVF"
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$STUBDIR/rpi/disk.qcow2" "selecting the pinned Pi disk"
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on,accel=hvf|host" "with HVF's virt machine and host CPU"
+check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-net-device,netdev=net0" "and a virtio-net-device network"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "if=pflash" "with no UEFI firmware: the Pi box boots directly"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page reporting"
+check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kernel"
+check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
+check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
+check_contains "$(cat "$STUBDIR/ssh-stdin")" "cloud-init status --wait" "provisioning the Pi guest as the others"
+engine_down >/dev/null 2>&1
 rm -f "$STUBDIR/os" "$STUBDIR/arch"
 unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS
 export FLTH_GUEST_ARCH=x86_64
