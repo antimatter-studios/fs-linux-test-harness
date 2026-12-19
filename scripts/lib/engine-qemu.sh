@@ -605,9 +605,16 @@ engine_qemu_wait_cloud_init() {
 
 # What the Vagrantfile's provisioners ran on every boot, in their order, as root.
 engine_qemu_provision() {
-    local disposable="$1" guest="$FLTH_HARNESS/vagrant/guest" mode=verify
+    local disposable="$1" guest="$FLTH_HARNESS/vagrant/guest" mode=verify deadline
     [ "$disposable" = 1 ] || mode=prepare
-    engine_qemu_wait_cloud_init || return 1
+    # The Pi box has no cloud-init. Its own Vagrantfile provisioned it without
+    # one, so wait only for SSH there.
+    if [ "$(flth_guest_box)" = rpi ]; then
+        deadline=$((SECONDS + ENGINE_QEMU_BOOT_TIMEOUT))
+        engine_qemu_wait_ssh "$deadline" || return 1
+    else
+        engine_qemu_wait_cloud_init || return 1
+    fi
     engine_qemu_guest_script disk-tmp "$(cat "$guest/disk-tmp.sh")" "$mode" || return 1
     engine_qemu_guest_script apt-ready "$(cat "$guest/apt-ready.sh")" || return 1
     if [ "$disposable" = 1 ]; then
@@ -627,21 +634,41 @@ engine_qemu_guest_script() {
     return "$rc"
 }
 
+# The key the Pi box trusts: Vagrant's published insecure key, the only one its
+# authorized_keys carries. The Debian cloud boxes get a fresh seed key through
+# cloud-init; the Pi box has none, so it keeps the key Vagrant left there and
+# the host's copy is used.
+engine_qemu_rpi_key() {
+    local dir="${VAGRANT_HOME:-$HOME/.vagrant.d}" key
+    for key in "$dir/insecure_private_keys/vagrant.key.rsa" "$dir/insecure_private_key"; do
+        if [ -f "$key" ]; then
+            printf '%s\n' "$key"
+            return 0
+        fi
+    done
+    echo "vm: the Pi box trusts only Vagrant's insecure key, and $dir/insecure_private_key is missing" >&2
+    return 1
+}
+
 # The SSH settings, written from this engine's own record of the forwarded port.
 engine_ssh_config() {
-    local cache="$FLTH_MACHINE_DIR/ssh-config" port
+    local cache="$FLTH_MACHINE_DIR/ssh-config" port user=flth identity="$FLTH_MACHINE_DIR/nocloud-seed/ssh-key"
     if [ ! -s "$cache" ] || [ "${1:-}" = "--refresh" ]; then
         port="$(cat "$(engine_qemu_dir)/ssh-port" 2>/dev/null)" || return 1
         case "$port" in '' | *[!0-9]*) return 1 ;; esac
+        if [ "$(flth_guest_box)" = rpi ]; then
+            user=vagrant
+            identity="$(engine_qemu_rpi_key)" || return 1
+        fi
         cat > "$cache" <<EOF || return 1
 Host default
   HostName 127.0.0.1
-  User flth
+  User $user
   Port $port
   UserKnownHostsFile /dev/null
   StrictHostKeyChecking no
   PasswordAuthentication no
-  IdentityFile $FLTH_MACHINE_DIR/nocloud-seed/ssh-key
+  IdentityFile $identity
   IdentitiesOnly yes
   LogLevel FATAL
 EOF
