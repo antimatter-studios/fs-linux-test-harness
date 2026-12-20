@@ -451,16 +451,21 @@ check_eq "$([ -e "$disk" ] && echo kept)" "" "the damaged disk is gone"
 # GUEST BASE DISKS (#355, stage 2): a machine with no run profile boots its
 # guest's box disk, published unchanged and checked the same way.
 python3 - "$REPO" <<'PY2'
-import json, sys
+import hashlib, json, sys
 from pathlib import Path
 repo = Path(sys.argv[1])
 names = sorted(p.stem for p in (repo / "guest-disks").glob("*.json"))
 assert names == ["debian-11-amd64", "debian-12-amd64", "debian-12-arm64", "debian-13-amd64", "debian-13-arm64", "rpi-arm64"], names
 vagrantfile = (repo / "vagrant/Vagrantfile").read_text()
+recipe = hashlib.sha256(
+    (repo / ".github/guest-disk-publish.sh").read_bytes()
+    + (repo / ".github/guest-disk-chunks.py").read_bytes()).hexdigest()[:16]
 for name in names:
     pin = json.loads((repo / "guest-disks" / f"{name}.json").read_bytes())
     assert pin["repository"] == "antimatter-studios/fs-linux-test-harness-guest-disk", name
     assert pin["manifest_digest"].startswith("sha256:"), f"{name}: {pin['manifest_digest']}"
+    assert pin["publisher_content_key"] == f"{name}-box{pin['box_sha256'][:16]}-r{recipe}", \
+        f"{name}: {pin['publisher_content_key']} does not name the current publisher recipe r{recipe}"
     arch = name.rsplit("-", 1)[1]
     assert pin["architecture"] == {"amd64": "x86_64", "arm64": "aarch64"}[arch], name
     if pin["guest"] == "rpi":
