@@ -64,6 +64,8 @@ def layer(name, kind, data, hash_override=None):
         "size": len(data),
     }
 
+boot = {"vmlinuz": b"kernel-bytes\n", "initrd.img": b"initrd-bytes\n",
+        "cmdline": b"root=/dev/vda2 console=ttyAMA0\n"}
 for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
     chunks = (json.dumps({
         "algorithm": "sha256",
@@ -73,17 +75,32 @@ for name, disk_sha in (("normal", sha(disk)), ("wrong-whole", "f" * 64)):
         "chunks": [sha(disk[:1 << 20]), sha(disk[1 << 20:])],
         "virtual_size_gib": 10,
     }, indent=0) + "\n").encode()
+    layers = [
+        layer("disk.qcow2", "qcow2", disk, disk_sha),
+        layer("chunks.json", "chunk-map.v1+json", chunks),
+    ]
     manifest = json.dumps({
         "schemaVersion": 2,
         "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
-        "layers": [
-            layer("disk.qcow2", "qcow2", disk, disk_sha),
-            layer("chunks.json", "chunk-map.v1+json", chunks),
-        ],
+        "layers": layers,
     }).encode()
     digest = "sha256:" + sha(manifest)
     (registry / digest).write_bytes(manifest)
     (registry / name).write_text(digest)
+    if name == "normal":
+        layers += [
+            layer("vmlinuz", "kernel.v1", boot["vmlinuz"]),
+            layer("initrd.img", "initrd.v1", boot["initrd.img"]),
+            layer("cmdline", "cmdline.v1", boot["cmdline"]),
+        ]
+        pi = json.dumps({
+            "schemaVersion": 2,
+            "artifactType": "application/vnd.antimatter-studios.vm-disk.v1",
+            "layers": layers,
+        }).encode()
+        pi_digest = "sha256:" + sha(pi)
+        (registry / pi_digest).write_bytes(pi)
+        (registry / "pi").write_text(pi_digest)
 PY
 
 cat > "$SANDBOX/bin/curl" <<'STUB'
@@ -492,10 +509,27 @@ rpi_sha="$(printf 'fixture rpi box' | shasum -a 256 | cut -d' ' -f1)"
 printf '{"name":"christhomas/vagrant-rpi-bookworm-arm64","url":"%s","sha256":"%s"}\n' "$rpi_url" "$rpi_sha" \
     > "$harness/vagrant/boxes/rpi.json"
 rpi_pin="$harness/guest-disks/rpi-arm64.json"
+pi_digest="$(cat "$REGISTRY/pi")"
 printf '{"manifest_digest":"%s","repository":"antimatter-studios/fs-linux-test-harness-zfs-disk","guest":"rpi","architecture":"aarch64","virtual_size_gib":10,"box_name":"christhomas/vagrant-rpi-bookworm-arm64","box_version":"1.0.0","box_url":"%s","box_sha256":"%s"}\n' \
-    "$normal" "$rpi_url" "$rpi_sha" > "$rpi_pin"
+    "$pi_digest" "$rpi_url" "$rpi_sha" > "$rpi_pin"
 rpi_fetch() { python3 -I "$REPO/scripts/published-disk.py" guest "$rpi_pin" "$SANDBOX/guest" rpi aarch64 10G; }
-check_eq "$(rpi_fetch)" "$guest_disk" "the Pi guest's pin fetches its disk"
+rpi_disk="$SANDBOX/guest/published-disks/${pi_digest#sha256:}/disk.qcow2"
+check_eq "$(rpi_fetch)" "$rpi_disk" "the Pi guest's pin fetches its disk"
+check_eq "$(cat "${rpi_disk%/*}/vmlinuz")|$(cat "${rpi_disk%/*}/initrd.img")|$(cat "${rpi_disk%/*}/cmdline")" \
+    "kernel-bytes|initrd-bytes|root=/dev/vda2 console=ttyAMA0" "and verifies the boot files beside it"
+chmod u+w "${rpi_disk%/*}/vmlinuz"
+printf 'X' > "${rpi_disk%/*}/vmlinuz"
+out="$(rpi_fetch 2>&1)"
+check_eq "$?" 0 "a damaged cached Pi boot file is fetched again"
+check_eq "$(cat "${rpi_disk%/*}/vmlinuz")" kernel-bytes "restoring the publisher's kernel bytes"
+rpi_set_pin() {
+    ruby -rjson -e 'path, digest = ARGV; pin = JSON.parse(File.read(path)); pin["manifest_digest"] = digest; File.write(path, JSON.generate(pin))' "$rpi_pin" "$1"
+}
+rpi_set_pin "$normal"
+out="$(rpi_fetch 2>&1)"
+check_eq "$?" 1 "a Pi pin whose manifest has no boot files fails"
+check_contains "$out" "unexpected OCI layer for vmlinuz" "naming the missing boot file"
+rpi_set_pin "$pi_digest"
 ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
 

@@ -16,6 +16,11 @@ from urllib.parse import urlsplit
 
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 ARTIFACT_TYPE = "application/vnd.antimatter-studios.vm-disk.v1"
+BOOT_LAYERS = (
+    ("vmlinuz", "application/vnd.antimatter-studios.kernel.v1"),
+    ("initrd.img", "application/vnd.antimatter-studios.initrd.v1"),
+    ("cmdline", "application/vnd.antimatter-studios.cmdline.v1"),
+)
 CHUNK_BYTES = 1 << 20
 DISK_ATTEMPTS = 3
 DISK_RETRY_WAIT = 2
@@ -156,13 +161,15 @@ def layer(manifest, title, media_type):
     return digest(entry["digest"]), entry["size"]
 
 
-def manifest_layers(manifest_bytes, expected):
+def manifest_layers(manifest_bytes, expected, boot=False):
     manifest = checked_json(manifest_bytes, expected, "OCI manifest")
     require(manifest["schemaVersion"] == 2 and manifest["artifactType"] == ARTIFACT_TYPE,
             "unexpected OCI artifact type")
     disk = layer(manifest, "disk.qcow2", "application/vnd.antimatter-studios.qcow2")
     chunks = layer(manifest, "chunks.json", "application/vnd.antimatter-studios.chunk-map.v1+json")
-    return disk, chunks
+    boot_files = [(title, *layer(manifest, title, media_type))
+                  for title, media_type in BOOT_LAYERS] if boot else []
+    return disk, chunks, boot_files
 
 
 def disk_spec(disk_layer, chunk_layer, chunk_bytes):
@@ -229,10 +236,16 @@ def download(directory, pin, expected):
     repo = pin["repository"]
     registry = f"https://ghcr.io/v2/{repo}"
     auth = authorization(directory, repo)
+    boot = pin.get("guest") == "rpi"
     manifest_bytes = request(
         directory, f"{registry}/manifests/{expected}", *auth, "-H", f"Accept: {MANIFEST_TYPE}")
-    disk_layer, chunk_layer = manifest_layers(manifest_bytes, expected)
+    disk_layer, chunk_layer, boot_files = manifest_layers(manifest_bytes, expected, boot)
     chunk_bytes = request(directory, f"{registry}/blobs/{chunk_layer[0]}", *auth)
+    for title, expected_digest, size in boot_files:
+        data = request(directory, f"{registry}/blobs/{expected_digest}", *auth)
+        require(len(data) == size and f"sha256:{sha256(data)}" == expected_digest,
+                f"{title} digest mismatch (expected {expected_digest})")
+        (directory / title).write_bytes(data)
     spec = disk_spec(disk_layer, chunk_layer, chunk_bytes)
     disk = directory / "disk.qcow2"
     for attempt in range(1, DISK_ATTEMPTS + 1):
@@ -258,7 +271,8 @@ def download(directory, pin, expected):
     (directory / "chunks.json").write_bytes(chunk_bytes)
     # On disk before the rename makes the entry visible, so a crash cannot leave a
     # complete-looking entry with missing bytes.
-    for path in (disk, directory / "manifest.json", directory / "chunks.json", directory):
+    for path in (disk, directory / "manifest.json", directory / "chunks.json",
+                 *(directory / title for title, _, _ in boot_files), directory):
         sync(path)
 
 
@@ -270,15 +284,21 @@ def sync(path):
         os.close(handle)
 
 
-def verify_cached(dest, expected):
-    disk_layer, chunk_layer = manifest_layers((dest / "manifest.json").read_bytes(), expected)
+def verify_cached(dest, expected, boot):
+    disk_layer, chunk_layer, boot_files = manifest_layers(
+        (dest / "manifest.json").read_bytes(), expected, boot)
     spec = disk_spec(disk_layer, chunk_layer, (dest / "chunks.json").read_bytes())
     with (dest / "disk.qcow2").open("rb") as stream:
         verify_disk(stream, spec)
+    for title, expected_digest, size in boot_files:
+        data = (dest / title).read_bytes()
+        require(len(data) == size and f"sha256:{sha256(data)}" == expected_digest,
+                f"cached {title} digest mismatch (expected {expected_digest})")
 
 
 def cached_disk(cache, pin):
     expected = digest(pin["manifest_digest"])
+    boot = pin.get("guest") == "rpi"
     cache.mkdir(parents=True, exist_ok=True)
     name = expected[7:]
     dest = cache / name
@@ -291,7 +311,7 @@ def cached_disk(cache, pin):
             shutil.rmtree(stage)
         if dest.exists():
             try:
-                verify_cached(dest, expected)
+                verify_cached(dest, expected, boot)
             except (ValueError, FileNotFoundError) as error:
                 print(f"[vm] published disk: deleting a damaged cache entry ({dest}: {error})",
                       file=sys.stderr)
