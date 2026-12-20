@@ -1,5 +1,5 @@
 {
-  "manifest_digest": "sha256:d4924348e9060d57005963077c530e1f656f8ce9c8ae1ec1fd897a876ee99f05",
+  "manifest_digest": "sha256:7ddbf741a0f403b472f1467df3587538ff94edcb13d8297b7a9dc833c1062729",
   "repository": "antimatter-studios/fs-linux-test-harness-guest-disk",
   "guest": "rpi",
   "architecture": "aarch64",
@@ -8,5 +8,5 @@
   "box_version": "1.0.0",
   "box_url": "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box",
   "box_sha256": "e2d8c166b44a119544032ff6891a42b4b2105dc52796daf39ab387ae24cbe896",
-  "publisher_content_key": "rpi-arm64-boxe2d8c166b44a1195-r7a42ccff4a38ba70"
+  "publisher_content_key": "rpi-arm64-boxe2d8c166b44a1195-rd1bf67d6289b0789"
 }

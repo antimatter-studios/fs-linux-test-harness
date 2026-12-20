@@ -1,5 +1,5 @@
 {
-  "manifest_digest": "sha256:5efcc41578acf4a17396a985283a8064154ebd15e442ac8c33c8a17e3cc4ff0b",
+  "manifest_digest": "sha256:ff098610762e6606cdac324fb53a7de83c7b27f598b01623959bad8307639803",
   "repository": "antimatter-studios/fs-linux-test-harness-guest-disk",
   "guest": "debian-12",
   "architecture": "x86_64",
@@ -8,5 +8,5 @@
   "box_version": "20260909.2596.0",
   "box_url": "https://github.com/antimatter-studios/fs-linux-test-harness/releases/download/debian-vm-disks-20260914/debian-12-20260909.2596.0-libvirt-amd64.box",
   "box_sha256": "e1efd70f85742ea3d7f94844ce512a6a9662fabda2df0047a966fa97384de02e",
-  "publisher_content_key": "debian-12-amd64-boxe1efd70f85742ea3-r04aaf00856b90843"
+  "publisher_content_key": "debian-12-amd64-boxe1efd70f85742ea3-rd1bf67d6289b0789"
 }
