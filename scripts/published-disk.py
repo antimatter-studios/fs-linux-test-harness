@@ -30,6 +30,14 @@ class TransferEnded(ValueError):
     """The bytes stopped early. Unlike wrong bytes, this is worth another try."""
 
 
+class WrongBytes(ValueError):
+    """The bytes are not the pinned disk's."""
+
+
+class RangeGone(TransferEnded):
+    """The server has no bytes where the transfer would continue."""
+
+
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -115,7 +123,7 @@ def curl(url, *args):
     # The token is issued anonymously. curl drops Authorization when a blob
     # redirects to another host. Ignore ~/.curlrc and require HTTPS throughout.
     # HTTP/1.1, because ghcr.io drops a long blob stream over HTTP/2 with
-    # `curl: (92) ... PROTOCOL_ERROR` part-way, and the transfer then restarts
+    # `curl: (92) ... PROTOCOL_ERROR` part-way, and the transfer then restarted
     # from its first chunk: run 49150229479's debian-13 core smoke spent 69
     # minutes on three tries that each ended that way before its guest booted.
     return ["curl", "-q", "-fsSL", "--http1.1", "--proto", "=https", "--proto-redir", "=https",
@@ -184,47 +192,79 @@ def disk_spec(disk_layer, chunk_layer, chunk_bytes):
     return disk_digest, disk_size, hashes
 
 
-def verify_disk(stream, spec, output=None):
-    expected, remaining, hashes = spec
-    whole = hashlib.sha256()
-    for index, chunk_hash in enumerate(hashes):
-        size = min(remaining, CHUNK_BYTES)
-        data = stream.read(size)
-        if len(data) != size:
+class Received:
+    """The verified chunks at the start of the disk file, and their running hash."""
+
+    def __init__(self):
+        self.restart()
+
+    def restart(self):
+        self.chunks = 0
+        self.whole = hashlib.sha256()
+
+
+def verify_disk(stream, spec, output=None, received=None):
+    expected, disk_size, hashes = spec
+    received = received or Received()
+    first = index = received.chunks
+    while index < len(hashes):
+        size = min(disk_size - index * CHUNK_BYTES, CHUNK_BYTES)
+        resuming = index == first > 0
+        # A full chunk even where a short one is due, to recognise the first below.
+        data = stream.read(CHUNK_BYTES if resuming else size)
+        if resuming and sha256(data) == hashes[0] != hashes[index]:
+            # The server ignored the range and is sending the whole disk.
+            received.restart()
+            output.seek(0)
+            output.truncate()
+            index = 0
+            size = CHUNK_BYTES
+        if len(data) < size:
             raise TransferEnded(f"disk download or cache entry ended at chunk {index}")
-        require(sha256(data) == chunk_hash, f"disk chunk {index} digest mismatch")
+        if sha256(data) != hashes[index]:
+            raise WrongBytes(f"disk chunk {index} digest mismatch")
         if output is not None:
             output.write(data)
-            whole.update(data)
-        remaining -= size
-    require(not stream.read(1), "disk exceeds the manifest size")
+            received.whole.update(data)
+        index += 1
+        received.chunks = index
+    if stream.read(1):
+        raise WrongBytes("disk exceeds the manifest size")
     # A cached disk needs no second hash: the pinned manifest vouches for the chunk
     # map, and the map's hashes cover every byte.
-    require(output is None or f"sha256:{whole.hexdigest()}" == expected,
+    require(output is None or f"sha256:{received.whole.hexdigest()}" == expected,
             f"whole disk digest mismatch (expected {expected})")
 
 
-def transfer_disk(disk, url, auth, spec):
+def transfer_disk(disk, url, auth, spec, received):
     # Slow is allowed, stopped is not: a fixed limit would fail a working slow link.
     # Keep curl's final URL off the disk stream and out of logs. A registry
     # redirect can carry a signed URL, so report only the serving hostname.
+    start = received.chunks * CHUNK_BYTES
     command = curl(url, "--speed-limit", "100000", "--speed-time", "60",
-                   "--no-show-error", "--write-out", "%{stderr}%{url_effective}", *auth)
-    with tempfile.TemporaryFile(dir=disk.parent) as report, disk.open("wb") as output:
+                   "--no-show-error", "--write-out", "%{stderr}%{url_effective}\n%{http_code}",
+                   *(["--range", f"{start}-"] if start else []), *auth)
+    began = time.monotonic()
+    with tempfile.TemporaryFile(dir=disk.parent) as report, disk.open("ab") as output:
+        # Only whole verified chunks are ever written, so the file ends at `start`.
+        require(output.tell() == start, "the partial disk is not the size of its verified chunks")
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=report) as fetch:
             try:
-                verify_disk(fetch.stdout, spec, output)
+                verify_disk(fetch.stdout, spec, output, received)
             except TransferEnded as error:
                 fetch.stdout.close()
                 status = fetch.wait()
                 report.seek(0)
+                final_url, _, http_code = report.read().decode(errors="replace").partition("\n")
                 try:
-                    endpoint = urlsplit(report.read().decode(errors="replace")).hostname
+                    endpoint = urlsplit(final_url).hostname
                 except ValueError:
                     endpoint = None
                 runner = os.environ.get("RUNNER_NAME") or os.uname().nodename
-                raise TransferEnded(f"{error} (curl exit {status}, "
-                                    f"endpoint {endpoint or urlsplit(url).hostname}, runner {runner})") from None
+                kind = RangeGone if start and http_code.strip() == "416" else TransferEnded
+                raise kind(f"{error} (curl exit {status}, "
+                           f"endpoint {endpoint or urlsplit(url).hostname}, runner {runner}, "
+                           f"after {time.monotonic() - began:.0f} s)") from None
             except BaseException:
                 fetch.kill()
                 raise
@@ -248,15 +288,23 @@ def download(directory, pin, expected):
         (directory / title).write_bytes(data)
     spec = disk_spec(disk_layer, chunk_layer, chunk_bytes)
     disk = directory / "disk.qcow2"
+    received = Received()
     for attempt in range(1, DISK_ATTEMPTS + 1):
+        resumed = received.chunks > 0
         try:
-            transfer_disk(disk, f"{registry}/blobs/{spec[0]}", auth, spec)
+            transfer_disk(disk, f"{registry}/blobs/{spec[0]}", auth, spec, received)
             break
-        except TransferEnded as error:
-            disk.unlink()
-            if attempt == DISK_ATTEMPTS:
+        except (TransferEnded, WrongBytes) as error:
+            # Wrong bytes in a whole transfer are final. After a resume, one whole
+            # transfer decides: the server may hold another file than it did before.
+            wrong = isinstance(error, WrongBytes)
+            if attempt == DISK_ATTEMPTS or (wrong and not resumed):
                 raise
-            print(f"[vm] published disk: {error}; trying again", file=sys.stderr)
+            if wrong or isinstance(error, RangeGone):
+                received.restart()
+                disk.unlink()
+            print(f"[vm] published disk: {error}; trying again from chunk {received.chunks}",
+                  file=sys.stderr)
             time.sleep(DISK_RETRY_WAIT)
             # The last token may have expired during a long transfer.
             auth = authorization(directory, repo)
