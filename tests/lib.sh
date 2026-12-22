@@ -292,6 +292,31 @@ stop_watchdog() {
 # shellcheck disable=SC2034  # read by the tests that source this
 DEFAULT_INT=(perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127')
 
+# Bounded, so a suite the watchdog fails to stop fails this and does not hang it.
+# Leaves SUITE_STATUS, and SUITE_TOOK in seconds.
+# shellcheck disable=SC2034  # SUITE_STATUS is read by the tests that source this
+wait_for_suite() {
+    local pid="$1" n=0 began=$SECONDS
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do
+        /bin/sleep 0.1
+        n=$((n + 1))
+    done
+    SUITE_TOOK=$((SECONDS - began))
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -KILL -- "-$pid" 2>/dev/null
+        { wait "$pid"; } 2>/dev/null
+        SUITE_STATUS=stuck
+        return 0
+    fi
+    { wait "$pid"; } 2>/dev/null
+    SUITE_STATUS=$?
+}
+# check_suite_within <seconds> <what> <the suite's output>: the suite wait_for_suite
+# last waited for ended within its bound.
+check_suite_within() {
+    check_eq "$([ "$SUITE_TOOK" -le "$1" ] && echo bounded)" bounded "$2"
+}
+
 finish() {
     local name="$1"
     if [ "$fails" -eq 0 ]; then
