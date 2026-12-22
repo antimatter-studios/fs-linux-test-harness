@@ -5,6 +5,10 @@
 # Green only when every job it needs succeeded; a skipped job is accepted
 # when, and only when, the change is documentation alone (CODE=false).
 #
+# A draft pull request without the label run-pipeline:true runs no pipeline
+# (#438). That fails here, whatever the jobs say: GitHub counts a skipped
+# required check as passing, so ci-ok is never skipped.
+#
 # A job that GitHub cancelled before any runner took it has no step and no
 # runner (`steps: []`, `runner_name: ""` on the jobs API), and `needs` reports
 # it only as "cancelled", the same word as a job a person or a newer push
@@ -17,6 +21,8 @@
 # Reads:
 #   NEEDS              toJSON(needs) of the ci-ok job
 #   CODE               needs.changes.outputs.code ("false": docs only)
+#   RUN                needs.run-pipeline.outputs.run; anything but "true"
+#                      means the pipeline did not run
 #   CI_OK_JOBS_FILE    the run attempt's jobs, as the jobs API answers them
 #                      (tests); otherwise they are fetched with GITHUB_TOKEN
 #                      from GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID
@@ -25,6 +31,11 @@ set -euo pipefail
 
 : "${NEEDS:?NEEDS is toJSON(needs) of the ci-ok job}"
 CODE="${CODE:-}"
+
+if [ "${RUN:-}" != true ]; then
+    echo "::error::the pipeline did not run (a draft without the run-pipeline:true label); add the label to run it, or mark the pull request ready for review"
+    exit 1
+fi
 
 echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
 echo "code changed: $CODE"

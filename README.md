@@ -1452,6 +1452,12 @@ Every pull request, merge-queue group, main push and version-tag push runs
 | `smoke (real VM, arm64 TCG, rpi on ubuntu-24.04-arm)`, `smoke (real VM, arm64 TCG, rpi on macos-15)` | GitHub-hosted `ubuntu-24.04-arm` and `macos-15` | The Pi's published disk boots under the QEMU engine with `FLTH_GUEST_BOX=rpi` and `FLTH_ACCELERATOR=tcg`; each leg asserts the verified-published disk line, SSH reports `aarch64`, and `tests/smoke.sh` passes on the same box. Owner direction 2026-12-28: hosted arm64 runners replace unavailable self-hosted HVF/Pi hardware. |
 | `ci-ok` | gate class `linux-x64`, else `ubuntu-latest` | Green only if every job above ran and succeeded (a failed, cancelled **or skipped** job fails it). |
 
+A draft pull request runs this pipeline only while it carries the label
+`run-pipeline:true`. Without it, only `run-pipeline`, the job that decides,
+and `ci-ok` run, both on `ubuntu-latest`, and `ci-ok` fails and names the
+label. `macos-host` follows the same rule. `tests/run-pipeline-gate.sh` holds
+both workflows to it.
+
 Jobs take their runner from a gate job, `<job>-gate`, placed just before
 them. The explicit GitHub-hosted ZFS matrix leg provides a hosted KVM check
 when the gate selects a self-hosted runner. The gate job runs on the `antimatter-vps-gate` runner, and its one
