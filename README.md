@@ -1448,6 +1448,12 @@ Every pull request, merge-queue group, main push and version-tag push runs
 | `smoke (real VM, x86_64 KVM, zfs-gated/zfs-hosted)` | gate class `linux-x64-kvm` and GitHub-hosted `ubuntu-24.04` | The bundled ZFS profile boots with the pinned tools and module, and a guest pool preserves data across export and import. A self-hosted run checks the 4 GiB job peak. |
 | `ci-ok` | gate class `linux-x64`, else `ubuntu-latest` | Green only if every job above ran and succeeded (a failed, cancelled **or skipped** job fails it). |
 
+A draft pull request runs this pipeline only while it carries the label
+`run-pipeline:true`. Without it, only `run-pipeline`, the job that decides,
+and `ci-ok` run, both on `ubuntu-latest`, and `ci-ok` fails and names the
+label. `macos-host` follows the same rule. `tests/run-pipeline-gate.sh` holds
+both workflows to it.
+
 Jobs take their runner from a gate job, `<job>-gate`, placed just before
 them. The explicit GitHub-hosted ZFS matrix leg provides a hosted KVM check
 when the gate selects a self-hosted runner. The gate job runs on the `antimatter-vps-gate` runner, and its one
