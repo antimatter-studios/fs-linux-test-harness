@@ -9,7 +9,10 @@
 # shape. A gate has its job's `needs` and `if`, so it never picks a runner for
 # a job that will not run; a job that runs whatever became of the jobs before
 # it (`always()`) falls back to GitHub's runner when its gate answered
-# nothing. A matrix job shares one gate across its legs. CI also runs the
+# nothing. ci-ok runs even on a draft that was held back (#438), and its gate
+# does not, so that draft takes none of our runners; `run-pipeline`, which
+# decides that, runs on GitHub's runner and has no gate
+# (tests/run-pipeline-gate.sh). A matrix job shares one gate across its legs. CI also runs the
 # ZFS profile on an explicit hosted leg to cover both runner classes. A job that only calls a reusable workflow (`uses:`) has no
 # runner of its own and no gate.
 #
@@ -35,6 +38,7 @@ github = ARGV[0]
 GATE_LABEL = "antimatter-vps-gate"
 OUTPUT = "${{ steps.pick.outputs.runner }}"
 FALLBACK = "ubuntu-latest"
+RUN = "needs.run-pipeline.outputs.run == 'true'"
 CLASSES = %w[linux-x64 linux-x64-kvm linux-arm64 macos-arm64 windows-x64 windows-arm64]
 # The class each job asks for. A job added, renamed or moved to another class
 # is added here, on purpose.
@@ -81,6 +85,10 @@ files.each do |wf|
       next
     end
     check !(id == "gate" || id.end_with?("-gate")), "#{wf}: #{id} is not named as a gate"
+    if id == "run-pipeline"
+      check job["runs-on"] == FALLBACK && !jobs.key?("run-pipeline-gate"), "#{wf}: run-pipeline runs on #{FALLBACK}, and has no gate"
+      next
+    end
     if job.key?("uses")
       check !jobs.key?("#{id}-gate"), "#{wf}: #{id} only calls a reusable workflow, and has no gate"
       next
@@ -101,7 +109,11 @@ files.each do |wf|
     check asked == expected[id], "#{wf}: #{id}-gate asks for #{expected[id].inspect} (#{asked.inspect})"
     check g.to_s !~ /secrets\.|github\.token|_TOKEN/, "#{wf}: #{id}-gate is handed no secret"
     check needs(g) + ["#{id}-gate"] == needs(job), "#{wf}: #{id} needs what #{id}-gate needs, then #{id}-gate"
-    check g["if"] == job["if"], "#{wf}: #{id}-gate runs when #{id} would"
+    if id == "ci-ok"
+      check g["if"] == "(#{RUN}) && #{job['if']}", "#{wf}: #{id}-gate runs when #{id} would, but not for a draft that was held back"
+    else
+      check g["if"] == job["if"], "#{wf}: #{id}-gate runs when #{id} would"
+    end
     answer = "needs.#{id}-gate.outputs.runner"
     covers_hosted_kvm = wf == "ci.yml" && id == "smoke-x86_64"
     if job["if"].to_s.include?("always()")
@@ -138,31 +150,6 @@ files.each do |wf|
   check (expected.keys - jobs.keys).empty?, "#{wf}: every job listed here exists (#{(expected.keys - jobs.keys).join(' ')})"
 end
 
-# The draft switch (the rollout of rust-fs-ext4#723): a draft pull request
-# takes no runner, and marking it ready for review starts its full pipeline.
-# GitHub's default pull_request types leave out ready_for_review, so a draft
-# turned ready would start nothing. Every job that could take a runner on its
-# own (no needs, or a condition that overrides success()) is false for a draft
-# and true on every other event, so push, merge_group and dispatch runs, and
-# ci-ok, are unchanged. A workflow that runs only on close is left alone.
-READY_PR = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
-files.each do |wf|
-  doc = YAML.load(File.read(File.join(github, "workflows", wf)))
-  on = doc.key?("on") ? doc["on"] : doc[true]
-  pr = on.is_a?(Hash) ? (on.key?("pull_request") ? (on["pull_request"] || {}) : nil) :
-       (Array(on).include?("pull_request") ? {} : nil)
-  next if pr.nil?
-  types = Array(pr["types"])
-  next if !types.empty? && (types - %w[closed]).empty?
-  check (%w[opened synchronize reopened ready_for_review] - types).empty?,
-        "#{wf}: pull requests start it when opened, pushed, reopened and marked ready (#{types.inspect})"
-  doc["jobs"].each do |id, job|
-    cond = job["if"].to_s.strip
-    next unless needs(job).empty? || cond.gsub(/\s/, "") =~ /always\(\)|cancelled\(\)|failure\(\)|success\(\)/
-    check cond == READY_PR || cond.start_with?("(#{READY_PR}) && "), "#{wf}: #{id} takes no runner for a draft"
-  end
-end
-
 guest_disks = YAML.load_file(File.join(github, "workflows", "guest-disks.yml"))
 disks = guest_disks.dig("jobs", "publish", "strategy", "matrix", "disk")
 check Array(disks).include?("debian-11-amd64"), "guest-disks.yml: the publisher builds debian-11-amd64"
@@ -176,7 +163,7 @@ jobs = ci["jobs"]
 end
 judged = jobs.keys.reject { |id| %w[ci-ok ci-ok-gate].include?(id) || needs(jobs[id]).include?("ci-ok") || needs(jobs[id]).include?("ci-ok-gate") }
 check (judged - needs(jobs["ci-ok"])).empty?, "ci-ok judges every job before it (#{(judged - needs(jobs['ci-ok'])).join(' ')})"
-check jobs["ci-ok"]["if"] == "(#{READY_PR}) && always()", "ci-ok runs whatever became of the jobs before it, but not for a draft"
+check jobs["ci-ok"]["if"] == "always()", "ci-ok runs whatever became of the jobs before it, and on a draft too"
 check File.read(File.join(github, "workflows", "ci.yml")) =~ /^  merge_group:$/, "ci.yml runs for the merge queue"
 RUBY
 }
