@@ -5,3 +5,5 @@
 # A worktree's scratch directory: TMPDIR points here, so test sandboxes
 # stay off a shared /tmp and out of every commit.
 /tmp/
+# Compiled Python files, which a run of a script can write beside it.
+__pycache__/
