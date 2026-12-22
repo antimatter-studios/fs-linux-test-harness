@@ -293,15 +293,30 @@ stop_watchdog() {
 DEFAULT_INT=(perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127')
 
 # Bounded, so a suite the watchdog fails to stop fails this and does not hang it.
-# Leaves SUITE_STATUS, and SUITE_TOOK in seconds.
+# Leaves SUITE_STATUS, and SUITE_TOOK in seconds, and SUITE_TIMES for
+# check_suite_within. MACHINE is the suite's machine directory.
+#
+# Each look writes a file, so a disk that stands still shows as a pause between two
+# looks, as a runner that stands still does. A step of the harness's that waits does
+# not: the looks go on through it.
 # shellcheck disable=SC2034  # SUITE_STATUS is read by the tests that source this
 wait_for_suite() {
-    local pid="$1" n=0 began=$SECONDS
+    local pid="$1" n=0 began=$SECONDS look=$SECONDS pause=0 paused_at=0
+    : > "$SANDBOX/suite-began"
     while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do
         /bin/sleep 0.1
         n=$((n + 1))
+        echo "$n" > "$SANDBOX/suite-look"
+        if [ $((SECONDS - look)) -gt "$pause" ]; then
+            pause=$((SECONDS - look))
+            paused_at=$((look - began))
+        fi
+        look=$SECONDS
     done
     SUITE_TOOK=$((SECONDS - began))
+    : > "$SANDBOX/suite-ended"
+    SUITE_TIMES="$(suite_steps)
+longest pause between two looks: ${pause}s, ${paused_at}s into the wait, of $n looks 0.1s apart"
     if kill -0 "$pid" 2>/dev/null; then
         kill -KILL -- "-$pid" 2>/dev/null
         { wait "$pid"; } 2>/dev/null
@@ -311,10 +326,44 @@ wait_for_suite() {
     { wait "$pid"; } 2>/dev/null
     SUITE_STATUS=$?
 }
+
+# The time of each step from the wait's start to the suite's end, from when the
+# harness last wrote what marks the step's end: the watchdog's record, the stub's
+# state, the reasons told to sessions (the session takes its own as its command has
+# ended), and the list of sessions. A step whose mark is older than the wait did not
+# happen, and its time is in the next one's.
+suite_steps() {
+    # shellcheck disable=SC2016  # the $ are Perl's
+    perl -MTime::HiRes=stat -e '
+        my $last = (stat shift)[9];
+        while (my ($step, $mark) = splice @ARGV, 0, 2) {
+            my $at = (stat $mark)[9];
+            if (!defined $at || $at < $last) { print "$step: not seen\n"; next }
+            printf "%s: %.1fs\n", $step, $at - $last;
+            $last = $at;
+        }' "$SANDBOX/suite-began" \
+        "until the watchdog decided" "$MACHINE/watchdog-ended" \
+        "ending the guest" "$FLTH_TEST_STUB/state" \
+        "stopping the suite's command" "$MACHINE/watchdog-told" \
+        "ending the session" "$MACHINE/sessions" \
+        "cleaning up its run" "$SANDBOX/suite-ended"
+}
+
 # check_suite_within <seconds> <what> <the suite's output>: the suite wait_for_suite
-# last waited for ended within its bound.
+# last waited for ended within its bound. One that did not says where the time went:
+# a total cannot tell a stalled runner from a stop that used up its waits (#444).
 check_suite_within() {
+    local before="$fails"
     check_eq "$([ "$SUITE_TOOK" -le "$1" ] && echo bounded)" bounded "$2"
+    [ "$fails" != "$before" ] || return 0
+    {
+        echo "where the ${SUITE_TOOK}s went:"
+        printf '%s\n' "$SUITE_TIMES"
+        echo "the watchdog's log:"
+        cat "$MACHINE/watchdog.log"
+        echo "the suite's output:"
+        cat "$3"
+    } 2>&1 | sed 's/^/      /'
 }
 
 finish() {

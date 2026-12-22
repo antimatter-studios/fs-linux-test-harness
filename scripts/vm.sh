@@ -489,9 +489,17 @@ refuse_unfinished_boot() {
 UP_OWN_GROUP='$SIG{INT} = $SIG{QUIT} = "DEFAULT"; setpgrp(0, 0) or die "vm: the boot has no process group of its own: $!\n"; exec { $ARGV[0] } @ARGV or die "vm: could not start the boot: $!\n"'
 # Escalation: KILL to what is left of the group after 50 ticks of 0.1 seconds. By
 # the pid only while the group has not been seen: once it has, the pid is its.
+# A member that is dead and not reaped still answers for its group, and stays while
+# its parent does not reap it, as a container's init may not (#444). So the process
+# table is read as well, every fifth tick; one that cannot be read ends nothing early.
 UP_KILLER='setpgrp(0, 0); my ($child, $seen) = (shift, 0);
+sub dead {
+    my @group = grep { /^\s*(\d+)\s/ && $1 == $child } `ps -A -o pgid=,stat=`;
+    return @group && !grep { !/^\s*\d+\s+Z/ } @group;
+}
 for (1 .. 50) {
     if (kill 0, -$child) { $seen = 1 } elsif ($seen || !kill 0, $child) { last }
+    last if $_ % 5 == 0 && dead();
     select undef, undef, undef, 0.1;
 }
 kill "KILL", -$child;
