@@ -1471,20 +1471,16 @@ what a VM job needs on either.
 No job caches a Vagrant box: every guest's disk comes from a pin, checked by
 its SHA-256 (`scripts/published-disk.py`), and the QEMU engine boots it.
 
-Every job installs chore through
-[`.github/actions/install-chore`](./.github/actions/install-chore/action.yml),
-which commits the SHA-256 of each platform's tarball for the pinned chore
-version and trusts those hashes, not the release's own `checksums.txt`
-(#212). A tarball that passes its pinned hash is kept in `actions/cache`,
-keyed by version, platform and hash, so a later run installs it with no
-download, and an outage of GitHub's release storage does not stop the job.
-A cached or downloaded tarball that does not match fails the job; it never
-falls through to another source. The entry saved by a run on `main` serves
-every pull request and queue run. To bump chore, download the new release's
-tarballs once, check `sha256sum` against its `checksums.txt`, replace the
-hashes in the action, and change `CHORE_VERSION` in `ci.yml`;
-`tests/install-chore.sh` fails while any platform of the pinned version has
-no hash.
+Every job installs chore through rust-fs-core's
+[`install-chore`](https://github.com/antimatter-studios/rust-fs-core/tree/main/.github/actions/install-chore)
+action, the family's one copy, at `@latest`. It installs the newest release,
+checked against that release's `checksums.txt`, and keeps the verified
+tarball in `actions/cache`. When the newest cannot be named or downloaded it
+checks the last kept copy against its SHA-256 and installs that, with a
+warning, so an outage of GitHub's release storage does not stop the job
+(#212). The entry saved by a run on `main` serves every pull request and
+queue run. `tests/chore-download.sh` refuses a workflow that fetches chore any
+other way.
 
 Every Linux job that boots or probes a VM installs virtiofsd through
 [`.github/actions/install-virtiofsd`](./.github/actions/install-virtiofsd/action.yml),

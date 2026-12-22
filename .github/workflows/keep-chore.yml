@@ -1,0 +1,17 @@
+name: keep-chore
+
+# Keeps a verified copy of chore on main, which every branch's install-chore
+# falls back on when GitHub's release storage is down (#212). GitHub drops a
+# cache entry nothing has used for seven days, and main has gone longer than
+# that without a run. The jobs are rust-fs-core's.
+on:
+  schedule:
+    - cron: '23 2 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@latest

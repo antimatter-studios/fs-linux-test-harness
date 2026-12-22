@@ -68,7 +68,6 @@ permissions:
   contents: read
 
 env:
-  CHORE_VERSION: "0.11.0"
   # A boot that finds the host's memory in use waits for it to come back. The
   # smoke jobs run on the same self-hosted pool as everything else, and a
   # runner that has just finished a build can be a few hundred MiB short for a
@@ -113,9 +112,7 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       - name: chore siblings
         run: chore siblings
       - name: Classify the change
@@ -189,9 +186,7 @@ jobs:
           sudo -n apt-get install -y --no-install-recommends ruby shellcheck perl coreutils jq procps lsof
       - name: The host uses its system Bash
         run: echo '/bin:/usr/bin:/usr/sbin:/sbin' >> "$GITHUB_PATH"
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       - name: Tool versions
         run: |
           bash --version | head -1
@@ -236,9 +231,7 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: The host uses its system Bash
         run: echo '/bin:/usr/bin:/usr/sbin:/sbin' >> "$GITHUB_PATH"
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       - name: Tool versions
         run: |
           bash --version | head -1
@@ -333,9 +326,7 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       # Upstream virtiofsd 1.14.0, pinned by SHA-256 and named in
       # FLTH_VIRTIOFSD: Ubuntu's 1.10.0 panics in setxattr on an extended
       # attribute name that is not UTF-8 (#274). Before ci-setup-linux.sh,
@@ -414,9 +405,7 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       - uses: ./.github/actions/install-virtiofsd
       - name: KVM and QEMU
         run: scripts/ci-setup-linux.sh
@@ -521,9 +510,7 @@ jobs:
         run: |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends ruby perl jq procps lsof curl gnupg lsb-release unzip openssh-client ca-certificates
-      - uses: ./.github/actions/install-chore
-        with:
-          version: ${{ env.CHORE_VERSION }}
+      - uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
       - uses: ./.github/actions/install-virtiofsd
       - name: QEMU, without KVM
         run: scripts/ci-setup-linux.sh
