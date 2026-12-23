@@ -60,7 +60,7 @@ runs:
     # An entry saved from main serves every ref; one saved from a pull request
     # or a merge queue group serves only that ref's reruns.
     - id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.pin.outputs.dir }}
         key: ${{ steps.pin.outputs.key }}
@@ -191,7 +191,7 @@ runs:
         "$HOME/.local/bin/chore" --version
     # Saved only once its tarball passed the pinned hash in the step above.
     - if: steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ steps.pin.outputs.dir }}
         key: ${{ steps.pin.outputs.key }}
