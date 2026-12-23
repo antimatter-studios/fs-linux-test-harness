@@ -60,7 +60,7 @@ runs:
     # A copy kept by an earlier run, so an outage of upstream's host does not stop
     # the job. It is checked against the pinned hash like a download.
     - id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ steps.pin.outputs.dir }}
         key: ${{ steps.pin.outputs.key }}
@@ -125,7 +125,7 @@ runs:
         echo "path=$bin_dir/virtiofsd" >> "$GITHUB_OUTPUT"
     # Saved only once its zip passed the pinned hash in the step above.
     - if: steps.restore.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ steps.pin.outputs.dir }}
         key: ${{ steps.pin.outputs.key }}

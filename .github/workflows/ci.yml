@@ -106,7 +106,7 @@ jobs:
     outputs:
       code: ${{ steps.c.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -183,7 +183,7 @@ jobs:
     runs-on: ${{ needs.unit-linux-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
@@ -231,7 +231,7 @@ jobs:
     runs-on: ${{ needs.unit-macos-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
@@ -335,7 +335,7 @@ jobs:
       # tests check the default.
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
@@ -369,7 +369,7 @@ jobs:
         run: bash tests/smoke-zfs/run.sh
       - name: Collect results
         if: always() && !matrix.zfs && !matrix.published_boot
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-x86_64-${{ matrix.suite || format('{0}-{1}', matrix.guest, matrix.part) }}-results
           path: tests/smoke-consumer/.vm-share/results
@@ -416,7 +416,7 @@ jobs:
       FLTH_GUEST_MEM: "1536"
       FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
@@ -516,7 +516,7 @@ jobs:
       FLTH_SHARED_CPUS: "2"
       FLTH_CONFIG: ${{ github.workspace }}/tests/smoke-consumer/${{ matrix.boot.config }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
@@ -652,7 +652,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             scripts/ci-ok.sh
@@ -708,7 +708,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every

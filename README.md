@@ -1558,7 +1558,7 @@ In a workflow, `actions/cache` carries the cache directory between runners:
 - id: rust-key
   run: echo "key=$(bash ../fs-linux-test-harness/scripts/tool-object.sh key ../fs-linux-test-harness/recipes/rust-1.95.0.sh)" >> "$GITHUB_OUTPUT"
 # Pin actions to exact commits: whoever can move a tag can run code beside the objects.
-- uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+- uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
   id: rust-object
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}
@@ -1581,7 +1581,7 @@ In a workflow, `actions/cache` carries the cache directory between runners:
     TOOL_OBJECT_CACHE: ${{ runner.temp }}/tool-objects
     TOOL_OBJECT_PUBLISH: '1'
   run: bash ../fs-linux-test-harness/scripts/tool-object.sh publish ../fs-linux-test-harness/recipes/rust-1.95.0.sh
-- uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+- uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
   if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust.outputs.source == 'built'
   with:
     path: ${{ runner.temp }}/tool-objects/${{ steps.rust-key.outputs.key }}

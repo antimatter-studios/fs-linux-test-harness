@@ -43,7 +43,7 @@ jobs:
       digest: ${{ steps.key.outputs.digest }}
       manifest_sha256: ${{ steps.build.outputs.manifest_sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -69,7 +69,7 @@ jobs:
         run: bash .github/zfs-vm-disk-trial.sh
       - name: Hand off the verified layers
         if: steps.key.outputs.exists == 'false'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zfs-vm-disk-verified
           path: ${{ runner.temp }}/zfs-disk/
@@ -78,7 +78,7 @@ jobs:
           retention-days: 1
       - name: Save measurements
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zfs-vm-disk-report
           path: |
@@ -113,7 +113,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
@@ -124,12 +124,12 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-utils jq curl python3 ruby
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.trial.outputs.digest == ''
         with:
           name: zfs-vm-disk-verified
           path: ${{ runner.temp }}/zfs-disk-verified
-      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         if: needs.trial.outputs.digest == ''
         with:
           version: 1.2.3
@@ -146,14 +146,14 @@ jobs:
           DISK_DIGEST: ${{ needs.trial.outputs.digest }}
         run: bash .github/zfs-vm-disk-publish.sh pin "$RUNNER_TEMP/zfs-disk-verified" "$DISK_DIGEST"
       - name: Save the profile pin for the release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zfs-disk-pin-${{ inputs.architecture }}
           path: ${{ runner.temp }}/zfs-disk-verified/zfs-disk-*.json
           if-no-files-found: error
       - name: Save publication measurements
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zfs-vm-disk-publication
           path: ${{ runner.temp }}/zfs-vm-disk-published.txt
