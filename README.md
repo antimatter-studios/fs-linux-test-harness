@@ -1163,7 +1163,9 @@ the overhead an allowance of 384 MiB. When TCG sizes its own cache, admission bu
 overhead is an allowance for QEMU itself, not a measured maximum. A boot needs
 the estimate plus **2048 MiB left for the host** in what the host has available: Linux's
 `MemAvailable`, or macOS's free, inactive and speculative pages at the page size
-`vm_stat` reports. A boot the host has no room for is refused, naming the numbers;
+`vm_stat` reports. A boot the host has no room for is refused, naming the numbers
+and which figure decided it, the machine's `MemAvailable` or the room under the
+cgroup limit;
 a measurement that could not be made refuses too.
 
 `FLTH_HOST_MEMORY_LIMIT_MIB` optionally rejects an estimate above a fixed
