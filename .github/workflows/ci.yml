@@ -113,6 +113,13 @@ jobs:
       # step, and the report at the end stops it.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
+      # Here as well as in `chore check`, so an action on a deprecated Node.js
+      # is refused before any other job takes a runner (#449).
+      - name: Ruby for our runner
+        if: runner.environment == 'self-hosted'
+        run: command -v ruby >/dev/null || { sudo -n apt-get update -qq && sudo -n apt-get install -y --no-install-recommends ruby; }
+      - name: Every action runs on Node.js 24
+        run: bash tests/actions-node24.sh
       - uses: ./.github/actions/install-chore
         with:
           version: ${{ env.CHORE_VERSION }}
