@@ -68,6 +68,47 @@ check_contains "$(vm status 2>&1)" "watchdog" "and vm.sh status shows it"
 vm down 2>/dev/null
 if wait_until 300 no_watchdog; then ok "a down ends it"; else bad "a down ends it"; fi
 
+# A line in the log is what this suite and others wait for before they ask for the
+# status, so by then the status must have it. After a boot there is no earlier line to
+# show instead. The first replacement of the last line is held until the status has been
+# read, so what this sees does not depend on how fast the host is.
+mkdir -p "$SANDBOX/held-mv"
+cat > "$SANDBOX/held-mv/mv" <<MV
+#!/usr/bin/env bash
+case "\${!#}" in
+    */watchdog.last)
+        : > "$SANDBOX/held-mv/held"
+        for ((n = 0; n < 600; n++)); do
+            [ ! -e "$SANDBOX/held-mv/release" ] || break
+            /bin/sleep 0.1
+        done
+        ;;
+esac
+exec /bin/mv "\$@"
+MV
+chmod +x "$SANDBOX/held-mv/mv"
+fresh
+PATH="$SANDBOX/held-mv:$PATH" vm up 2>/dev/null
+if wait_until 300 test -e "$SANDBOX/held-mv/held"; then
+    logged="$(cat "$MACHINE/watchdog.log")"
+    shown="$(vm status 2>&1)"
+    if [ -z "$logged" ]; then
+        ok "a line is not in the log before vm.sh status has it"
+    else
+        check_contains "$shown" "vm: watchdog: " "a line is not in the log before vm.sh status has it"
+    fi
+else
+    bad "a line is not in the log before vm.sh status has it (the watchdog wrote nothing)"
+fi
+: > "$SANDBOX/held-mv/release"
+if wait_until 300 test -s "$MACHINE/watchdog.log"; then
+    check_contains "$(vm status 2>&1)" "vm: watchdog: " "and once it is in the log, the status shows it"
+else
+    bad "and once it is in the log, the status shows it (nothing was logged)"
+fi
+vm down 2>/dev/null
+if wait_until 300 no_watchdog; then ok "and a down ends that watchdog"; else bad "and a down ends that watchdog"; fi
+
 fresh
 vm up 2>/dev/null
 stub_state stopped
@@ -239,8 +280,8 @@ ln "$MACHINE/watchdog.last" "$held"
 lines_before="$(wc -l < "$MACHINE/watchdog.log")"
 # shellcheck disable=SC2329  # wait_until calls it by name
 log_grew() { [ "$(wc -l < "$MACHINE/watchdog.log")" -gt "$lines_before" ]; }
-# The watchdog appends to its log and then replaces the last line, so the log
-# growing does not yet mean the replacement has happened: it is waited for too.
+# The watchdog's log and its last line are written one after the other, so the log
+# growing does not mean the last line was replaced since the link: it is waited for too.
 # shellcheck disable=SC2329
 replaced() { ! [ "$MACHINE/watchdog.last" -ef "$held" ]; }
 if ! wait_until 300 log_grew; then

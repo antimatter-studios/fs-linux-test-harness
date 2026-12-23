@@ -53,10 +53,11 @@ WAITS="$FLTH_MACHINE_DIR/watchdog.waits"
 say() {
     local line
     line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
-    printf '%s\n' "$line" >> "$LOG"
     # Replaced whole: `vm.sh status` reads it at any moment, and a file truncated
-    # before it is written reads as empty in between (#230).
+    # before it is written reads as empty in between (#230). Before the log: whoever
+    # has seen a line there finds it, or a later one, in the status.
     printf '%s\n' "$line" > "$LAST.new" && mv -f "$LAST.new" "$LAST"
+    printf '%s\n' "$line" >> "$LOG"
 }
 
 # Which suite a run belongs to, from the session markers.
