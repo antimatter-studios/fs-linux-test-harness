@@ -1,61 +1,70 @@
 #!/usr/bin/env bash
 #
-# chore-download.sh — the chore download retries a transient server error.
+# chore-download.sh — every job gets chore from rust-fs-core's install-chore.
 #
-# GitHub's release download answers an occasional HTTP 500, and a `curl` with
-# no retry turns that one answer into a red job before anything under test has
-# run. Every chore download, in the install-chore action and in any workflow
-# that fetches a chore release itself, must retry at least three times and on
-# any error. The checksum check that follows the download still guards what
-# was fetched, so retrying is safe.
+# Every way to a chore release ends at GitHub's release storage, and an outage
+# of it failed CI jobs before anything under test had run (#212). The family's
+# one installer, rust-fs-core's install-chore action, keeps the last tarball it
+# verified and installs that in an outage; its tests over there inject the
+# outage, a tampered copy and a transient error. What this repository has to
+# hold is that nothing here goes around it: no workflow or action downloads a
+# chore release itself, no copy of the installer comes back, every use names
+# the ref the release moves, and a job that runs `chore` has installed it.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# curl_commands <file> — every `curl` command in the file, one per line, with
-# comments dropped and `\` continuations joined, so a flag on the next line
-# still counts.
-curl_commands() {
-    awk '
-        { sub(/^[ \t]+/, "") }
-        /^#/ { next }
-        {
-            continued = sub(/\\$/, "")
-            joined = joined $0 " "
-            if (continued) next
-            if (joined ~ /(^|[ \t(|])curl[ \t]/) print joined
-            joined = ""
-        }
-    ' "$1"
+new_sandbox
+core=antimatter-studios/rust-fs-core/.github/actions/install-chore
+
+# problems <github-dir> — what goes around the action, one line each.
+problems() {
+    ruby -ryaml -e '
+        core = ARGV[1]
+        files = Dir.glob(ARGV[0] + "/{workflows,actions/*}/*.{yml,yaml}").sort
+        files.each do |f|
+            name = f.delete_prefix(ARGV[0] + "/")
+            puts "#{name} is a copy of the installer" if name.include?("install-chore/")
+            doc = YAML.load(File.read(f)) || {}
+            lists = (doc["jobs"] || {}).map { |id, job| [id, job["steps"] || []] }
+            lists << ["action", (doc["runs"] || {})["steps"] || []]
+            lists.each do |id, steps|
+                installed = false
+                steps.each do |step|
+                    uses, run = step["uses"].to_s, step["run"].to_s
+                    run = run.lines.reject { |l| l =~ /^\s*#/ }.join
+                    if uses.include?("install-chore")
+                        installed = true
+                        puts "#{name} #{id} uses #{uses}" unless uses == core + "@latest"
+                    end
+                    puts "#{name} #{id} downloads a chore release itself" if run =~ %r{chore/releases/|antimatter-studios/chore\b}
+                    puts "#{name} #{id} runs chore before installing it" if run =~ /^\s*chore\s/ && !installed
+                end
+            end
+        end
+    ' "$1" "$core"
 }
 
-# retries_a_transient_error <command> — at least three retries, on any error.
-retries_a_transient_error() {
-    local retries
-    retries="$(printf '%s\n' "$1" | sed -n 's/.*--retry \([0-9][0-9]*\).*/\1/p')"
-    [ "${retries:-0}" -ge 3 ] && case "$1" in *--retry-all-errors*) true ;; *) false ;; esac
+check_eq "$(problems "$REPO/.github")" "" "every job gets chore from $core@latest"
+uses="$(grep -c "uses: $core@latest" "$REPO/.github/workflows/ci.yml")"
+check_eq "$((uses >= 6))" 1 "ci.yml installs chore in $uses jobs"
+
+# The check refuses each way around the action, in a workflow of its own.
+# refused <case> <what it says> <steps...>
+refused() {
+    local dir="$SANDBOX/$1/workflows"
+    mkdir -p "$dir"
+    printf 'jobs:\n  j:\n    steps:\n%s\n' "$3" > "$dir/w.yml"
+    check_contains "$(problems "$SANDBOX/$1")" "$2" "$1 is refused"
 }
-
-downloads=0
-action="$REPO/.github/actions/install-chore/action.yml"
-for f in "$action" "$REPO"/.github/workflows/*.yml; do
-    [ -f "$f" ] || continue
-    while IFS= read -r command; do
-        if [ "$f" != "$action" ]; then
-            case "$command" in *chore/releases/download*) ;; *) continue ;; esac
-        fi
-        downloads=$((downloads + 1))
-        if retries_a_transient_error "$command"; then
-            ok "${f#"$REPO"/} retries: ${command%% -o *}"
-        else
-            bad "${f#"$REPO"/} fails the job on one transient HTTP 5xx; add --retry 5 --retry-all-errors --retry-delay 2: $command"
-        fi
-    done < <(curl_commands "$f")
-done
-
-if [ "$downloads" -gt 0 ]; then
-    ok "found $downloads chore downloads to check"
-else
-    bad "found no chore download to check; the guard is looking in the wrong place"
-fi
+refused raw-download "downloads a chore release itself" \
+    '      - run: curl -fsSL https://github.com/antimatter-studios/chore/releases/download/v1/x | tar xz'
+refused gh-download "downloads a chore release itself" \
+    '      - run: gh release download -R antimatter-studios/chore'
+refused pinned-ref "uses $core@v0.7.1" "      - uses: $core@v0.7.1"
+refused own-copy "uses ./.github/actions/install-chore" '      - uses: ./.github/actions/install-chore'
+refused not-installed "runs chore before installing it" '      - run: chore check'
+mkdir -p "$SANDBOX/vendored/actions/install-chore"
+printf 'runs: {using: composite, steps: []}\n' > "$SANDBOX/vendored/actions/install-chore/action.yml"
+check_contains "$(problems "$SANDBOX/vendored")" "is a copy of the installer" "vendored is refused"
 
 finish chore-download

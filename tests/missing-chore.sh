@@ -45,7 +45,7 @@ rc=$?
 last="$(printf '%s' "$out" | tail -n 1)"
 check_eq "$([ "$rc" -ne 0 ] && echo failed)" failed "tests/$t.sh fails without chore ($last)"
 check_eq "$(says 'chore is required')" yes "tests/$t.sh says chore is what it lacks"
-check_eq "$(says '.github/actions/install-chore')" yes "tests/$t.sh names what installs chore"
+check_eq "$(says "rust-fs-core's install-chore action")" yes "tests/$t.sh names what installs chore"
 check_eq "$(says 'command not found')" no "tests/$t.sh does not run on into a command it does not have"
 
 finish missing-chore
