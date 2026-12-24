@@ -68,6 +68,35 @@ stub_state absent
 out="$(cd "$C" && FLTH_SHARED_MEMORY=1664M "$VM" up 2>&1)"; rc=$?
 check_eq "$rc" 0 'a 1664 MiB guest boots in a 4096 MiB pod with 3890 MiB free'
 (cd "$C" && "$VM" down) > "$SANDBOX/down.log" 2>&1
+# The lower of the two figures decides, and the waiting line and the refusal both
+# name it (#447). The 30 s between two looks is not slept.
+mkdir -p "$SANDBOX/no-wait-bin"
+cat > "$SANDBOX/no-wait-bin/sleep" <<'STUB'
+#!/bin/sh
+[ "$1" = 30 ] || exec /bin/sleep "$@"
+STUB
+chmod +x "$SANDBOX/no-wait-bin/sleep"
+short_of_memory() {
+    stub_state absent
+    out="$(cd "$C" && PATH="$SANDBOX/no-wait-bin:$PATH" FLTH_HOST_MEMORY_WAIT_SECONDS=30 "$VM" up 2>&1)"; rc=$?
+    waiting="$(grep 'waiting for host memory' <<<"$out")"
+    refusal="$(grep 'not enough host memory' <<<"$out")"
+}
+printf 'MemAvailable: %s kB\n' $((500 * 1024)) > "$FLTH_TEST_MEMINFO"
+short_of_memory
+check_eq "$rc" 1 'a machine short of memory refuses a boot its cgroup has room for'
+for line in "$waiting" "$refusal"; do
+    check_contains "$line" "500 MiB available (the machine's MemAvailable)" 'a shortage of the machine is named as the machine'
+    check_lacks "$line" 'cgroup' 'a shortage of the machine does not blame the cgroup'
+done
+printf 'MemAvailable: 67108864 kB\n' > "$FLTH_TEST_MEMINFO"
+echo $((4000 * 1048576)) > "$FLTH_TEST_CGROUP/memory.current"
+short_of_memory
+check_eq "$rc" 1 'a cgroup short of memory refuses a boot its machine has room for'
+for line in "$waiting" "$refusal"; do
+    check_contains "$line" '96 MiB available (the room under the cgroup limit)' 'a shortage under the cgroup limit is named as the cgroup'
+    check_lacks "$line" 'MemAvailable' 'a shortage under the cgroup limit does not blame the machine'
+done
 unset FLTH_TEST_CGROUP
 out="$(FLTH_TEST_MEMINFO="$SANDBOX/missing" "$VM" up 2>&1)"; rc=$?
 check_eq "$rc" 1 'an unreadable explicit fixture refuses rather than using real RAM'
