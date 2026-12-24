@@ -51,7 +51,7 @@ healthy='mem 8000000 16000000
 disk 40000000 64000000'
 report() { printf '%s\n' "$healthy" "$@" > "$STUB/report"; }
 fresh() {
-    rm -f "$STUB/report" "$STUB/report_cmd" "$STUB"/daemon-dead.* "$STUB"/daemon-pid.* "$SANDBOX"/*.started "$SANDBOX"/*.out
+    rm -f "$STUB/report" "$STUB/report_cmd" "$STUB/on_force_down" "$STUB"/daemon-dead.* "$STUB"/daemon-pid.* "$SANDBOX"/*.started "$SANDBOX"/*.out
     report
     stub_reset_calls
 }
@@ -72,24 +72,6 @@ start_suite() {
     wait_until 600 test -e "$SANDBOX/$name.started" || bad "$name never started"
     SUITE_RUN="$(cut -f4 "$MACHINE/sessions/$SUITE_PID" 2>/dev/null)"
 }
-# Bounded, so a suite the watchdog fails to stop fails this and does not hang it.
-# Leaves SUITE_STATUS, and SUITE_TOOK in seconds.
-wait_for_suite() {
-    local pid="$1" n=0 began=$SECONDS
-    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do
-        /bin/sleep 0.1
-        n=$((n + 1))
-    done
-    SUITE_TOOK=$((SECONDS - began))
-    if kill -0 "$pid" 2>/dev/null; then
-        kill -KILL -- "-$pid" 2>/dev/null
-        { wait "$pid"; } 2>/dev/null
-        SUITE_STATUS=stuck
-        return 0
-    fi
-    { wait "$pid"; } 2>/dev/null
-    SUITE_STATUS=$?
-}
 # The calls before the guest was forced down, for what happened to the device first.
 calls_before_down() { sed '/^down --force$/,$d' "$STUB/calls"; }
 
@@ -106,7 +88,7 @@ echo 9191 > "$STUB/daemon-pid.$SUITE_RUN"
 : > "$STUB/daemon-dead.$SUITE_RUN"
 wait_for_suite "$gone"
 check_eq "$SUITE_STATUS" "$ENDED" "a call waiting on a run whose virtiofsd died fails with the watchdog's status"
-check_eq "$([ "$SUITE_TOOK" -le 10 ] && echo bounded)" bounded "within the bound (${SUITE_TOOK}s)"
+check_suite_within 10 "within the bound (${SUITE_TOOK}s)" "$SANDBOX/gone.out"
 out="$(cat "$SANDBOX/gone.out")"
 check_contains "$out" "the watchdog ended this guest" "saying the watchdog ended it"
 check_contains "$out" "virtiofsd (pid 9191)" "naming the run's virtiofsd"
@@ -129,7 +111,7 @@ hung=$SUITE_PID
 report "f 5454 888 5:100:9 $SUITE_RUN touch"
 wait_for_suite "$hung"
 check_eq "$SUITE_STATUS" "$ENDED" "a call its run's virtiofsd stopped answering fails with the watchdog's status"
-check_eq "$([ "$SUITE_TOOK" -le 15 ] && echo bounded)" bounded "within the bound (${SUITE_TOOK}s for a 4s limit)"
+check_suite_within 15 "within the bound (${SUITE_TOOK}s for a 4s limit)" "$SANDBOX/hung.out"
 out="$(cat "$SANDBOX/hung.out")"
 check_contains "$out" "virtiofsd" "naming the run's virtiofsd"
 check_contains "$out" "$C" "and the run's tree"
@@ -219,6 +201,57 @@ check_contains "$out" "virtiofsd" "naming the run's virtiofsd"
 check_contains "$out" "$C" "and the run's tree"
 check_contains "$(stub_calls)" "detach $SUITE_RUN" "its device is removed"
 check_eq "$(state)" running "and the guest stays up for the next run"
+vm down 2>/dev/null
+
+# --- a wait past its bound says where the time went (#444) ----------------------------
+
+# Two forced cases, held to a bound they must miss. The first spends its time on ending
+# the guest, a step of the harness's. In the second the test itself stands still, as on
+# a stalled runner, and every step was prompt. The output has to tell them apart.
+seconds_of() { sed -n "s/^ *$2: \([0-9][0-9]*\)[.0-9]*s.*/\1/p" <<< "$1" | head -n 1; }
+
+fresh
+vm up 2>/dev/null
+echo '/bin/sleep 4' > "$STUB/on_force_down"
+start_suite slow
+report "f 4343 777 5:100:9 $SUITE_RUN setfattr"
+: > "$STUB/daemon-dead.$SUITE_RUN"
+wait_for_suite "$SUITE_PID"
+out="$(check_suite_within 2 "a slow end" "$SANDBOX/slow.out")"
+check_contains "$out" "FAIL  a slow end (expected 'bounded'" "a suite that took longer than its bound fails"
+took="$(seconds_of "$out" "ending the guest")"
+check_eq "$([ "${took:-0}" -ge 4 ] && echo named)" named "naming the step that took the time (${took:-not named}s of ending the guest)"
+for step in "until the watchdog decided" "stopping the suite's command" "ending the session" "cleaning up its run" \
+    "longest pause between two looks"; do
+    check_eq "$([ -n "$(seconds_of "$out" "$step")" ] && echo timed)" timed "and the time of: $step"
+done
+check_contains "$out" "ending the guest: the virtiofsd serving" "with the watchdog's log"
+check_contains "$out" "This is not a failure of the suite" "and the suite's output"
+check_eq "$(check_suite_within 1000 "a prompt end" "$SANDBOX/slow.out")" "ok    a prompt end" "a suite within its bound prints its one line"
+vm down 2>/dev/null
+
+fresh
+vm up 2>/dev/null
+(
+    start_suite stalled
+    echo "$SUITE_RUN" > "$SANDBOX/stalled.run"
+    wait_for_suite "$SUITE_PID"
+    check_suite_within 2 "a stalled wait" "$SANDBOX/stalled.out"
+) > "$SANDBOX/stalled.check" 2>&1 &
+waiting=$!
+wait_until 600 test -s "$SANDBOX/stalled.run" || bad "the stalled suite never started"
+run="$(cat "$SANDBOX/stalled.run")"
+/bin/sleep 1
+kill -STOP "$waiting"
+report "f 4343 777 5:100:9 $run setfattr"
+: > "$STUB/daemon-dead.$run"
+/bin/sleep 5
+kill -CONT "$waiting"
+wait "$waiting"
+out="$(cat "$SANDBOX/stalled.check")"
+check_contains "$out" "FAIL  a stalled wait (expected 'bounded'" "a stalled wait longer than its bound fails"
+took="$(seconds_of "$out" "longest pause between two looks")"
+check_eq "$([ "${took:-0}" -ge 4 ] && echo stalled)" stalled "saying the test itself stood still (${took:-not named}s)"
 vm down 2>/dev/null
 
 finish tree-watchdog
