@@ -332,11 +332,16 @@ CI (`.github/workflows/ci.yml`):
 | `smoke (real VM, x86_64 KVM)` | `chore smoke` on a runner with KVM; two jobs per guest, the halves `FLTH_SMOKE_PART=core` and `=guests` of `tests/smoke.sh`; the steps that always boot Debian 12 run for that guest only |
 | `ci-ok` | the single required check: every job above ran and succeeded |
 
-Every job in every workflow takes its runner from a gate job, `<job>-gate`,
+A draft runs the pipeline only while it carries the label `run-pipeline:true`;
+without it `ci-ok` fails. The job `run-pipeline` decides, on `ubuntu-latest`
+and with no gate, and every other job follows its answer
+(`tests/run-pipeline-gate.sh`).
+
+Every other job in every workflow takes its runner from a gate job, `<job>-gate`,
 just before it: `runs-on: antimatter-vps-gate`, one step `runner-gate pick
 <class>`, and the job runs on `${{ needs.<job>-gate.outputs.runner }}`. The
-gate has the job's `needs` and `if`; a job with `if: always()` (`ci-ok`) adds
-`|| 'ubuntu-latest'`. A matrix job has one gate for every leg, so legs of
+gate has the job's `needs` and `if`; `ci-ok`, with `if: always()`, adds
+`|| 'ubuntu-latest'`, and its gate does not run for a draft that was held back. A matrix job has one gate for every leg, so legs of
 different classes are separate jobs (`unit-linux`, `unit-macos`). A job that
 boots a VM asks for `linux-x64-kvm`. A job that only calls a reusable workflow
 (`branch-reap`) has no gate. Our runners lack tools GitHub's have: a Linux job

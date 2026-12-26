@@ -12,10 +12,11 @@ require_tool jq 'apt-get install jq / brew install jq' || { finish ci-ok; exit 1
 new_sandbox
 sb="$SANDBOX"
 
-# verdict <needs-json> <code> [jobs-file] — prints the output, then "status=N".
+# verdict <needs-json> <code> [jobs-file] [run] — prints the output, then
+# "status=N". run is run-pipeline's answer, true unless given.
 verdict() {
     local out st
-    out="$(NEEDS="$1" CODE="$2" CI_OK_JOBS_FILE="${3:-}" GITHUB_TOKEN='' bash "$REPO/scripts/ci-ok.sh" 2>&1)"
+    out="$(NEEDS="$1" CODE="$2" CI_OK_JOBS_FILE="${3:-}" RUN="${4-true}" GITHUB_TOKEN='' bash "$REPO/scripts/ci-ok.sh" 2>&1)"
     st=$?
     printf '%s\nstatus=%s\n' "$out" "$st"
 }
@@ -30,6 +31,17 @@ check_contains "$(verdict "$docs" false)" "status=0" "a skip passes for a change
 out="$(verdict "$docs" true)"
 check_contains "$out" "status=1" "a skip fails for a change to code"
 check_contains "$out" "not green: smoke-x86_64" "the skipped job is named"
+
+# A draft without the label run-pipeline:true is held back (#438): every job
+# skips, no job says whether code changed, and ci-ok fails, because GitHub
+# counts a skipped required check as passing.
+held='{"run-pipeline":{"result":"success"},"changes":{"result":"skipped"},"unit-linux":{"result":"skipped"}}'
+out="$(verdict "$held" '' '' false)"
+check_contains "$out" "status=1" "a draft that was held back fails ci-ok"
+check_contains "$out" "run-pipeline:true" "and it names the label that runs the pipeline"
+check_contains "$(verdict "$held" false '' false)" "status=1" "a held-back draft fails even when its change is documentation alone"
+check_contains "$(verdict "$green" true '' false)" "status=1" "a run that was held back fails whatever its jobs say"
+check_contains "$(verdict "$green" true '' '')" "status=1" "no answer from run-pipeline fails, and is never read as a run"
 
 # The shape of job 148612098558 (run 48390212945): unit-macos queued on
 # macos-15 and cancelled 45 minutes later, with no runner and no step.

@@ -30,7 +30,7 @@ name: macos-host
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
     paths:
       - vagrant/**
       - scripts/host-tools.sh
@@ -44,16 +44,42 @@ permissions:
 # A pull request titled "red:" holds only its failing test, and its run is the
 # red evidence: each push to it is a group of its own commit and is never
 # cancelled, so the push that adds the fix cannot cancel it (agent-core v8).
-# A draft's run is a group of its own too (#411): a draft run's every job
-# skips, and it must not cancel the promoted run of the head it was pushed on.
+# A draft's run is a group of its own too (#411): a draft run may
+# be held back, and it must not cancel the promoted run of the head it was
+# pushed on.
 # tests/ci-concurrency.sh holds this.
 concurrency:
   group: macos-host-${{ github.event.pull_request.number || github.sha }}${{ github.event.pull_request.draft && '-draft' || '' }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 jobs:
+  # The run-pipeline gate (#438), as in ci.yml: a draft without the label
+  # `run-pipeline:true` does no work here.
+  run-pipeline:
+    # GitHub's runner: the gate runner refuses any job not named `gate` or
+    # `<job>-gate`, and a draft that is held back takes none of ours.
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
+        run: |
+          # Default: run. Only a draft without the label is held back.
+          run=true
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && [ "$LABELLED" != true ]; then
+            run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "run-pipeline=$run (event=$EVENT draft=$DRAFT label=$LABELLED)" >> "$GITHUB_STEP_SUMMARY"
+
   host-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: run-pipeline
+    if: needs.run-pipeline.outputs.run == 'true'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -63,9 +89,9 @@ jobs:
         run: runner-gate pick macos-arm64
 
   host:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: needs.run-pipeline.outputs.run == 'true'
     name: macOS arm64 host (no boot, no HVF on hosted runners)
-    needs: host-gate
+    needs: [run-pipeline, host-gate]
     runs-on: ${{ needs.host-gate.outputs.runner }}
     timeout-minutes: 30
     steps:
