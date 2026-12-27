@@ -120,7 +120,7 @@ check_lacks "$(cat "$PROBE")" "/cmdline" "or its command line"
 export FLTH_HARNESS="$REPO" FLTH_MACHINE_DIR="$SANDBOX/machine" FLTH_GUEST_RUNS="$RUNS"
 mkdir -p "$FLTH_MACHINE_DIR"
 echo 'Host default' > "$FLTH_MACHINE_DIR/ssh-config"
-. "$REPO/scripts/lib/engine-common.sh"
+. "$REPO/scripts/lib/engine-qemu.sh"
 cat > "$BIN/ssh" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" > "$SSH_ARGS"

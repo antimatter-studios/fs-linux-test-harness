@@ -76,7 +76,7 @@ check_eq "$(calls_of destroy)" 1 "through the engine's destroy"
 check_eq "$(vm state 2>/dev/null)" absent "and state then says absent"
 
 # --- disk ----------------------------------------------------------------------
-out="$(vm disk 2>&1)"; check_eq "$?" 1 "disk on an engine with no published disk says so and fails"
-check_contains "$out" "FLTH_ENGINE=qemu" "naming the engine that has one"
+out="$(vm disk 2>&1)"; check_eq "$?" 1 "disk on a machine with no pinned published disk says so and fails"
+check_contains "$out" "no published disk is pinned" "naming what is missing"
 
 finish vm-tasks

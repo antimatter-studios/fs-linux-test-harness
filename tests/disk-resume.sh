@@ -9,7 +9,7 @@ require_tool curl "apt-get install curl / brew install curl" || finish disk-resu
 
 export REGISTRY="$SANDBOX/registry"
 harness="$SANDBOX/harness"
-mkdir -p "$REGISTRY" "$harness/guest-disks" "$harness/guest-disks/boxes" "$SANDBOX/bin"
+mkdir -p "$REGISTRY" "$harness/guest-disks" "$harness/guest-disks/boxes" "$harness/guest" "$SANDBOX/bin"
 
 # Six whole chunks and a short one, all different.
 python3 -I - "$REGISTRY" "$harness" <<'PY'

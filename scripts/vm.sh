@@ -1013,7 +1013,6 @@ host_memory_check() {
     accelerator="$(engine_qemu_accel_name)" || return
     # Direct QEMU builds -accel with qemu-tcg-accel.sh. Use that helper's
     # cache rule here too, before checking host headroom or recording a budget.
-    cache_limit=""
     [ -z "$HOST_MEMORY_RESERVE_MIB" ] || [[ "$HOST_MEMORY_RESERVE_MIB" =~ ^[0-9]{1,6}$ ]] || {
         echo "vm: FLTH_HOST_MEMORY_RESERVE_MIB must be a whole number of MiB, got $HOST_MEMORY_RESERVE_MIB" >&2
         return 1
@@ -1027,7 +1026,11 @@ host_memory_check() {
         return 1
     }
     [ "${GITHUB_ACTIONS:-}" != true ] || others="$(job_guests_mib)"
-    flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" ${cache_limit:+"$cache_limit"} || return
+    if { [ -n "$cache_limit" ] && [ "$cache_limit" != 0 ]; } || [ -n "${FLTH_VM_MEM+x}" ]; then
+        flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" "$cache_limit" || return
+    else
+        flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" || return
+    fi
     mkdir -p "$FLTH_MACHINE_DIR" && printf '%s\n' "$FLTH_QEMU_TOTAL_MIB" > "$FLTH_MACHINE_DIR/qemu-memory-mib" || return
     while :; do
         read -r available source < <(host_memory_mib || true) || true

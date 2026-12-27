@@ -76,6 +76,11 @@ engine_identity() { printf '%s\n' "$FLTH_MACHINE_DIR/stub"; }
 
 engine_console_log() { printf '%s\n' "$STUB/console.log"; }
 
+# vm.sh's host memory preflight and `vm disk` call these two QEMU engine
+# helpers directly; the stub answers them for a machine with no pinned disk.
+engine_qemu_accel_name() { printf '%s\n' "${FLTH_QEMU_ACCEL:-${FLTH_ACCELERATOR:-native}}"; }
+engine_qemu_guest_base() { return 0; }
+
 # The real engine's answers are held by tests/box-catalog.sh, which talks to a
 # stand-in engine. A stubbed boot never fails for want of a box.
 engine_box_failure() { return 1; }

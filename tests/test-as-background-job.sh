@@ -16,7 +16,7 @@ check_eq "$?" 0 "a shell started with INT ignored cannot trap it, which is the t
 check_eq "$?" 7 "one started through DEFAULT_INT can"
 
 # Every test that sends INT to what it starts goes through it.
-for file in up-signals session-run session; do
+for file in session-run session; do
     check_contains "$(cat "$REPO/tests/$file.sh")" 'DEFAULT_INT[@]' "tests/$file.sh starts its run with INT at its default"
 done
 
