@@ -96,7 +96,7 @@ jobs:
     runs-on: ${{ needs.debian-13-boot-gate.outputs.runner }}
     timeout-minutes: 40
     env:
-      # THE ENGINE, WITHOUT VAGRANT: the guest boots from its pinned base disk.
+      # THE ENGINE: the guest boots from its pinned base disk.
       FLTH_ENGINE: qemu
     steps:
       - uses: actions/checkout@v4
@@ -128,7 +128,7 @@ jobs:
         run: |
           set +e
           # THE BOX IMAGE COMES FROM THE BOX (scripts/guest-layer.sh): its
-          # catalogue pins the URL and SHA-256, and no Vagrant cache is read.
+          # catalogue pins the URL and SHA-256, and no box cache is read.
           export FLTH_LAYER_DIR="$RUNNER_TEMP/probe-layers"
           pin="$(bash scripts/guest-layer.sh box-pin debian-13)" || exit 1
           img="$(bash scripts/guest-layer.sh box-image ${pin% *} ${pin#* })" || exit 1

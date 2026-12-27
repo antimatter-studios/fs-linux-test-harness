@@ -12,7 +12,7 @@
 #
 # A guest's disk comes from the pin its engine reads (guest-disks/<guest>-
 # <arch>.json, or run-profiles/<profile>-disk.json), so nothing here downloads
-# or caches a Vagrant box.
+# or caches a box.
 #
 # virtiofsd comes first, from the harness's install-virtiofsd action (upstream's
 # release build; the distribution's is too old, #274):
@@ -155,14 +155,13 @@ fi
 endgroup
 
 group "Engine"
-# Nothing here installs Vagrant (#397): a guest boots from its pin, on the QEMU
-# engine. The engine elsewhere still defaults to Vagrant, so an unset engine is
-# made the QEMU engine here, for host-tools.sh and, through $GITHUB_ENV, every
-# later step of the job (#416). Any other engine cannot boot on this runner.
+# The QEMU engine is the only engine (#355) and boots from a pin. An unset
+# engine is made qemu here, for host-tools.sh and, through $GITHUB_ENV, every
+# later step of the job (#416). Any other value is refused.
 case "${FLTH_ENGINE:-qemu}" in
     qemu) ;;
     *)
-        echo "ci-setup-linux: FLTH_ENGINE=$FLTH_ENGINE cannot boot here: this setup installs no Vagrant (#397). Unset it, or set FLTH_ENGINE=qemu." >&2
+        echo "ci-setup-linux: FLTH_ENGINE=$FLTH_ENGINE cannot boot here: qemu is the only engine (#355). Unset it, or set FLTH_ENGINE=qemu." >&2
         exit 1
         ;;
 esac

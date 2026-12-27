@@ -20,7 +20,7 @@ check() {
 }
 # shellcheck disable=SC2329  # called through check
 in_guest() { bash "$VM" run "$1"; }
-# What the machine is made over: Vagrant's linked box image, or the layer the
+# What the machine is made over: the box image, or the layer the
 # QEMU engine records its machine was made over.
 disk_backing() {
     local disk record
@@ -53,7 +53,7 @@ layer="$(find "$FLTH_LAYER_DIR" -name layer.qcow2)"
 echo "layer: $(du -h "$layer" | cut -f1)"
 
 bash "$VM" up || { echo "FAIL  a guest boots from the layer"; exit 1; }
-if [ "${FLTH_ENGINE:-vagrant}" = qemu ]; then
+if true; then
     check "the machine is made over the layer" test "$(disk_backing)" = "$(basename "$(dirname "$layer")")"
 else
     check "the machine's disk is over the layer" test "$(disk_backing)" = "$layer"

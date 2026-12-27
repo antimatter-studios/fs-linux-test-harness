@@ -4,7 +4,7 @@
 # frees. Runs as root in the guest on every disposable boot.
 #
 # A disposable boot writes to an overlay on the host's disk, and QEMU can give a
-# block back to the host only when the guest says it is free. The Vagrantfile's
+# block back to the host only when the guest says it is free. The engine's
 # discard=unmap has QEMU act on that; this has the guest say it. Some boxes mount
 # their root this way already and some do not: the macOS box's says `rw,noatime`.
 #

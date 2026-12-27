@@ -52,6 +52,13 @@ def digest(value):
     return value
 
 
+def source_root(root):
+    """The tree carrying guest/ and guest-disks/boxes, even from a scratch harness."""
+    if (root / "guest").is_dir() and (root / "guest-disks" / "boxes").is_dir():
+        return root
+    return Path(__file__).resolve().parent.parent
+
+
 def selected(pin_path, guest, arch, fingerprint, size):
     pin = json.loads(pin_path.read_bytes())
     # The published disk's partition layout sets the minimum device size.
@@ -59,14 +66,14 @@ def selected(pin_path, guest, arch, fingerprint, size):
             or guest != pin["guest"] or arch != pin["architecture"]
             or fingerprint != pin["profile_fingerprint"]):
         return None
-    vagrant = pin_path.parent.parent / "vagrant"
+    root = source_root(pin_path.parent.parent)
     version = pin["box_version"]
     # Match the checked-in release and checksum for this guest architecture.
     box_arch = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
-    if box_checksum(vagrant, guest, version, box_arch) != pin["box_sha256"]:
+    if box_checksum(root / "guest-disks" / "boxes", guest, version, box_arch) != pin["box_sha256"]:
         return None
     for script, key in (("disk-tmp.sh", "disk_tmp_sha256"), ("apt-ready.sh", "apt_ready_sha256")):
-        if sha256((vagrant / "guest" / script).read_bytes()) != pin[key]:
+        if sha256((root / "guest" / script).read_bytes()) != pin[key]:
             return None
     return pin
 
@@ -74,17 +81,15 @@ def selected(pin_path, guest, arch, fingerprint, size):
 # A guest's base disk: the box's own disk, published unchanged. The harness
 # provisions it on every boot (lib/engine-qemu.sh), so no guest script is in it.
 GUEST_SOURCES = {
-    # name: (box name, Vagrantfile marker or None for the catalog check)
+    # name: (box name, public source URL)
     "rpi": ("christhomas/vagrant-rpi-bookworm-arm64",
             "https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box"),
 }
 
 
-def box_checksum(vagrant, guest, version, box_arch):
+def box_checksum(boxes, guest, version, box_arch):
     name = f"cloud-image/{guest}"
-    if f'"{guest}" => ["{name}", "{version}"]' not in (vagrant / "Vagrantfile").read_text():
-        return None
-    catalog = json.loads((vagrant / f"boxes/{guest}.json").read_bytes())
+    catalog = json.loads((boxes / f"{guest}.json").read_bytes())
     boxes = [provider["checksum"] for entry in catalog["versions"]
              if entry["version"] == version
              for provider in entry["providers"]
@@ -96,25 +101,24 @@ def box_checksum(vagrant, guest, version, box_arch):
 
 
 def selected_guest(pin_path, guest, arch, size):
-    """A guest's base disk when its pin still names the box the Vagrantfile boots."""
+    """A guest's base disk when its pin still names a checked-in box source."""
     pin = json.loads(pin_path.read_bytes())
     if (pin["manifest_digest"] == "UNPUBLISHED" or int(size[:-1]) < pin["virtual_size_gib"]
             or guest != pin["guest"] or arch != pin["architecture"]):
         return None
-    vagrant = pin_path.parent.parent / "vagrant"
+    boxes = source_root(pin_path.parent.parent) / "guest-disks" / "boxes"
     box_arch = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
     if pin["guest"] == "rpi":
         box, url = GUEST_SOURCES["rpi"]
-        text = (vagrant / "Vagrantfile").read_text()
-        if (box_arch != "arm64" or pin["box_name"] != box or pin["box_url"] != url
-                or f'"{box}"' not in text or f'"{url}"' not in text):
+        if box_arch != "arm64" or pin["box_name"] != box or pin["box_url"] != url:
             return None
         # The release's own recorded digest, checked in beside the pin.
-        source = json.loads((vagrant / "boxes/rpi.json").read_bytes())
-        if source.get("url") != url or source.get("sha256") != pin["box_sha256"]:
+        source = json.loads((boxes / "rpi.json").read_bytes())
+        if (source.get("name") != box or source.get("url") != url
+                or source.get("sha256") != pin["box_sha256"]):
             return None
         return pin
-    if box_checksum(vagrant, guest, pin["box_version"], box_arch) != pin["box_sha256"]:
+    if box_checksum(boxes, guest, pin["box_version"], box_arch) != pin["box_sha256"]:
         return None
     return pin
 

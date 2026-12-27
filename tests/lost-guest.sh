@@ -2,7 +2,7 @@
 #
 # lost-guest.sh -- a lost connection says what stopped the guest (#105).
 #
-# ssh's own failures are status 255, Vagrant's ssh settings carry `LogLevel
+# ssh's own failures are status 255, the ssh settings carry `LogLevel
 # FATAL` so ssh prints nothing about them, and the teardown that follows frees
 # what could have told why. A consumer on a runner whose disk filled saw a bare
 # exit 255, two minutes after QEMU had paused the guest.

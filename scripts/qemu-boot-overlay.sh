@@ -3,7 +3,7 @@
 # qemu-boot-overlay.sh <qemu-system-ARCH> <QEMU arguments...>
 #
 # A DISPOSABLE BOOT'S WRITES OUT OF THE HOST PAGE CACHE (FLTH_DIRECT_OVERLAY=1).
-# The Vagrantfile names this as the provider's QEMU binary. It runs QEMU with
+# A disposable boot runs QEMU through this wrapper. It runs QEMU with
 # the arguments it was given, except that each disk opened `snapshot=on` is
 # given an overlay of its own instead: a qcow2 file backed by that disk, made
 # beside it, attached with cache=none (O_DIRECT) and gone as soon as QEMU has
@@ -25,7 +25,7 @@
 #
 # The overlay is made beside the disk, in the machine's own directory: the
 # harness finds this machine's QEMU by that directory in its command line
-# (engine_vagrant_kill_qemu, scripts/qemu-artifacts.rb).
+# (engine_kill_qemu, scripts/qemu-artifacts.rb).
 #
 # cache=none needs a filesystem that takes O_DIRECT. tmpfs does not, and QEMU
 # then refuses to start, naming the file; leave FLTH_DIRECT_OVERLAY unset there.
@@ -39,7 +39,7 @@ qemu="$1"
 shift
 
 # What a disposable disk looks like on the provider's command line
-# (vagrant-qemu driver.rb): <prefix>,format=qcow2,file=<disk>,snapshot=on,discard=unmap
+# by the old engine: <prefix>,format=qcow2,file=<disk>,snapshot=on,discard=unmap
 suffix=",snapshot=on,discard=unmap"
 marker=",format=qcow2,file="
 

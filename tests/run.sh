@@ -36,12 +36,11 @@ else
     fi
 fi
 
-step "ruby -c vagrant/Vagrantfile"
+step "ruby -c"
 if ! command -v ruby >/dev/null 2>&1; then
     echo "FAIL  ruby is required"
     failed=1
 else
-    ruby -c vagrant/Vagrantfile || failed=1
     ruby -c scripts/run-profile.rb || failed=1
 fi
 

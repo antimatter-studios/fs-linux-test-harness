@@ -659,7 +659,8 @@ class ProfilePinTest(unittest.TestCase):
         selected = run_path(str(HERE.parent / "scripts/published-disk.py"))["selected"]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "vagrant").symlink_to(HERE.parent / "vagrant")
+            (root / "guest-disks").symlink_to(HERE.parent / "guest-disks")
+            (root / "guest").symlink_to(HERE.parent / "guest")
             pins = root / "run-profiles"
             digest = "sha256:" + "f" * 64
             for architecture, guest_arch in (("amd64", "x86_64"), ("arm64", "aarch64")):

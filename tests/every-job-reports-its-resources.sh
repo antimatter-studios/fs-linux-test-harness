@@ -19,7 +19,7 @@ cd "$REPO"
 
 ruby - <<'RB'
 # ruby, not python3: this repository already requires ruby (`ruby -c
-# vagrant/Vagrantfile` in tests/run.sh), and the macOS runner's python3 has
+# scripts/run-profile.rb` in tests/run.sh), and the macOS runner's python3 has
 # no yaml module -- `unit (VM-free, macOS arm64)` failed on exactly that in
 # run 48444866098.
 require 'yaml'

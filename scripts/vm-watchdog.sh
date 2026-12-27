@@ -7,7 +7,7 @@
 # it covers neither a guest that is busy and stuck nor one that has stopped answering.
 # SIGKILL cannot clear a process in uninterruptible sleep, and only a reboot can.
 #
-# Every FLTH_WATCHDOG_INTERVAL seconds it asks the guest for vagrant/guest/watchdog-probe.sh.
+# Every FLTH_WATCHDOG_INTERVAL seconds it asks the guest for guest/watchdog-probe.sh.
 # It writes what it sees to watchdog.log in the machine directory, and the last of it
 # to watchdog.last, which `vm.sh status` shows.
 #

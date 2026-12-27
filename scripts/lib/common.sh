@@ -18,9 +18,9 @@ FLTH_HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 . "$FLTH_HARNESS/scripts/lib/qemu-memory.sh"
 
 # Machines, their disks and the firmware links are CACHE: regenerable,
-# large, and nothing a repository should carry. Sockets and Vagrant's
-# temporary directory are STATE: small, and on a path short enough for a
-# socket, outside every repository.
+# large, and nothing a repository should carry. Sockets and temporary state
+# are STATE: small, and on a path short enough for a socket, outside every
+# repository.
 FLTH_CACHE_DIR="${FLTH_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/fs-linux-test-harness}"
 FLTH_STATE_DIR="${FLTH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fs-linux-test-harness}"
 
@@ -171,7 +171,7 @@ flth_guest_arch() {
 # THE GUEST'S BOX: rpi for the Mac's own box, which only an Apple Silicon host
 # boots and only under HVF, and debian for the Debian cloud box every other guest
 # boots, TCG on a Mac included. What differs between them is the box's, not the
-# host's: the vagrant user's id, how a slot is powered off.
+# host's: the guest user's id, how a slot is powered off.
 flth_guest_box() {
     if [ "$(uname -s)" = Darwin ] && [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
         printf 'rpi\n'

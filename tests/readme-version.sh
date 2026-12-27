@@ -27,7 +27,7 @@ problems() {
         || echo "the README has no release badge naming $latest"
     grep -qi 'unreleased' "$readme" && echo "the README still calls the harness unreleased"
     # Only this harness's versions: the README also pins the box's and
-    # Vagrant's own releases, which are not ours to move.
+    # historical box releases, which are not ours to move.
     grep -E 'LINUX_HARNESS_REF|fs-linux-test-harness|badge/release-' "$readme" \
         | grep -o 'v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*' | sort -u \
         | while read -r v; do

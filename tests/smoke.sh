@@ -168,7 +168,7 @@ check_artifacts_gone() {
     local memory="$1" action="$2" artifact identity remaining=""
     check_true '[ -z "$memory" ] || [ ! -e "$memory" ]' "$action removes unused QEMU memory" "$action left $memory behind"
     [ -n "$memory" ] || return 0
-    identity="${memory##*/vagrant-qemu-}"
+    identity="${memory##*/qemu-vq_}"
     identity="${identity%-mem}"
     for artifact in "${memory%/*}/vqemu-$identity-"virtiofs*.sock.pid; do
         [ ! -e "$artifact" ] || remaining="$remaining $artifact"
@@ -327,7 +327,7 @@ fi
 fi
 
 step "watchdog: the guest's own tools answer it (#190)"
-probe_out="$("$VM" run "$(cat "$REPO/vagrant/guest/watchdog-probe.sh")" 2>/dev/null)"
+probe_out="$("$VM" run "$(cat "$REPO/guest/watchdog-probe.sh")" 2>/dev/null)"
 check_contains "$probe_out" "mem " "the probe reads the guest's memory"
 check_contains "$probe_out" "disk " "and its disk"
 attempt=0
@@ -343,7 +343,7 @@ step "disposable: what a run leaves behind goes with its boot"
 # bytes: QEMU opens it read-only on a disposable boot, so a checksum taken
 # while the VM runs must still hold once the run has written and stopped.
 machine="$("$VM" config | sed -n 's/^machine=//p')"
-# THE BASE IS THE ENGINE'S: Vagrant links the box's disk beside the machine;
+# THE BASE IS THE ENGINE'S: the engine records its disk beside the machine;
 # the QEMU engine boots the published disk it records in published-base, and
 # opens it read-only. Either is the disk this run must not change.
 disk="$(find "$machine" -name 'linked-box.img' 2>/dev/null | head -1)"
@@ -584,11 +584,11 @@ check_eq "$("$VM" run 'cat /share/setup-build-jobs' 2>/dev/null)" 1 'the real co
 check_eq "$(FLTH_BUILD_JOBS=2 "$VM" run 'printf "%s" "${CARGO_BUILD_JOBS-unset}"' 2>/dev/null)" 2 'a real guest receives an explicit build override'
 
 step "apt-ready: the package manager's lock, as the guest's own dpkg sees it"
-# The boot ran vagrant/guest/apt-ready.sh; the consumer's setup then
+# The boot ran guest/apt-ready.sh; the consumer's setup then
 # installed packages, which is the proof it left the lock free. Here the
 # same script meets a REAL dpkg-style (POSIX fcntl) lock in a real guest
 # kernel, and dpkg itself is the oracle for whether the lock is held.
-"$VM" put "$REPO/vagrant/guest/apt-ready.sh" >/dev/null
+"$VM" put "$REPO/guest/apt-ready.sh" >/dev/null
 "$VM" run 'setsid python3 -c "import fcntl, time; f = open(\"/var/lib/dpkg/lock-frontend\", \"w\"); fcntl.lockf(f, fcntl.LOCK_EX); time.sleep(120)" </dev/null >/dev/null 2>&1 & echo $! > /run/flth-smoke-locker; sleep 2' 2>/dev/null
 locker="$("$VM" run 'cat /run/flth-smoke-locker' 2>/dev/null)"
 out="$("$VM" run 'dpkg --configure -a' 2>&1)"

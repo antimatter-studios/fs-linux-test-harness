@@ -1,34 +1,18 @@
 # shellcheck shell=bash
 #
-# lib/engine-qemu.sh — the engine interface (lib/engine.sh) on QEMU itself, with
-# no Vagrant (#355, stage 1). Chosen with FLTH_ENGINE=qemu; Vagrant stays the
-# default until both have run side by side for a release.
+# lib/engine-qemu.sh — the engine interface (lib/engine.sh) on QEMU itself
+# (#355). It is the only engine.
 #
 # WHAT IT BOOTS. A guest's published disk (scripts/published-disk.py, which the
 # engine or lib/profile.sh records in the machine directory as `published-base`).
 # On Linux it is the Debian cloud box's disk; on macOS under HVF it is the Pi
 # box's disk, booted from the kernel, initrd and root command line published
-# beside that disk, with no UEFI firmware. The
-# disk is read-only and is never written: each boot runs on a qcow2 overlay whose
-# backing file it is. A disposable boot's overlay is unlinked as soon as QEMU has
-# it open, so it is gone when QEMU exits, however it exits, as snapshot=on did
-# under Vagrant. `engine_up --persist` boots on a kept overlay instead, the
-# machine's own disk, which later disposable boots then sit on.
-#
-# WHAT IT REUSES. SSH, the seed disk, QMP hot-plug of a run's tree, QEMU's
-# monitor, liveness and the kill are the same code as the Vagrant engine's, which
-# never asked Vagrant for any of it: that file is sourced, and only what Vagrant
-# did for the harness is defined again below. When Vagrant goes (#355, stage 5)
-# the shared half moves to a file of its own.
-#
-# THE QEMU COMMAND LINE IS THE ONE VAGRANT BUILT. vagrant-qemu's driver and
-# vagrant/Vagrantfile, argument for argument: the machine, cpu, smp, memory, the
-# user network with its SSH forward, a virtio disk, the readline monitor `mon0`
-# and the serial chardev `ser0` with its log, `-parallel null -monitor none
-# -display none -vga none` then `-vga std` (#70), the memfd backend, the root ports
-# and QMP (#222), the NoCloud seed and a run profile's kernel. Two things differ:
-# the overlay is a file this engine makes, where Vagrant had `snapshot=on`, and the
-# run disk has detect-zeroes=unmap, so zeroes the guest writes cost no host disk.
+# beside that disk, with no UEFI firmware. The disk is read-only and is never
+# written: each boot runs on a qcow2 overlay whose backing file it is. A
+# disposable boot's overlay is unlinked as soon as QEMU has it open, so it is
+# gone when QEMU exits, however it exits. `engine_up --persist` boots on a kept
+# overlay instead, the machine's own disk, which later disposable boots then sit
+# on.
 #
 # NO ARCHITECTURE IS WRITTEN IN. The guest is the host's architecture, from
 # uname, unless FLTH_GUEST_ARCH names the other one under TCG (flth_guest_arch),
@@ -36,8 +20,8 @@
 # be opened on Linux, HVF on macOS, and TCG otherwise or when asked
 # (scripts/qemu-tcg-accel.sh sizes its translation cache). An x86_64 guest is
 # q35 on SeaBIOS; an aarch64 guest is virt,highmem=on on UEFI (edk2: AAVMF on
-# Linux, Homebrew's on macOS), its variables a copy per machine, as the Vagrant
-# provider did, and its seed a virtio disk, since virt has no CD-ROM bus.
+# Linux, Homebrew's on macOS), its variables a copy per machine, and its seed a
+# virtio disk, since virt has no CD-ROM bus.
 #
 # WHAT THE TASKS SHARE IS STATE. QEMU's pidfile, the forwarded SSH port, the
 # record that the machine was made, and the boot's overlay and sockets are under
@@ -48,7 +32,7 @@
 # shellcheck source=scripts/lib/engine-common.sh
 . "$FLTH_HARNESS/scripts/lib/engine-common.sh"
 
-# A cold boot takes time; the Vagrantfile's boot_timeout. Then a graceful halt is
+# A cold boot takes time. Then a graceful halt is
 # given this long before QEMU is killed.
 ENGINE_QEMU_BOOT_TIMEOUT="${FLTH_QEMU_BOOT_TIMEOUT:-600}"
 ENGINE_QEMU_HALT_WAIT="${FLTH_QEMU_HALT_WAIT:-60}"
@@ -134,7 +118,7 @@ engine_qemu_up_log() { printf '%s/qemu-up.log\n' "$FLTH_MACHINE_DIR"; }
 
 engine_prepare() {
     export FLTH_VM_QMP
-    FLTH_VM_QMP="$(engine_vagrant_qmp_socket)"
+    FLTH_VM_QMP="$(engine_qmp_socket)"
     export FLTH_VM_SLOTS="${FLTH_SHARED_SLOTS:-32}"
     export FLTH_VM_MEM_DIR="$FLTH_STATE_DIR/tmp"
     export FLTH_VM_NAME="$FLTH_MACHINE_NAME"
@@ -147,28 +131,17 @@ engine_prepare() {
     export FLTH_VM_CONSOLE_LOG
     FLTH_VM_CONSOLE_LOG="$(engine_console_log)"
     mkdir -p "$FLTH_MACHINE_DIR" "$FLTH_SHARE_HOST" "$(dirname "$(engine_ssh_control)")" \
-        "$(dirname "$FLTH_VM_QMP")" "$FLTH_VM_MEM_DIR" "$(engine_vagrant_attached_dir)"
+        "$(dirname "$FLTH_VM_QMP")" "$FLTH_VM_MEM_DIR" "$(engine_attached_dir)"
 }
 
-# QEMU of the other engine on this machine. Both engines name the machine
-# directory, so a guest one of them booted is never taken by the other for no
-# guest at all, and booted beside.
-engine_qemu_other_alive() { engine_alive "$FLTH_MACHINE_DIR/vagrant"; }
-
 engine_state() {
-    local rc=0 other=0
+    local rc=0
     engine_alive "$(engine_identity)" || rc=$?
     if [ "$rc" -eq 0 ]; then
         echo running
         return 0
     fi
     if [ "$rc" -ne 1 ]; then
-        echo unknown
-        return 0
-    fi
-    engine_qemu_other_alive || other=$?
-    if [ "$other" -ne 1 ]; then
-        echo "vm: a guest the Vagrant engine booted is running for this machine; stop it with FLTH_ENGINE=vagrant first." >&2
         echo unknown
         return 0
     fi
@@ -310,7 +283,7 @@ engine_qemu_args() {
         tcg)
             echo "[vm] running the guest in software (TCG), which is slow" >&2
             # Pointer authentication with QEMU's own cheap algorithm, which TCG
-            # runs much faster than the architected one (the Vagrantfile's).
+            # runs much faster than the architected one.
             cpu=max
             [ "$arch" != aarch64 ] || cpu=max,pauth-impdef=on
             ;;
@@ -368,8 +341,8 @@ engine_qemu_args() {
     # Free pages go back to the host while the guest runs; macOS's QEMU cannot
     # punch holes in the shared file, so only Linux hosts.
     [ "$darwin" = 1 ] || printf '%s\n' -device virtio-balloon-pci,free-page-reporting=on
-    # A run profile's kernel, only with its command line, as on Linux under Vagrant.
-    kdir="$(engine_vagrant_kernel_dir)"
+    # A run profile's kernel, only with its command line.
+    kdir="$(engine_kernel_dir)"
     if [ -s "$kdir/release" ] && [ -s "$kdir/cmdline" ]; then
         printf '%s\n' -kernel "$kdir/vmlinuz" -initrd "$kdir/initrd.img" \
             -append "$(cat "$kdir/cmdline") systemd.mask=tmp.mount"
@@ -394,7 +367,7 @@ engine_qemu_args() {
 # published by .github/workflows/guest-disks.yml and pinned in
 # guest-disks/<guest>-<amd64|arm64>.json (#355, stage 2). It is fetched and
 # checked by scripts/published-disk.py exactly as a profile's disk is. An
-# unpublished pin, or one whose box no longer matches the Vagrantfile's, selects
+# unpublished pin, or one whose box no longer matches its checked-in catalogue, selects
 # nothing. The macOS guest (rpi-arm64) is published too: its box boots its own
 # kernel, initrd and root command line, which the publisher puts beside the
 # disk, and this engine loads them under HVF.
@@ -426,9 +399,8 @@ engine_qemu_guest_base() {
 
 # A GUEST'S BASE DISK IS THE BOX'S, UNCHANGED (#355): the disk-backed /tmp and
 # the masked tmp.mount are this machine's to prepare, once, on the kept disk every
-# later disposable boot chains from. As engine_vagrant_prepare_disk_tmp does for the
-# box Vagrant boots: boot it --persist, confirm what it did, then request
-# power-off, and only a machine that stopped has a base to boot.
+# later disposable boot chains from: boot it --persist, confirm what it did,
+# then request power-off, and only a machine that stopped has a base to boot.
 engine_qemu_prepare_disk_tmp() {
     local ready="$FLTH_MACHINE_DIR/disk-tmp-ready" started="$FLTH_MACHINE_DIR/disk-tmp-started" state
     state="$(engine_state)" || return 1
@@ -479,7 +451,7 @@ engine_up() {
             engine_qemu_guest_base || return 1
         fi
         if [ ! -s "$FLTH_MACHINE_DIR/published-base" ]; then
-            echo "vm: the qemu engine boots only a published disk (#355), and this machine has none; use FLTH_ENGINE=vagrant." >&2
+            echo "vm: the engine boots only a published disk (#355), and this machine has none." >&2
             return 1
         fi
         IFS= read -r base < "$FLTH_MACHINE_DIR/published-base" || return 1
@@ -502,7 +474,7 @@ engine_up() {
         firmware="$(engine_qemu_firmware)" || return 1
     fi
     mkdir -p "$(engine_qemu_dir)" "$(engine_qemu_kept_dir)" "$(engine_overlay_dir)" "$(dirname "$(engine_qemu_socket mon)")" || return 1
-    port="$(engine_vagrant_ssh_port "$CFG_vm_ssh_port")" || {
+    port="$(engine_ssh_port "$CFG_vm_ssh_port")" || {
         echo "vm: no free host port for the SSH forward" >&2
         return 1
     }
@@ -511,8 +483,8 @@ engine_up() {
     export FLTH_VM_SSH_PORT="$port"
     engine_ssh_close
     rm -f "$FLTH_MACHINE_DIR/ssh-config"
-    engine_vagrant_seed || return 1
-    engine_vagrant_forget_attached
+    engine_seed || return 1
+    engine_forget_attached
     rm -f "$(engine_console_log)"
 
     # The base is never written: every boot is on an overlay of it.
@@ -603,12 +575,11 @@ engine_qemu_wait_cloud_init() {
     return 1
 }
 
-# What the Vagrantfile's provisioners ran on every boot, in their order, as root.
+# What the guest's provisioners run on every boot, in their order, as root.
 engine_qemu_provision() {
-    local disposable="$1" guest="$FLTH_HARNESS/vagrant/guest" mode=verify deadline
+    local disposable="$1" guest="$FLTH_HARNESS/guest" mode=verify deadline
     [ "$disposable" = 1 ] || mode=prepare
-    # The Pi box has no cloud-init. Its own Vagrantfile provisioned it without
-    # one, so wait only for SSH there.
+    # The Pi box has no cloud-init, so wait only for SSH there.
     if [ "$(flth_guest_box)" = rpi ]; then
         deadline=$((SECONDS + ENGINE_QEMU_BOOT_TIMEOUT))
         engine_qemu_wait_ssh "$deadline" || return 1
@@ -634,19 +605,16 @@ engine_qemu_guest_script() {
     return "$rc"
 }
 
-# The key the Pi box trusts: Vagrant's published insecure key, the only one its
-# authorized_keys carries. The Debian cloud boxes get a fresh seed key through
-# cloud-init; the Pi box has none, so it keeps the key Vagrant left there and
-# the host's copy is used.
+# The key the Pi box trusts, the only one its authorized_keys carries. The
+# Debian cloud boxes get a fresh seed key through cloud-init; the Pi box has
+# none, so the harness ships the private half of that well-known key.
 engine_qemu_rpi_key() {
-    local dir="${VAGRANT_HOME:-$HOME/.vagrant.d}" key
-    for key in "$dir/insecure_private_keys/vagrant.key.rsa" "$dir/insecure_private_key"; do
-        if [ -f "$key" ]; then
-            printf '%s\n' "$key"
-            return 0
-        fi
-    done
-    echo "vm: the Pi box trusts only Vagrant's insecure key, and $dir/insecure_private_key is missing" >&2
+    local key="$FLTH_HARNESS/guest-disks/rpi-insecure-key"
+    if [ -f "$key" ]; then
+        printf '%s\n' "$key"
+        return 0
+    fi
+    echo "vm: the Pi box trusts only its shipped key, and $key is missing" >&2
     return 1
 }
 
@@ -688,7 +656,7 @@ engine_qemu_forget_run_disk() {
 
 engine_stop_host_daemons() {
     engine_alive "$(engine_identity)" || {
-        engine_vagrant_forget_attached
+        engine_forget_attached
         engine_qemu_forget_run_disk
     }
 }
@@ -699,13 +667,13 @@ engine_stop_host_daemons() {
 engine_down() {
     local waited=0 rc=0
     if [ "${1:-}" != --force ] && engine_alive "$(engine_identity)"; then
-        engine_vagrant_qmp '{"execute":"system_powerdown"}' >/dev/null 2>&1 || rc=1
+        engine_qmp '{"execute":"system_powerdown"}' >/dev/null 2>&1 || rc=1
         while [ "$rc" -eq 0 ] && engine_alive "$(engine_identity)" && [ "$waited" -lt "$ENGINE_QEMU_HALT_WAIT" ]; do
             sleep 1
             waited=$((waited + 1))
         done
     fi
-    engine_alive "$(engine_identity)" && engine_vagrant_kill_qemu
+    engine_alive "$(engine_identity)" && engine_kill_qemu
     engine_ssh_close
     # Only once QEMU has gone: a virtiofsd must outlive every guest that can use it.
     engine_stop_host_daemons
@@ -725,6 +693,6 @@ engine_destroy() {
         "$(engine_qemu_layer_record)" &&
         rm -rf "$FLTH_MACHINE_DIR/nocloud-seed" "$FLTH_MACHINE_DIR/nocloud-seed.new" || return 1
     rm -f "$FLTH_MACHINE_DIR/disk-tmp-ready" "$FLTH_MACHINE_DIR/disk-tmp-started" || return 1
-    engine_vagrant_forget_attached
+    engine_forget_attached
     engine_forget_kernel
 }

@@ -304,8 +304,8 @@ host_prepare() {
 }
 
 prepare() {
-    guest bash -s < vagrant/guest/disk-tmp.sh
-    guest bash -s < vagrant/guest/apt-ready.sh
+    guest bash -s < guest/disk-tmp.sh
+    guest bash -s < guest/apt-ready.sh
     # The guest installs the tar at /share, which the trial's own share
     # directory is not: this machine has no virtiofs device, so the artifact
     # crosses the same SSH channel the recipe does.

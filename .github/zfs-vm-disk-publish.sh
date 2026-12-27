@@ -17,8 +17,8 @@ out="${2:?directory}"
 content_key() {
     local recipe
     disk_inputs || return
-    recipe="$(cat "$setup" run-profiles/zfs.toml vagrant/guest/disk-tmp.sh \
-        vagrant/guest/apt-ready.sh .github/zfs-vm-disk-{inputs,trial,publish}.sh \
+    recipe="$(cat "$setup" run-profiles/zfs.toml guest/disk-tmp.sh \
+        guest/apt-ready.sh .github/zfs-vm-disk-{inputs,trial,publish}.sh \
         .github/zfs-vm-disk-{inspect,bundle}.py tests/smoke-zfs/guest.sh |
         sha256sum | cut -c1-16)" || return
     printf '%s-box%s-k%s-zfs%s-r%s\n' "$disk_arch" "${box_sha256:0:16}" "${release//+/_}" "${zfs//+/_}" "$recipe"
@@ -30,8 +30,8 @@ write_pin() {
     disk_inputs
     jq -n --arg digest "$digest" --arg repo "$repository" --arg arch "$kernel_arch" \
         --arg key "$key" --arg fingerprint "$fingerprint" --arg version "$box_version" \
-        --arg box "$box_sha256" --arg disk_tmp "$(sha256 < vagrant/guest/disk-tmp.sh)" \
-        --arg apt_ready "$(sha256 < vagrant/guest/apt-ready.sh)" '
+        --arg box "$box_sha256" --arg disk_tmp "$(sha256 < guest/disk-tmp.sh)" \
+        --arg apt_ready "$(sha256 < guest/apt-ready.sh)" '
         {manifest_digest: $digest, repository: $repo, guest: "debian-13",
          architecture: $arch, virtual_size_gib: 10, publisher_content_key: $key,
          profile_fingerprint: $fingerprint, box_version: $version, box_sha256: $box,

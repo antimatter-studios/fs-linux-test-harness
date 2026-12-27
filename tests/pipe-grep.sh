@@ -6,7 +6,7 @@
 # first match, and a writer that writes again after that gets SIGPIPE, so
 # the pipeline fails because the line WAS there. It depends on timing: it
 # passed every local run and failed once on a loaded CI runner, in
-# tests/guest-scratch.sh. engine-vagrant.sh learnt the same of `ps` in
+# tests/guest-scratch.sh. engine-qemu.sh learnt the same of `ps` in
 # engine_alive. A pipeline's grep reads all of its input and sends what it
 # matched to /dev/null instead.
 set -uo pipefail
@@ -14,8 +14,8 @@ set -uo pipefail
 
 # A grep after a `|` whose options include q (-q, -qx, -Eq, --quiet ...).
 PATTERN='\|[[:space:]]*grep[[:space:]]+(-[A-Za-z]*q|--quiet|--silent)'
-hits="$(cd "$REPO" && grep -rnE "$PATTERN" scripts vagrant tests 2>/dev/null | grep -v '^tests/pipe-grep\.sh:')"
-check_eq "$hits" "" "no grep -q reads a pipeline in scripts/, vagrant/ or tests/"
+hits="$(cd "$REPO" && grep -rnE "$PATTERN" scripts guest tests 2>/dev/null | grep -v '^tests/pipe-grep\.sh:')"
+check_eq "$hits" "" "no grep -q reads a pipeline in scripts/, guest/ or tests/"
 
 # The pattern itself is live: it finds each form it is meant to.
 new_sandbox

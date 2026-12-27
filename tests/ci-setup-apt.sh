@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ci-setup-apt.sh — scripts/lib/apt.sh, the bounded apt-get that
-# scripts/ci-setup-linux.sh installs QEMU and Vagrant through (#77). On
+# scripts/ci-setup-linux.sh installs QEMU through (#77). On
 # 2026-10-22 the QEMU group's two silenced apt-get calls held hosted runners
 # for up to 26 minutes, printing nothing, and cancelled fixture jobs. So
 # every call carries apt's own retries and connection timeouts, bounds each
@@ -292,8 +292,8 @@ check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* update' | tr -d ' ')" 
 check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* install' | tr -d ' ')" 2 "and the install is downloaded and run once, from there"
 fresh_sources
 rm -f "$SANDBOX/incomplete-mirrors"
-run_apt "Vagrant" install -y -qq "vagrant=2.4.9-*"
-check_contains "$calls" "apt-cache policy vagrant" "a pinned version is asked about by the package's name"
+run_apt "Ruby" install -y -qq "ruby=3.3.*"
+check_contains "$calls" "apt-cache policy ruby" "a pinned version is asked about by the package's name"
 check_eq "$(printf '%s\n' "$calls" | grep -c '^apt-get .* update' | tr -d ' ')" 0 "and a candidate for it needs no new index"
 printf 'mirror+file:%s\n' "$SANDBOX/apt-mirrors.txt" > "$SANDBOX/incomplete-mirrors"
 printf 'http://mirror-two.example/ubuntu/\n' >> "$SANDBOX/incomplete-mirrors"

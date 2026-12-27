@@ -9,11 +9,11 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-PATHS="scripts vagrant vm.chores.yml chores.yml"
+PATHS="scripts guest vm.chores.yml chores.yml"
 FS_WORDS='xfs|btrfs|ext[234]|e2fs|mkfs|mke2fs|fsck|ntfs|erofs|squashfs|zfs|f2fs|exfat|vfat|debugfs|dumpe2fs|fsstress|fstests'
 # shellcheck disable=SC2086  # the path list splits into words
 hits="$(cd "$REPO" && grep -rniE "(^|[^a-z0-9])($FS_WORDS)([^a-z0-9]|$)" $PATHS 2>/dev/null)"
-check_eq "$hits" "" "scripts/, vagrant/ and the chore files name no filesystem or its tooling"
+check_eq "$hits" "" "scripts/, guest/ and the chore files name no filesystem or its tooling"
 
 # A LANGUAGE IS AS SPECIFIC AS A FILESYSTEM. `guest-test` runs a
 # consumer's suite inside the guest, and the temptation is to teach the
@@ -22,9 +22,8 @@ check_eq "$hits" "" "scripts/, vagrant/ and the chore files name no filesystem o
 # consumer's [setup] script prepares the guest and [test] guest_command
 # says what to run.
 #
-# Ruby's own words are not on the list: Vagrant is written in it, and
-# host-tools.sh has to talk about the bundler a Vagrant-from-source
-# install uses. That is the ENGINE's language, not a consumer's.
+# Ruby's own words are not on the list: the harness itself carries Ruby
+# for its profile resolver. That is the ENGINE's language, not a consumer's.
 TOOLCHAIN_WORDS='cargo|rustup|rustc|crates\.io|npm|yarn|pnpm|node_modules|pip|pipenv|poetry|virtualenv|gradle|maven|dotnet|golang|go\.mod|composer|meson|cmake'
 # shellcheck disable=SC2086
 # The release tag guard reads the package name from a Cargo.toml in a tag, to
@@ -39,11 +38,11 @@ hits="$(cd "$REPO" && grep -rniE "(^|[^a-z0-9])($TOOLCHAIN_WORDS)([^a-z0-9]|$)" 
     grep -vE '^scripts/release-tag-tree.sh:[0-9]+:.*Cargo\.toml')"
 check_eq "$hits" "" "and no language, toolchain or package manager either"
 
-hits="$(cd "$REPO" && grep -rnE 'apt-get|apt |dnf |yum |apk ' vagrant 2>/dev/null)"
+hits="$(cd "$REPO" && grep -rnE 'apt-get|apt |dnf |yum |apk ' guest 2>/dev/null)"
 check_eq "$hits" "" "the VM definition installs no packages in the guest"
 
 marker_common="$(sed -n 's/^FLTH_GUEST_HOLD_MARKER="\(.*\)"$/\1/p' "$REPO/scripts/lib/common.sh")"
-marker_guest="$(sed -n 's/^HOLD=\(.*\)$/\1/p' "$REPO/vagrant/guest/deadline.sh")"
+marker_guest="$(sed -n 's/^HOLD=\(.*\)$/\1/p' "$REPO/guest/deadline.sh")"
 check_eq "$marker_guest" "$marker_common" "vm.sh hold and the guest deadline agree on the hold marker"
 check_eq "$(grep -c "$marker_common" "$REPO/tests/stubs/engine.sh" | tr -d ' ')" 1 "and the stub engine redirects that same marker"
 
@@ -109,7 +108,7 @@ done
 quoted="$(cd "$REPO" && awk '
     FNR == 1 { prev = "" }
     prev ~ /\|[[:space:]]*$/ && $0 ~ /^[[:space:]]*#/ && $0 ~ /[\047"`]/ { print FILENAME ":" FNR }
-    { prev = $0 }' scripts/*.sh scripts/lib/*.sh tests/*.sh tests/stubs/*.sh vagrant/guest/*.sh 2>/dev/null)"
+    { prev = $0 }' scripts/*.sh scripts/lib/*.sh tests/*.sh tests/stubs/*.sh guest/*.sh 2>/dev/null)"
 check_eq "$quoted" "" "no comment inside a pipeline holds a quote that bash 3.2 would read"
 
 finish generic

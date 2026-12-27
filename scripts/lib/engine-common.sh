@@ -1,142 +1,18 @@
 # shellcheck shell=bash
 #
-# lib/engine-common.sh — the half of the engine contract (lib/engine.sh) that
-# does not depend on what starts QEMU: SSH to the guest, the QEMU monitor and its
-# QMP hot-plug of a run's tree, the console log, the guest's liveness and its
-# report, and the locks and limits they share. Both engines source it:
-# lib/engine-vagrant.sh, and lib/engine-qemu.sh, which no longer sources the
-# Vagrant engine at all (#355). Each engine defines the rest itself; where both
-# define a function, the engine's own comes after this file and wins.
-#
-# Names that start engine_vagrant_ are kept as they were, so this move changes
-# no caller; they are renamed when Vagrant is removed.
+# lib/engine-common.sh — the engine contract work shared by lib/engine-qemu.sh:
+# SSH to the guest, the QEMU monitor and its QMP hot-plug of a run's tree, the
+# console log, the guest's liveness and its report, and the locks and limits.
 
-ENGINE_VAGRANT_DIR="$FLTH_HARNESS/vagrant"
 
-# Vagrant takes an exclusive lock on a machine for the length of ANY
-# command, `status` included, and answers contention by failing at once
-# with this sentence. Test suites call in here in parallel, so contention
-# is ordinary; waiting it out is what the message asks for.
-ENGINE_VAGRANT_LOCKED='Vagrant locks each machine'
 
-ENGINE_VAGRANT_LOCK_TRIES=60
-
-ENGINE_VAGRANT_LOCK_WAIT=2
-
-# The guest's serial console, which the Vagrantfile has QEMU log here on
-# every boot (#61).
+# The guest's serial console, logged here on every boot (#61).
 engine_console_log() { printf '%s/console.log\n' "$FLTH_MACHINE_DIR"; }
 
-engine_vagrant_host_is_arm() {
-    case "$(uname -m)" in arm64 | aarch64) return 0 ;; esac
-    return 1
-}
+# A failed boot in this engine is never an SSH authentication timeout.
+engine_ssh_boot_timeout() { return 1; }
 
-engine_vagrant() {
-    (
-        cd "$ENGINE_VAGRANT_DIR" || exit 1
-        export FLTH_VM_PUBLISHED_BASE=""
-        if [ -n "${FLTH_MACHINE_DIR:-}" ] && [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
-            IFS= read -r FLTH_VM_PUBLISHED_BASE < "$FLTH_MACHINE_DIR/published-base" || exit 1
-        fi
-        case "${1:-}" in
-            up | halt | destroy)
-                # shellcheck disable=SC2153
-                ruby "$FLTH_HARNESS/scripts/qemu-artifacts.rb" "$FLTH_STATE_DIR/tmp" vagrant "$@"
-                ;;
-            *) vagrant "$@" ;;
-        esac
-    )
-}
-
-# Run vagrant, waiting out another process's lock on the machine. Output
-# goes to stdout; Vagrant's own stderr is shown only when the command
-# finally fails.
-engine_vagrant_retrying() {
-    local tries=0 err rc out
-    err="$(mktemp)"
-    while :; do
-        rc=0
-        out="$(engine_vagrant "$@" 2>"$err")" || rc=$?
-        if [ "$rc" -ne 0 ] && grep -qF "$ENGINE_VAGRANT_LOCKED" "$err" &&
-            [ "$tries" -lt "$ENGINE_VAGRANT_LOCK_TRIES" ]; then
-            tries=$((tries + 1))
-            sleep "$ENGINE_VAGRANT_LOCK_WAIT"
-            continue
-        fi
-        break
-    done
-    [ "$rc" -eq 0 ] || sed 's/^/[vagrant] /' "$err" >&2
-    rm -f "$err"
-    printf '%s\n' "$out"
-    return "$rc"
-}
-
-# RUNNING IS ANSWERED BY THE PROCESS TABLE; ANYTHING ELSE BY VAGRANT.
-#
-# `vagrant status` costs seconds, and `run` asks on every call. A QEMU
-# process naming this machine's disk is conclusive that it is up. Its
-# absence is not conclusive of anything finer — stopped, never created,
-# or a process table that could not be read — so that question still
-# goes to Vagrant, and an answer Vagrant cannot give is `unknown`.
-# vagrant-qemu calls a machine running while kill(0) reaches the pid in its
-# qemu.pid, and kill(0) reaches a zombie: a QEMU killed abruptly that nothing has
-# reaped yet. QEMU daemonizes, so it waits on whatever reaps orphans, and on a CI
-# runner that can be a long time. When the process table has no QEMU of ours
-# and that pid is a zombie, the VM has stopped: the pid file goes (vagrant-qemu's
-# own stop removes it too), so Vagrant agrees and the next `up` boots. Succeeds
-# only then; any other answer, or none, leaves the disagreement as it is.
-engine_vagrant_clear_zombie() {
-    local id pid_file pid stat
-    id="$(cat "$VAGRANT_DOTFILE_PATH/machines/default/qemu/id" 2>/dev/null)" || return 1
-    case "$id" in '' | */* | .*) return 1 ;; esac
-    pid_file="${VAGRANT_HOME:-$HOME/.vagrant.d}/tmp/vagrant-qemu/$id/qemu.pid"
-    pid="$(cat "$pid_file" 2>/dev/null)" || return 1
-    case "$pid" in '' | *[!0-9]*) return 1 ;; esac
-    stat="$(ps -o stat= -p "$pid" 2>/dev/null)" || return 1
-    case "$stat" in
-        Z*) rm -f "$pid_file" ;;
-        *) return 1 ;;
-    esac
-}
-
-# THE VIRTIOFS SOCKETS ARE THE HARNESS'S, NOT THE CALLER'S TMPDIR's.
-# The macOS provider creates each shared folder's virtiofsd socket as
-# $TMPDIR/vqemu-<machine id>-virtiofs<n>.sock, and a Unix socket path is
-# limited to 104 bytes with its terminator. Inherited, TMPDIR is whatever
-# the caller had — a consumer's scratch directory inside its checkout —
-# and a path over the limit stops the VM booting with nothing naming the
-# cause. So `vagrant up` gets a directory under FLTH_STATE_DIR, like the ssh
-# control socket, and a boot is refused, naming the path and its length,
-# if even that is too long.
-#
-# 36 is the longest socket name the provider makes here:
-# "vqemu-" + "vq_" and eleven id characters + "-virtiofs<n>.sock", with a
-# leading "/" and n a single digit (two folders are shared).
-ENGINE_VAGRANT_SOCKET_MAX=103
-
-ENGINE_VAGRANT_SOCKET_NAME=36
-
-# The length is only refused on macOS, the one host whose shares are
-# virtiofs sockets; Linux shares over 9p and creates none.
-engine_vagrant_tmpdir() {
-    # shellcheck disable=SC2153  # FLTH_STATE_DIR, set in lib/common.sh
-    local dir="$FLTH_STATE_DIR/tmp" longest
-    longest=$(( ${#dir} + ENGINE_VAGRANT_SOCKET_NAME ))
-    if [ "$(uname -s)" = Darwin ] && [ "$longest" -gt "$ENGINE_VAGRANT_SOCKET_MAX" ]; then
-        echo "vm: the virtiofs sockets would be created under $dir, a path of" >&2
-        echo "    $longest bytes; a Unix socket path must be at most $ENGINE_VAGRANT_SOCKET_MAX. Put FLTH_STATE_DIR" >&2
-        echo "    (or XDG_STATE_HOME) on a shorter path, for every repository alike." >&2
-        return 1
-    fi
-    mkdir -p "$dir" && chmod u=rwx,go= "$dir" || return 1
-    printf '%s\n' "$dir"
-}
-
-# The disposable overlay is created under the TMPDIR QEMU inherits, which
-# is this directory too: on disk under FLTH_STATE_DIR, never a RAM-backed /tmp
-# that a long run's writes could fill.
-# THE SSH FORWARD PORT IS CHOSEN AT EVERY BOOT (#49). QEMU cannot forward
+# The SSH forward port is chosen at every boot (#49). QEMU cannot forward
 # a port another socket holds, and the configured one ([vm] ssh_port,
 # default 50122) sits inside Linux's ephemeral range, so any outgoing
 # connection on the host may be holding it. A boot takes the configured
@@ -144,7 +20,7 @@ engine_vagrant_tmpdir() {
 # cannot, so a retry routes around a busy port instead of failing on it
 # again. Perl, because bash cannot bind a socket and perl is in every
 # macOS and Debian base install.
-engine_vagrant_ssh_port() {
+engine_ssh_port() {
     perl -MIO::Socket::INET -e '
         for my $p ($ARGV[0], 0) {
             my $s = IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => $p,
@@ -155,169 +31,27 @@ engine_vagrant_ssh_port() {
         exit 1;' "$1"
 }
 
-# A RUN PROFILE'S BOOT FILES (#225). A profile's preparation boot copies the
-# kernel and initrd it chose, and the root command line, beside the machine
-# (lib/profile.sh, profile_install), and every later boot of that machine is
-# told to run them (vagrant/Vagrantfile). A machine with no profile has none,
-# and boots what its box boots.
-engine_vagrant_kernel_dir() { printf '%s/boot\n' "$FLTH_MACHINE_DIR"; }
+# A Unix socket path is limited to about 104 bytes with its terminator.
+ENGINE_SOCKET_MAX=103
+
+# A RUN PROFILE'S BOOT FILES (#225), kept beside the machine.
+engine_kernel_dir() { printf '%s/boot\n' "$FLTH_MACHINE_DIR"; }
 
 # A kept kernel belongs to the disk that holds its modules.
 engine_forget_kernel() {
     local dir
-    dir="$(engine_vagrant_kernel_dir)"
+    dir="$(engine_kernel_dir)"
     rm -f "$dir/guest-release" "$dir/release" "$dir/vmlinuz" "$dir/initrd.img" "$dir/vmlinuz.new" "$dir/initrd.img.new" "$dir/cmdline" "$dir/cmdline.new"
     rmdir "$dir" 2>/dev/null || true
 }
 
-# WHAT A macOS BOOT LEAVES RUNNING MUST NOT HOLD THE CALLER'S OUTPUT (#80).
-# The macOS forwarder plugin starts its `notify-forwarder watch` processes
-# with no redirection, so they keep Vagrant's stdout and stderr, and they
-# outlive the boot. Handed the caller's stderr, they hold it: a test process
-# capturing `vm.sh up` waits for end-of-file on that pipe, and one consumer's
-# kernel tests sat for 47 minutes on their first call with the guest up and
-# idle. So Vagrant writes to a file, which is shown on stderr as it grows, and
-# what it leaves running holds only the file. The stock provider on Linux starts
-# nothing that keeps them, but the file is also how a failed boot is read
-# afterwards (engine_box_failure), so every host takes this path.
-#
-# Vagrant is waited for here, and scripts/qemu-artifacts.rb passes it an
-# interrupt: it runs in a process group of its own (#130). Stopping when this
-# process is gone keeps the follower from outliving a killed `up`, which would
-# be the same fault again.
-engine_vagrant_up() {
-    local log follower rc=0
-    log="$(engine_vagrant_up_log)"
-    # A file of its own: an earlier boot's processes still hold the last one.
-    rm -f "$log" "$log.done"
-    : > "$log"
-    engine_vagrant_follow "$log" &
-    follower=$!
-    engine_vagrant up --provider qemu > "$log" 2>&1 || rc=$?
-    : > "$log.done"
-    wait "$follower" || true
-    rm -f "$log.done"
-    return "$rc"
-}
 
-engine_vagrant_follow() {
-    local log="$1" shown=0 total
-    while [ ! -e "$log.done" ] && kill -0 "$$" 2>/dev/null; do
-        total="$(wc -l < "$log")"
-        if [ "$total" -gt "$shown" ]; then
-            sed -n "$((shown + 1)),${total}p" "$log" >&2
-            shown="$total"
-        fi
-        sleep 1
-    done
-    sed -n "$((shown + 1)),\$p" "$log" >&2
-}
-
-engine_vagrant_up_log() { printf '%s/vagrant-up.log\n' "$FLTH_MACHINE_DIR"; }
-
-# Vagrant has already spent its boot timeout trying these credentials.
-# A connection warning alone can clear on the same boot.
-engine_ssh_boot_timeout() {
-    local log
-    log="$(engine_vagrant_up_log)"
-    [ -f "$log" ] || return 1
-    awk '
-        /Warning: / { auth = index($0, "Warning: Authentication failure.") > 0 }
-        /Timed out while waiting for the machine to boot/ { timed_out = auth }
-        END { exit !timed_out }
-    ' "$log"
-}
-
-# A PREPARED GUEST LAYER (scripts/guest-layer.sh). Off unless FLTH_LAYER_DIR and
-# FLTH_LAYER_SETUP are both set; Linux only (the macOS box boots a kernel from beside the
-# box), and not with a run profile, which prepares a disk of its own.
-ENGINE_VAGRANT_LAYER_ID=''
-
-engine_vagrant_layer_record() { printf '%s/layer\n' "$FLTH_MACHINE_DIR"; }
-
-# Sets FLTH_VM_LAYER and ENGINE_VAGRANT_LAYER_ID ("<key> <the layer's SHA-256>"), or leaves both empty: no layer is not an
-# error.
-engine_vagrant_find_layer() {
-    local pin box version image key layer sum tool="$FLTH_HARNESS/scripts/guest-layer.sh"
-    export FLTH_VM_LAYER=''
-    ENGINE_VAGRANT_LAYER_ID=''
-    [ -n "${FLTH_LAYER_DIR:-}" ] && [ -n "${FLTH_LAYER_SETUP:-}" ] || return 0
-    [ "${FLTH_VM_LAYER_BUILD:-}" != 1 ] && [ -z "${FLTH_PROFILE_ID:-}" ] || return 0
-    [ "$(uname -s)" = Linux ] || return 0
-    pin="$(bash "$tool" box-pin "$CFG_vm_guest")" || return 0
-    box="${pin% *}"
-    version="${pin#* }"
-    image="$(bash "$tool" box-image "$box" "$version")" || return 0
-    key="$(bash "$tool" key "$box" "$version" box "$CFG_vm_disk" "$FLTH_LAYER_SETUP")" || return 0
-    layer="$(bash "$tool" use "$FLTH_LAYER_DIR" "$key" "$image")" || return 0
-    # `use` has just found the layer to be the sealed one, so the seal's hash is its hash.
-    sum="$(awk '{ print $3 }' "${layer%/*}/seal")" || return 0
-    FLTH_VM_LAYER="$layer"
-    ENGINE_VAGRANT_LAYER_ID="$key $sum"
-}
 
 # A machine's disk is made over one image for good, so a machine made over another layer
 # than the one wanted now (or over none) is destroyed and made again.
-engine_vagrant_apply_layer() {
-    local record had='' state
-    record="$(engine_vagrant_layer_record)"
-    engine_vagrant_find_layer
-    [ ! -f "$record" ] || had="$(cat "$record")"
-    [ -n "$had$ENGINE_VAGRANT_LAYER_ID" ] || return 0
-    state="$(engine_state)" || return
-    if [ "$state" != absent ] && [ "$had" != "$ENGINE_VAGRANT_LAYER_ID" ]; then
-        [ "$state" = stopped ] || { echo "vm: the guest layer changed, but the machine is not stopped (state: $state)" >&2; return 1; }
-        echo "[vm] the guest layer changed: destroying the machine made over the old one" >&2
-        engine_destroy || return
-        state=absent
-    fi
-    [ "$state" = absent ] || return 0
-    if [ -n "$ENGINE_VAGRANT_LAYER_ID" ]; then
-        printf '%s\n' "$ENGINE_VAGRANT_LAYER_ID" > "$record"
-        echo "[vm] making the machine over the guest layer ${ENGINE_VAGRANT_LAYER_ID:0:12}" >&2
-    else
-        rm -f "$record"
-    fi
-}
 
-engine_vagrant_prepare_disk_tmp() {
-    local ready="$FLTH_MACHINE_DIR/disk-tmp-ready" started="$FLTH_MACHINE_DIR/disk-tmp-started" state
-    state="$(engine_state)" || return
-    case "$state" in
-        absent) rm -f "$ready" "$started" || return ;;
-        stopped) [ ! -f "$ready" ] || return 0 ;;
-        *) echo "vm: disk scratch preparation requires a stopped guest (state: $state)" >&2; return 1 ;;
-    esac
 
-    if [ ! -f "$started" ]; then
-        if [ -z "${FLTH_PROFILE_ID:-}" ]; then
-            rm -f "$VAGRANT_DOTFILE_PATH"/machines/*/*/private_key || return
-        fi
-        : > "$started" || return
-    fi
-
-    echo "[vm] preparing disk-backed /tmp on the guest base disk" >&2
-    engine_vagrant_boot --persist || return
-    if ! engine_run 'set -e
-test "$(systemctl is-enabled tmp.mount 2>/dev/null || true)" = masked
-case "$(findmnt -n -o FSTYPE -T /tmp)" in tmpfs|ramfs|"") exit 1 ;; esac
-sync
-systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' >&2; then
-        engine_down "" >&2 || true
-        echo "vm: disk scratch preparation could not verify /tmp and request power-off" >&2
-        return 1
-    fi
-    engine_vagrant_confirm_poweroff || return
-    engine_down "" >&2 || return
-    state="$(engine_state)" || return
-    if [ "$state" != stopped ]; then
-        echo "vm: disk scratch preparation could not confirm shutdown (state: $state)" >&2
-        return 1
-    fi
-    mv -f "$started" "$ready"
-}
-
-engine_vagrant_confirm_poweroff() {
+engine_confirm_poweroff() {
     local deadline=$((SECONDS + 120)) identity
     identity="$(engine_identity)"
     while engine_alive "$identity"; do
@@ -333,46 +67,9 @@ engine_vagrant_confirm_poweroff() {
     fi
 }
 
-engine_vagrant_boot() {
-    local tmp disposable=1 port dir kernel="" initrd="" cmdline=""
-    [ "${1:-}" = --persist ] && disposable=0
-    # What the last attempt said is not what this one says, if this one fails
-    # before it gets to Vagrant.
-    rm -f "$(engine_vagrant_up_log)"
-    dir="$(engine_vagrant_kernel_dir)"
-    if [ -s "$dir/release" ]; then
-        kernel="$dir/vmlinuz"
-        initrd="$dir/initrd.img"
-        [ ! -s "$dir/cmdline" ] || cmdline="$(cat "$dir/cmdline")"
-    fi
-    tmp="$(engine_vagrant_tmpdir)" || return 1
-    port="$(engine_vagrant_ssh_port "$CFG_vm_ssh_port")" || {
-        echo "vm: no free host port for the SSH forward" >&2
-        return 1
-    }
-    [ "$port" = "$CFG_vm_ssh_port" ] ||
-        echo "[vm] SSH port $CFG_vm_ssh_port is held by another socket: forwarding $port" >&2
-    # Exported, not passed to `up` alone: the ssh settings are read back
-    # from Vagrant just below, and must name the port this boot forwards.
-    export FLTH_VM_SSH_PORT="$port"
-    engine_ssh_close
-    rm -f "$FLTH_MACHINE_DIR/ssh-config"
-    if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
-        engine_vagrant_seed || return 1
-    fi
-    # A new guest has no device attached, whatever an earlier one left on record.
-    engine_vagrant_forget_attached
-    # QEMU starts the log afresh, but a boot that fails before QEMU starts
-    # must not leave the last boot's console to be shown as its own.
-    rm -f "$(engine_console_log)"
-    FLTH_VM_BOOT_KERNEL="$kernel" FLTH_VM_BOOT_INITRD="$initrd" \
-        FLTH_VM_BOOT_CMDLINE="$cmdline" \
-        FLTH_VM_DISPOSABLE="$disposable" TMPDIR="$tmp" engine_vagrant_up || return
-    engine_ssh_config >/dev/null
-}
 
 # A fresh key and NoCloud seed. Made aside, so a failure keeps the last ones.
-engine_vagrant_seed() {
+engine_seed() {
     local seed="$FLTH_MACHINE_DIR/nocloud-seed"
     rm -rf "$seed.new" && mkdir -m 700 "$seed.new" || return 1
     if ssh-keygen -q -t ed25519 -N '' -C flth-boot -f "$seed.new/ssh-key" &&
@@ -385,38 +82,9 @@ engine_vagrant_seed() {
     return 1
 }
 
-# A HALT DOES NOT STOP THE FORWARDER'S WATCHERS, SO THIS DOES (#130). The macOS
-# forwarder plugin records each process it starts in the machine's data directory.
-# Before 0.7.7 it stops them from a hook before Vagrant's GracefulHalt, which the
-# macOS provider's halt does not use: measured on an Apple Silicon host, every boot
-# left its watchers running after `vagrant halt`. They were out of reach of a signal
-# once a boot had its own process group, so nothing else stops them. From 0.7.7 its
-# hook does run, and a watcher ends about 15 seconds after its guest stops answering;
-# this still runs, because a host may hold either version.
-#
-# A line of the record is a pid, followed from 0.7.7 by what the plugin compares
-# before it signals. This removes the record, so a line it could not read would be a
-# watcher nothing can stop any more. A recorded pid can belong to something else by
-# now, so only a process that says it is a forwarder is signalled; the process
-# recorded from 0.7.7 is a supervisor that names the forwarder in its arguments, and
-# stops it on TERM. The stock provider on Linux records none.
-engine_vagrant_stop_forwarders() {
-    local record pid
-    for record in "$VAGRANT_DOTFILE_PATH"/machines/*/*/notify_watcher_host_pid; do
-        [ -f "$record" ] || continue
-        while read -r pid _; do
-            case "$pid" in '' | *[!0-9]*) continue ;; esac
-            case "$(ps -o args= -p "$pid" 2>/dev/null)" in
-                *notify-forwarder*) kill -TERM "$pid" 2>/dev/null || true ;;
-            esac
-        done < "$record"
-        rm -f "$record"
-    done
-}
-
 # KILL to this machine's QEMU, found as engine_alive finds it, and up to five
 # seconds for it to go. A machine with no QEMU is left as it is.
-engine_vagrant_kill_qemu() {
+engine_kill_qemu() {
     local identity pid tries=0
     identity="$(engine_identity)"
     pid="$(ps -eo pid=,args= 2>/dev/null | awk -v want="$identity/" '
@@ -506,12 +174,10 @@ engine_ssh_close() {
     rm -f "$control"
 }
 
-# Plain ssh with Vagrant's settings, not `vagrant ssh`: a second saved per
-# call, and no Vagrant machine lock to contend for.
+# Plain ssh with the machine's settings.
 #
-# The script travels on stdin — `ssh host cmd` and `vagrant ssh -c` both
-# mangle quoting — and is passed in rather than piped from the caller so
-# it can be sent again.
+# The script travels on stdin and is passed in rather than piped from the
+# caller so it can be sent again.
 #
 # SENT AGAIN ONLY WHEN THE CONNECTION WAS NOT THE SAME ONE. ssh exits 255
 # for its own failures, but a script may exit 255 too, and re-running a
@@ -584,12 +250,12 @@ engine_copy() {
 # the first match SIGPIPEs `ps`, and the pipeline then fails BECAUSE it
 # matched — which read as "not running" precisely when it was.
 engine_alive() {
-    engine_vagrant_qemu_args "$1" >/dev/null
+    engine_qemu_process_args "$1" >/dev/null
 }
 
 # The command line of this machine's QEMU, with engine_alive's statuses. awk reads
 # to the end: stopping at the match would fail the printf under pipefail.
-engine_vagrant_qemu_args() {
+engine_qemu_process_args() {
     local identity="$1" procs candidates=""
     [ -n "$identity" ] || return 1
     # 2 when the process table cannot be read: "could not look" is not
@@ -622,17 +288,17 @@ engine_vagrant_qemu_args() {
 
 # WHAT A LOST GUEST IS ASKED (#105). Both run under a call a consumer is waiting
 # for, against a machine that may be in any state, so each has a limit of its own.
-ENGINE_VAGRANT_MONITOR_LIMIT=5
+ENGINE_MONITOR_LIMIT=5
 
-ENGINE_VAGRANT_ANSWER_LIMIT=10
+ENGINE_ANSWER_LIMIT=10
 
 # QEMU's monitor: a readline monitor on a socket the provider names on QEMU's
 # command line. Perl, as for the port above: macOS has no timeout(1), and netcat
 # is not on every Linux host. The monitor redraws each typed character, so a
 # prompt only ends an answer at the very end of what has arrived.
-engine_vagrant_monitor() {
+engine_monitor() {
     local args socket
-    args="$(engine_vagrant_qemu_args "$(engine_identity)")" || return 1
+    args="$(engine_qemu_process_args "$(engine_identity)")" || return 1
     socket="$(printf '%s\n' "$args" | sed -n 's/.*id=mon0,path=\([^, ]*\).*/\1/p')"
     [ -n "$socket" ] || return 1
     perl -MIO::Select -MIO::Socket::UNIX -e '
@@ -655,14 +321,14 @@ engine_vagrant_monitor() {
         foreach my $command (@commands) {
             print {$monitor} "$command\n";
             print answer();
-        }' "$ENGINE_VAGRANT_MONITOR_LIMIT" "$socket" "$@"
+        }' "$ENGINE_MONITOR_LIMIT" "$socket" "$@"
 }
 
 # The overlay is the top of the machine's disk's chain, so the first `disk size`
 # under disk0 is its size. Unlinked as it is, nothing else on the host can say.
 engine_vm_status() {
     local answer
-    answer="$(engine_vagrant_monitor 'info status' 'info block -v')" || return 1
+    answer="$(engine_monitor 'info status' 'info block -v')" || return 1
     answer="$(printf '%s\n' "$answer" | tr -d '\r')"
     printf '%s\n' "$answer" | grep '^VM status: ' >/dev/null || return 1
     printf '%s\n' "$answer" | awk '/^VM status: / { print; exit }'
@@ -679,8 +345,8 @@ engine_vm_status() {
 engine_guest_answers() {
     local cfg
     cfg="$(engine_ssh_config)" || return 1
-    perl -e 'alarm shift; exec @ARGV or exit 127' "$ENGINE_VAGRANT_ANSWER_LIMIT" \
-        ssh -F "$cfg" -o ControlPath=none -o ConnectTimeout="$ENGINE_VAGRANT_ANSWER_LIMIT" \
+    perl -e 'alarm shift; exec @ARGV or exit 127' "$ENGINE_ANSWER_LIMIT" \
+        ssh -F "$cfg" -o ControlPath=none -o ConnectTimeout="$ENGINE_ANSWER_LIMIT" \
         -T default '[ "$(systemctl is-system-running 2>/dev/null)" != stopping ] || exit 3' \
         </dev/null >/dev/null 2>&1
 }
@@ -688,15 +354,15 @@ engine_guest_answers() {
 # The watchdog's question (#190). A connection of its own, as above, since the shared
 # one can be what has gone wrong, and a limit, since a call into a stuck guest can sit
 # for ever.
-ENGINE_VAGRANT_REPORT_LIMIT=30
+ENGINE_REPORT_LIMIT=30
 
 engine_guest_report() {
     local cfg
     cfg="$(engine_ssh_config)" || return 1
-    perl -e 'alarm shift; exec @ARGV or exit 127' "$ENGINE_VAGRANT_REPORT_LIMIT" \
-        ssh -F "$cfg" -o ControlPath=none -o ConnectTimeout="$ENGINE_VAGRANT_ANSWER_LIMIT" \
+    perl -e 'alarm shift; exec @ARGV or exit 127' "$ENGINE_REPORT_LIMIT" \
+        ssh -F "$cfg" -o ControlPath=none -o ConnectTimeout="$ENGINE_ANSWER_LIMIT" \
         -T default "sudo FLTH_GUEST_RUNS=$FLTH_GUEST_RUNS bash -s" \
-        < "$FLTH_HARNESS/vagrant/guest/watchdog-probe.sh" 2>/dev/null
+        < "$FLTH_HARNESS/guest/watchdog-probe.sh" 2>/dev/null
 }
 
 # Where engine_up points QEMU's TMPDIR.
@@ -722,16 +388,16 @@ engine_overlay_dir() {
 # (lib/engine-qemu.sh): here, so this engine can tell a guest that one booted.
 engine_qemu_state_dir() { printf '%s/qemu/%s\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 
-engine_vagrant_qmp_socket() { printf '%s/qmp/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
+engine_qmp_socket() { printf '%s/qmp/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR")"; }
 
-engine_vagrant_attached_dir() { printf '%s/attached\n' "$FLTH_MACHINE_DIR"; }
+engine_attached_dir() { printf '%s/attached\n' "$FLTH_MACHINE_DIR"; }
 
-engine_vagrant_vfs_socket() { printf '%s/vfs/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR/$1")"; }
+engine_vfs_socket() { printf '%s/vfs/%s.sock\n' "$FLTH_STATE_DIR" "$(flth_hash8 "$FLTH_MACHINE_DIR/$1")"; }
 
-engine_vagrant_qmp() { perl "$FLTH_HARNESS/scripts/lib/qmp.pl" "$FLTH_VM_QMP" "$@"; }
+engine_qmp() { perl "$FLTH_HARNESS/scripts/lib/qmp.pl" "$FLTH_VM_QMP" "$@"; }
 
 # The distribution's virtiofsd on Linux, the tap's on macOS (scripts/host-tools.sh).
-engine_vagrant_virtiofsd() {
+engine_virtiofsd() {
     local candidate
     for candidate in "${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/dev/null || true)" \
         /usr/libexec/virtiofsd /usr/lib/qemu/virtiofsd; do
@@ -740,26 +406,25 @@ engine_vagrant_virtiofsd() {
     return 1
 }
 
-# The flags the macOS provider gave its own folders' virtiofsd, which this replaces:
-# no sandbox (it runs as the host user), no file handles, extended attributes, and on
-# macOS one thread, because the port switches credentials process-wide, and the box's
-# vagrant user seen as the host user, where the build can translate ids.
-engine_vagrant_virtiofsd_args() {
+# The virtiofsd flags: no sandbox (it runs as the host user), no file handles,
+# extended attributes, and on macOS one thread, because the port switches
+# credentials process-wide, with guest ids translated to the host user.
+engine_virtiofsd_args() {
     local bin="$1" ids
     printf '%s\n' --sandbox=none --inode-file-handles=never --xattr
     if [ "$(uname -s)" = Darwin ]; then
         printf '%s\n' --thread-pool-size=1
         if "$bin" --help 2>&1 | grep -- --translate-uid >/dev/null; then
-            ids="$(engine_vagrant_guest_ids)" || return 1
+            ids="$(engine_guest_ids)" || return 1
             printf '%s\n' --translate-uid "map:${ids% *}:$(id -u):1" --translate-gid "map:${ids#* }:$(id -g):1"
         fi
     fi
 }
 
-# The box's vagrant user, "<uid> <gid>". The Mac's own box made it 1001. The Debian
+# The box's login user, "<uid> <gid>". The Mac's own box made it 1001. The Debian
 # cloud box, which a Mac boots under TCG, is asked once and the answer kept with the
 # machine: the box is pinned, so it cannot change under it.
-engine_vagrant_guest_ids() {
+engine_guest_ids() {
     local cache="$FLTH_MACHINE_DIR/guest-ids" ids
     if [ "$(flth_guest_box)" = rpi ]; then
         printf '1001 1001\n'
@@ -779,17 +444,17 @@ engine_vagrant_guest_ids() {
 }
 
 # Process start time, to tell a daemon from a pid reused since.
-engine_vagrant_started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
+engine_started() { LC_ALL=C TZ=UTC ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//'; }
 
 # The devices QEMU has, one id a line.
-engine_vagrant_devices() {
-    engine_vagrant_qmp '{"execute":"qom-list","arguments":{"path":"/machine/peripheral"}}' |
+engine_devices() {
+    engine_qmp '{"execute":"qom-list","arguments":{"path":"/machine/peripheral"}}' |
         perl -MJSON::PP -ne 'print "$_->{name}\n" for @{decode_json($_)}'
 }
 
 # The root port a device sits on, from QOM, so a device with no record is still found.
-engine_vagrant_device_slot() {
-    engine_vagrant_qmp "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/peripheral/$1\",\"property\":\"parent_bus\"}}" |
+engine_device_slot() {
+    engine_qmp "{\"execute\":\"qom-get\",\"arguments\":{\"path\":\"/machine/peripheral/$1\",\"property\":\"parent_bus\"}}" |
         sed -n 's/.*flth_rp\([0-9][0-9]*\).*/\1/p'
 }
 
@@ -798,17 +463,17 @@ engine_vagrant_device_slot() {
 engine_attach_tree() {
     local run="$1" tree="$2" bin sock record log devices taken dev slot="" n pid start tries=0 err arg
     local -a args=()
-    record="$(engine_vagrant_attached_dir)/$run"
-    bin="$(engine_vagrant_virtiofsd)" || {
+    record="$(engine_attached_dir)/$run"
+    bin="$(engine_virtiofsd)" || {
         echo "vm: no virtiofsd on this host, so $tree cannot be attached to the guest. 'chore vm:host:check' says what to install." >&2
         return 1
     }
-    devices="$(engine_vagrant_devices)" || return 1
+    devices="$(engine_devices)" || return 1
     # Taken: what the records say and what QEMU says, so a device nobody recorded is
     # not attached over.
-    taken=" $(cat "$(engine_vagrant_attached_dir)"/* 2>/dev/null | sed -n 's/^slot //p' | tr '\n' ' ')"
+    taken=" $(cat "$(engine_attached_dir)"/* 2>/dev/null | sed -n 's/^slot //p' | tr '\n' ' ')"
     for dev in $(printf '%s\n' "$devices" | grep '^fs-' || true); do
-        taken="$taken$(engine_vagrant_device_slot "$dev") "
+        taken="$taken$(engine_device_slot "$dev") "
     done
     for n in $(seq 1 "$FLTH_VM_SLOTS"); do
         printf '%s\n' "$devices" | grep -x "flth_rp$n" >/dev/null || continue
@@ -820,16 +485,16 @@ engine_attach_tree() {
         echo "vm: all $FLTH_VM_SLOTS slots for a run's tree are in use; $tree is not attached. FLTH_SHARED_SLOTS reserves more at the next boot." >&2
         return 1
     fi
-    sock="$(engine_vagrant_vfs_socket "$run")"
-    if [ "${#sock}" -gt "$ENGINE_VAGRANT_SOCKET_MAX" ]; then
+    sock="$(engine_vfs_socket "$run")"
+    if [ "${#sock}" -gt "$ENGINE_SOCKET_MAX" ]; then
         echo "vm: virtiofsd's socket would be $sock, a path of ${#sock} bytes; a Unix socket path must be at" >&2
-        echo "    most $ENGINE_VAGRANT_SOCKET_MAX. Put FLTH_STATE_DIR (or XDG_STATE_HOME) on a shorter path." >&2
+        echo "    most $ENGINE_SOCKET_MAX. Put FLTH_STATE_DIR (or XDG_STATE_HOME) on a shorter path." >&2
         return 1
     fi
     mkdir -p "$(dirname "$sock")"
     rm -f "$sock"
     log="$record.log"
-    arg="$(engine_vagrant_virtiofsd_args "$bin")" || return 1
+    arg="$(engine_virtiofsd_args "$bin")" || return 1
     while IFS= read -r arg; do args+=("$arg"); done <<<"$arg"
     # A session of its own, like the watchdog's: no signal to the run reaches it.
     perl -MPOSIX -e '
@@ -855,14 +520,14 @@ engine_attach_tree() {
         command -p sleep 0.05
         tries=$((tries + 1))
     done
-    start="$(engine_vagrant_started "$pid")"
+    start="$(engine_started "$pid")"
     printf 'slot %s\npid %s\nstart %s\nsocket %s\ntree %s\n' "$slot" "$pid" "$start" "$sock" "$tree" > "$record"
-    if ! err="$(engine_vagrant_qmp \
+    if ! err="$(engine_qmp \
         "{\"execute\":\"chardev-add\",\"arguments\":{\"id\":\"c-$run\",\"backend\":{\"type\":\"socket\",\"data\":{\"addr\":{\"type\":\"unix\",\"data\":{\"path\":\"$sock\"}},\"server\":false}}}}" \
         "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"vhost-user-fs-pci\",\"id\":\"fs-$run\",\"chardev\":\"c-$run\",\"tag\":\"$run\",\"bus\":\"flth_rp$slot\"}}" 2>&1 >/dev/null)"; then
         echo "vm: $tree could not be attached to the guest: $err" >&2
         # No device reached the guest, so nothing can be using the daemon.
-        engine_vagrant_qmp "{\"execute\":\"chardev-remove\",\"arguments\":{\"id\":\"c-$run\"}}" >/dev/null 2>&1 || true
+        engine_qmp "{\"execute\":\"chardev-remove\",\"arguments\":{\"id\":\"c-$run\"}}" >/dev/null 2>&1 || true
         kill -TERM "$pid" 2>/dev/null || true
         rm -f "$record"
         return 1
@@ -873,18 +538,18 @@ engine_attach_tree() {
 # alive, 1 when it is not attached, 3 when it is attached and its virtiofsd has gone.
 engine_tree_attached() {
     local record pid start
-    record="$(engine_vagrant_attached_dir)/$1"
+    record="$(engine_attached_dir)/$1"
     [ -f "$record" ] || return 1
     pid="$(sed -n 's/^pid //p' "$record")"
     start="$(sed -n 's/^start //p' "$record")"
-    [ -n "$pid" ] && [ "$(engine_vagrant_started "$pid")" = "$start" ] || return 3
+    [ -n "$pid" ] && [ "$(engine_started "$pid")" = "$start" ] || return 3
     return 0
 }
 
 # The runs with a device on record, one a line.
 engine_attached_runs() {
     local record
-    for record in "$(engine_vagrant_attached_dir)"/*; do
+    for record in "$(engine_attached_dir)"/*; do
         [ -f "$record" ] || continue
         case "$record" in *.log | *.pid) continue ;; esac
         printf '%s\n' "${record##*/}"
@@ -893,10 +558,10 @@ engine_attached_runs() {
 
 # engine_tree_record <run> <tree|pid>: the tree a run's device serves, or its
 # virtiofsd's pid, from the record; nothing when there is none.
-engine_tree_record() { sed -n "s/^$2 //p" "$(engine_vagrant_attached_dir)/$1" 2>/dev/null; }
+engine_tree_record() { sed -n "s/^$2 //p" "$(engine_attached_dir)/$1" 2>/dev/null; }
 
 # The slot of a run's device, for the guest's side of a detach.
-engine_tree_slot() { sed -n 's/^slot //p' "$(engine_vagrant_attached_dir)/$1" 2>/dev/null; }
+engine_tree_slot() { sed -n 's/^slot //p' "$(engine_attached_dir)/$1" 2>/dev/null; }
 
 # engine_detach_tree <run>: remove a run's device and then stop its virtiofsd. The
 # guest must have let go of the mount already (lib/guest-run.sh, end), unless the
@@ -908,26 +573,26 @@ engine_tree_slot() { sed -n 's/^slot //p' "$(engine_vagrant_attached_dir)/$1" 2>
 # cloud box, on any host, takes device_del as it is.
 engine_detach_tree() {
     local run="$1" record slot pid start tries=0
-    record="$(engine_vagrant_attached_dir)/$run"
+    record="$(engine_attached_dir)/$run"
     slot="$(engine_tree_slot "$run")"
     pid="$(sed -n 's/^pid //p' "$record" 2>/dev/null)"
     start="$(sed -n 's/^start //p' "$record" 2>/dev/null)"
-    if engine_alive "$(engine_identity)" && engine_vagrant_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; then
+    if engine_alive "$(engine_identity)" && engine_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; then
         if [ "$(flth_guest_box)" = rpi ] && [ -n "$slot" ]; then
             engine_run "echo 0 > /sys/bus/pci/slots/$slot/power" >/dev/null 2>&1 || true
             # A second at most, measured; a guest that did not power it off by three
             # is asked the slower way.
-            while engine_vagrant_devices 2>/dev/null | grep -x "fs-$run" >/dev/null && [ "$tries" -lt 30 ]; do
+            while engine_devices 2>/dev/null | grep -x "fs-$run" >/dev/null && [ "$tries" -lt 30 ]; do
                 command -p sleep 0.1
                 tries=$((tries + 1))
             done
-            if engine_vagrant_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; then
-                engine_vagrant_qmp "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"fs-$run\"}}" >/dev/null 2>&1 || true
+            if engine_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; then
+                engine_qmp "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"fs-$run\"}}" >/dev/null 2>&1 || true
             fi
         else
-            engine_vagrant_qmp "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"fs-$run\"}}" >/dev/null 2>&1 || true
+            engine_qmp "{\"execute\":\"device_del\",\"arguments\":{\"id\":\"fs-$run\"}}" >/dev/null 2>&1 || true
         fi
-        while engine_vagrant_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; do
+        while engine_devices 2>/dev/null | grep -x "fs-$run" >/dev/null; do
             if [ "$tries" -ge 300 ]; then
                 echo "vm: the guest did not let go of run $run's device in 30s; its virtiofsd is left running, since stopping it now could wedge the guest." >&2
                 return 1
@@ -935,30 +600,30 @@ engine_detach_tree() {
             command -p sleep 0.1
             tries=$((tries + 1))
         done
-        engine_vagrant_qmp "{\"execute\":\"chardev-remove\",\"arguments\":{\"id\":\"c-$run\"}}" >/dev/null 2>&1 || true
+        engine_qmp "{\"execute\":\"chardev-remove\",\"arguments\":{\"id\":\"c-$run\"}}" >/dev/null 2>&1 || true
     fi
     # The device has gone, or the guest has: the daemon ends by itself, and is told to
     # if it has not.
-    if [ -n "$pid" ] && [ "$(engine_vagrant_started "$pid")" = "$start" ]; then
+    if [ -n "$pid" ] && [ "$(engine_started "$pid")" = "$start" ]; then
         tries=0
         while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 50 ]; do command -p sleep 0.1; tries=$((tries + 1)); done
         kill -TERM "$pid" 2>/dev/null || true
     fi
-    rm -f "$record" "$record.log" "$(engine_vagrant_vfs_socket "$run")"
+    rm -f "$record" "$record.log" "$(engine_vfs_socket "$run")"
 }
 
 # Every record and daemon, for a guest that has gone: nothing can use them now.
-engine_vagrant_forget_attached() {
+engine_forget_attached() {
     local run pid start record
-    for record in "$(engine_vagrant_attached_dir)"/*; do
+    for record in "$(engine_attached_dir)"/*; do
         [ -f "$record" ] || continue
         case "$record" in *.log | *.pid) rm -f "$record"; continue ;; esac
         run="${record##*/}"
         pid="$(sed -n 's/^pid //p' "$record")"
         start="$(sed -n 's/^start //p' "$record")"
-        if [ -n "$pid" ] && [ "$(engine_vagrant_started "$pid")" = "$start" ]; then
+        if [ -n "$pid" ] && [ "$(engine_started "$pid")" = "$start" ]; then
             kill -TERM "$pid" 2>/dev/null || true
         fi
-        rm -f "$record" "$(engine_vagrant_vfs_socket "$run")"
+        rm -f "$record" "$(engine_vfs_socket "$run")"
     done
 }

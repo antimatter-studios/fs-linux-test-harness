@@ -9,7 +9,7 @@ require_tool curl "apt-get install curl / brew install curl" || finish disk-resu
 
 export REGISTRY="$SANDBOX/registry"
 harness="$SANDBOX/harness"
-mkdir -p "$REGISTRY" "$harness/guest-disks" "$harness/vagrant/boxes" "$SANDBOX/bin"
+mkdir -p "$REGISTRY" "$harness/guest-disks" "$harness/guest-disks/boxes" "$SANDBOX/bin"
 
 # Six whole chunks and a short one, all different.
 python3 -I - "$REGISTRY" "$harness" <<'PY'
@@ -49,8 +49,7 @@ for name, whole in (("good", sha(disk)), ("wrong-whole", "f" * 64)):
         "repository": "fixture/disk", "guest": "debian-12", "architecture": "x86_64",
         "virtual_size_gib": 10, "box_version": "1", "box_sha256": "b" * 64,
         "manifest_digest": digest}))
-(harness / "vagrant/Vagrantfile").write_text('"debian-12" => ["cloud-image/debian-12", "1"],\n')
-(harness / "vagrant/boxes/debian-12.json").write_text(json.dumps({
+(harness / "guest-disks/boxes/debian-12.json").write_text(json.dumps({
     "name": "cloud-image/debian-12", "versions": [{"version": "1", "providers": [{
         "name": "libvirt", "architecture": "amd64", "checksum_type": "sha256",
         "checksum": "b" * 64}]}]}))

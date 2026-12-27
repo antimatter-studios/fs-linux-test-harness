@@ -20,8 +20,7 @@ fi
 root="${LAYER_SCRUB_ROOT:-/}"
 
 # The layer is built with the box's own key left in place (config.ssh.insert_key=false).
-# A line is that key only if its type and key are Vagrant's published insecure ones
-# (github.com/hashicorp/vagrant, keys/vagrant.pub), with nothing before them: a comment
+# A line is that key only if its type and key are the box's published insecure key, with nothing before them: a comment
 # says nothing, and options change what a key may do. The one exception is in root's file:
 # cloud-init (disable_root) puts a command before the key that refuses the login, and that
 # exact command is taken off before the key is compared.

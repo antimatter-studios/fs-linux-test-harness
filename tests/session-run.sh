@@ -177,7 +177,7 @@ check_eq "$([ -f "$MACHINE/keep-running" ] && echo held)" held "and held"
 # A run whose tests never needed the VM — a unit tier, on a host that
 # could have run one — ends without an engine call beyond the process
 # check. Halting a machine that is not running is the engine's slowest
-# answer (seconds of `vagrant halt` and `vagrant status`), and every tier
+# answer, and every tier
 # a consumer runs would pay it.
 reset
 run bash -c 'exit 0'

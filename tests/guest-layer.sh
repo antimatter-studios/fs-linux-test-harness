@@ -137,14 +137,14 @@ check "a layer that is a link" 'skipped "" "is a link"'
 chmod -R u+w "${root:?}"; rm -rf "${root:?}/${k:?}"; mkdir "$root/$k"
 check "an empty folder with the key's name does not block a build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev/null'
 
-# THE BOX A LAYER IS BUILT OVER is the one the Vagrantfile pins for the guest.
+# THE BOX A LAYER IS BUILT OVER is the one the box catalogue pins for the guest.
 pin() { CFG_vm_guest="$1" layer box-pin "$1"; }
-check "the box a guest runs is the one the Vagrantfile pins" 'pin debian-13 | grep -F "cloud-image/debian-13 " >/dev/null'
+check "the box a guest runs is the one the catalogue pins" 'pin debian-13 | grep -F "cloud-image/debian-13 " >/dev/null'
 check "another guest's box is another" '[ "$(pin debian-12)" != "$(pin debian-13)" ]'
-check "a guest the Vagrantfile does not pin has none" '! pin debian-10 2>/dev/null'
+check "a guest the catalogue does not pin has none" '! pin debian-10 2>/dev/null'
 check "a named pin is taken as it is" 'FLTH_LAYER_BOX_PIN="a/b 1" layer box-pin debian-13 | grep -Fx "a/b 1" >/dev/null'
 
-# THE BOX IMAGE COMES FROM THE BOX, NOT VAGRANT'S CACHE: the catalogue pins the
+# THE BOX IMAGE COMES FROM THE BOX: the catalogue pins the
 # box's URL and SHA-256, and box.img is unpacked from it once.
 catalogue="$tmp/catalogue" boxcache="$tmp/box-cache"
 mkdir -p "$catalogue" "$tmp/bin"
@@ -193,31 +193,31 @@ check "after a dead build" 'build && layer use "$root" "$k" "$tmp/box.img" >/dev
 
 # The scrub, on a made-up tree.
 # shellcheck disable=SC2034
-scrub="$here/vagrant/guest/layer-scrub.sh"
+scrub="$here/guest/layer-scrub.sh"
 check "the scrub refuses to run outside a guest" '! "$scrub" 2>"$tmp/err" && grep -q "nothing was touched" "$tmp/err"'
 g="$tmp/guest"
-# The public half of the key every box trusts until Vagrant replaces it.
-boxkey="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN1YdxBpNlzxDqfJyw/QKow1F+wvG9hXGoqiysfJOn5Y vagrant insecure public key"
-mkdir -p "$g"/etc/ssh "$g"/home/vagrant/.ssh "$g"/var/lib/dbus "$g"/var/lib/systemd "$g"/var/lib/apt/lists \
+# The public half of the key the box trusts.
+boxkey="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN1YdxBpNlzxDqfJyw/QKow1F+wvG9hXGoqiysfJOn5Y the old insecure public key"
+mkdir -p "$g"/etc/ssh "$g"/home/debian/.ssh "$g"/var/lib/dbus "$g"/var/lib/systemd "$g"/var/lib/apt/lists \
     "$g"/var/cache/apt/archives "$g"/var/log/journal/x "$g"/tmp "$g"/var/tmp "$g"/root \
     "$g"/var/lib/cloud/instances/i
 echo data > "$g/var/log/cloud-init.log"
-echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
+echo "$boxkey" > "$g/home/debian/.ssh/authorized_keys"
 echo id > "$g/etc/machine-id"
 echo log > "$g/var/log/syslog"
 for f in var/lib/dbus/machine-id var/lib/systemd/random-seed etc/ssh/ssh_host_rsa_key var/cache/apt/archives/a.deb \
-    var/lib/apt/lists/l var/log/journal/x/j tmp/t var/tmp/t root/.bash_history home/vagrant/.bash_history; do
+    var/lib/apt/lists/l var/log/journal/x/j tmp/t var/tmp/t root/.bash_history home/debian/.bash_history; do
     echo x > "$g/$f"
 done
-echo 'ssh-ed25519 BBBB someone@host' >> "$g/home/vagrant/.ssh/authorized_keys"
+echo 'ssh-ed25519 BBBB someone@host' >> "$g/home/debian/.ssh/authorized_keys"
 check "a key that is not the box's stops it, before anything goes" '! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null && [ -s "$g/etc/machine-id" ] && [ -e "$g/tmp/t" ]'
-echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
-echo 'ssh-ed25519 BBBB vagrant insecure public key' > "$g/home/vagrant/.ssh/authorized_keys"
+echo "$boxkey" > "$g/home/debian/.ssh/authorized_keys"
+echo 'ssh-ed25519 BBBB the old insecure public key' > "$g/home/debian/.ssh/authorized_keys"
 check "another key under the box key's comment" '! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null && [ -e "$g/tmp/t" ]'
-echo "command=\"x\" $boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
+echo "command=\"x\" $boxkey" > "$g/home/debian/.ssh/authorized_keys"
 check "the box's key with options before it" '! LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null'
-echo "ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEA6NF8iallvQVp22WDkTkyrtvp9eWW6A8YVr+kz4TjGYe7gHzIw+niNltGEFHzD8+v1I2YJ6oXevct1YeS0o9HZyN1Q9qgCgzUFtdOKLv6IedplqoPkcmF0aYet2PkEDo3MlTBckFXPITAMzF8dJSIFo9D8HfdOV0IAdx4O7PtixWKn5y2hMNG0zQPyUecp4pzC6kivAIhyfHilFR61RGL+GPXQ2MWZWFYbAGjyiYJnAmCP3NOTd0jMZEnDkbUvxhMmBYSdETk1rRgm+R4LOzFUGaHqHDLKLX+FIPKcF96hrucXzcWyLbIbEgE98OHlnVYCzRdK8jlqm8tehUc9c9WhQ== another comment" > "$g/home/vagrant/.ssh/authorized_keys"
-echo "$boxkey" >> "$g/home/vagrant/.ssh/authorized_keys"
+echo "ssh-rsa AAAAB3NzaC1yc2EAAAABIwAAAQEA6NF8iallvQVp22WDkTkyrtvp9eWW6A8YVr+kz4TjGYe7gHzIw+niNltGEFHzD8+v1I2YJ6oXevct1YeS0o9HZyN1Q9qgCgzUFtdOKLv6IedplqoPkcmF0aYet2PkEDo3MlTBckFXPITAMzF8dJSIFo9D8HfdOV0IAdx4O7PtixWKn5y2hMNG0zQPyUecp4pzC6kivAIhyfHilFR61RGL+GPXQ2MWZWFYbAGjyiYJnAmCP3NOTd0jMZEnDkbUvxhMmBYSdETk1rRgm+R4LOzFUGaHqHDLKLX+FIPKcF96hrucXzcWyLbIbEgE98OHlnVYCzRdK8jlqm8tehUc9c9WhQ== another comment" > "$g/home/debian/.ssh/authorized_keys"
+echo "$boxkey" >> "$g/home/debian/.ssh/authorized_keys"
 # cloud-init's own line for root: the box's key, behind a command that refuses the login.
 refuses="no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command=\"echo 'Please login as the user \\\"debian\\\" rather than the user \\\"root\\\".';echo;sleep 10;exit 142\""
 rootkeys="$g/root/.ssh/authorized_keys"
@@ -236,22 +236,22 @@ check "the box's key behind the placeholder its image ships" 'LAYER_SCRUB_ROOT="
 { echo "$refuses $boxkey"; echo 'ssh-ed25519 BBBB someone@host'; } > "$rootkeys"
 check "another key after root's refusal" refused
 echo "$refuses $boxkey" > "$rootkeys"
-cp "$rootkeys" "$tmp/userkeys"; cp "$g/home/vagrant/.ssh/authorized_keys" "$tmp/vagrantkeys"
-cp "$tmp/userkeys" "$g/home/vagrant/.ssh/authorized_keys"
+cp "$rootkeys" "$tmp/boxkeys"; cp "$g/home/debian/.ssh/authorized_keys" "$tmp/userkeys"
+cp "$tmp/boxkeys" "$g/home/debian/.ssh/authorized_keys"
 check "root's refusal in a user's file" refused
-cp "$tmp/vagrantkeys" "$g/home/vagrant/.ssh/authorized_keys"
+cp "$tmp/userkeys" "$g/home/debian/.ssh/authorized_keys"
 # THE BUILDING ENGINE'S OWN KEY IS TAKEN OUT FIRST: the QEMU engine seeds one
 # into the guest to run the setup, and a layer keeps the box's key only.
-echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
-echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/vagrant/.ssh/authorized_keys"
+echo "$boxkey" > "$g/home/debian/.ssh/authorized_keys"
+echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/debian/.ssh/authorized_keys"
 check "the building engine's own key is taken out" \
-    'FLTH_LAYER_SEED_KEY="ssh-ed25519 CCCC" LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null && ! grep -F "CCCC" "$g/home/vagrant/.ssh/authorized_keys" >/dev/null'
-echo "$boxkey" > "$g/home/vagrant/.ssh/authorized_keys"
-echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/vagrant/.ssh/authorized_keys"
-echo 'ssh-ed25519 DDDD another key' >> "$g/home/vagrant/.ssh/authorized_keys"
+    'FLTH_LAYER_SEED_KEY="ssh-ed25519 CCCC" LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null && ! grep -F "CCCC" "$g/home/debian/.ssh/authorized_keys" >/dev/null'
+echo "$boxkey" > "$g/home/debian/.ssh/authorized_keys"
+echo 'ssh-ed25519 CCCC the engine seeded this' >> "$g/home/debian/.ssh/authorized_keys"
+echo 'ssh-ed25519 DDDD another key' >> "$g/home/debian/.ssh/authorized_keys"
 check "and another key still stops it" '! FLTH_LAYER_SEED_KEY="ssh-ed25519 CCCC" LAYER_SCRUB_ROOT="$g" "$scrub" 2>/dev/null'
 # The whole scrub below runs with root's file as the box makes it.
-cp "$tmp/vagrantkeys" "$g/home/vagrant/.ssh/authorized_keys"
+cp "$tmp/userkeys" "$g/home/debian/.ssh/authorized_keys"
 mkdir -p "$g/etc/iscsi"; echo hostid > "$g/etc/hostid"; echo 'InitiatorName=iqn.1993-08.org.debian:01:abc' > "$g/etc/iscsi/initiatorname.iscsi"
 check "the scrub" 'LAYER_SCRUB_ROOT="$g" "$scrub" >/dev/null'
 check "cloud-init instance data gone" '[ ! -e "$g/var/lib/cloud/instances" ] && [ ! -e "$g/var/log/cloud-init.log" ]'
@@ -259,12 +259,12 @@ check "no host id" '[ ! -e "$g/etc/hostid" ]'
 check "an iSCSI name is made anew" '[ "$(cat "$g/etc/iscsi/initiatorname.iscsi")" = "GenerateName=yes" ]'
 check "machine id emptied" '[ -f "$g/etc/machine-id" ] && [ ! -s "$g/etc/machine-id" ]'
 check "logs emptied" '[ -f "$g/var/log/syslog" ] && [ ! -s "$g/var/log/syslog" ]'
-check "identity, caches, histories and scratch gone" '[ -z "$(cd "$g" && ls var/lib/dbus/machine-id var/lib/systemd/random-seed etc/ssh/ssh_host_rsa_key var/cache/apt/archives/a.deb var/lib/apt/lists/l var/log/journal/x/j tmp/t var/tmp/t root/.bash_history home/vagrant/.bash_history 2>/dev/null)" ]'
+check "identity, caches, histories and scratch gone" '[ -z "$(cd "$g" && ls var/lib/dbus/machine-id var/lib/systemd/random-seed etc/ssh/ssh_host_rsa_key var/cache/apt/archives/a.deb var/lib/apt/lists/l var/log/journal/x/j tmp/t var/tmp/t root/.bash_history home/debian/.bash_history 2>/dev/null)" ]'
 check "host keys are made again at boot" '[ -f "$g/etc/systemd/system/multi-user.target.wants/flth-host-keys.service" ]'
-check "the box's key stays" 'grep -qF "$boxkey" "$g/home/vagrant/.ssh/authorized_keys"'
+check "the box's key stays" 'grep -qF "$boxkey" "$g/home/debian/.ssh/authorized_keys"'
 
 # The setup, as the building guest runs it: a changed kernel makes no layer.
-guest_setup="$here/vagrant/guest/layer-setup.sh"
+guest_setup="$here/guest/layer-setup.sh"
 mkdir "$tmp/slashboot" && echo kernel > "$tmp/slashboot/vmlinuz-1"
 setup_with() { printf '%s\n' "$1" > "$tmp/s.sh"; LAYER_BOOT_DIR="$tmp/slashboot" LAYER_SETUP_FILE="$tmp/s.sh" bash "$guest_setup" 2>"$tmp/err"; }
 check "a setup that leaves the kernel" 'setup_with "echo ok >&2"'

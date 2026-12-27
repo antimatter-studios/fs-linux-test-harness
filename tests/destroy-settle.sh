@@ -2,7 +2,7 @@
 # A destroy gives QEMU time to leave the process table before it is taken for a
 # guest that is still running, as a profile preparation's halt does.
 #
-# vagrant-qemu's destroy returns once the provider's pidfile is gone, while the
+# a stop returns once QEMU's pidfile is gone, while the
 # process table can still list qemu-system as it exits: on a loaded host, for
 # seconds. `vm.sh destroy` read the state once, at once, and refused with
 # "destroy did not leave the VM confirmed gone" (smoke job 142961955607, a

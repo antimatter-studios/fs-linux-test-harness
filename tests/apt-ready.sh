@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# apt-ready.sh — vagrant/guest/apt-ready.sh, which runs in the guest at
+# apt-ready.sh — guest/apt-ready.sh, which runs in the guest at
 # every boot, before the consumer's setup script can: it disables the
 # first-boot dialog service that waits for a keyboard and holds the dpkg
 # lock, then waits for the package manager's locks to be free and fails,
@@ -13,10 +13,10 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 
-SCRIPT="$REPO/vagrant/guest/apt-ready.sh"
+SCRIPT="$REPO/guest/apt-ready.sh"
 
 if [ ! -f "$SCRIPT" ]; then
-    bad "vagrant/guest/apt-ready.sh exists"
+    bad "guest/apt-ready.sh exists"
     finish apt-ready
 fi
 

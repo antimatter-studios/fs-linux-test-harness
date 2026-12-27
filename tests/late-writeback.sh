@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# late-writeback.sh -- vagrant/guest/late-writeback.sh, which has a disposable
+# late-writeback.sh -- guest/late-writeback.sh, which has a disposable
 # guest keep what it writes in memory, run here against a stubbed `sysctl` and
 # `mount`.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 
-SCRIPT="$REPO/vagrant/guest/late-writeback.sh"
+SCRIPT="$REPO/guest/late-writeback.sh"
 
 # run_late <exit status of sysctl and mount>
 run_late() {

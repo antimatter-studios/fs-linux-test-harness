@@ -9,7 +9,7 @@ require_tool sha256sum "apt-get install coreutils / brew install coreutils" || f
 
 harness="$SANDBOX/harness"
 export REGISTRY="$SANDBOX/registry"
-mkdir -p "$harness/vagrant/boxes" "$harness/vagrant/guest" "$harness/run-profiles" "$SANDBOX/bin" "$REGISTRY"
+mkdir -p "$harness/guest-disks/boxes" "$harness/guest" "$harness/run-profiles" "$SANDBOX/bin" "$REGISTRY"
 ln -s "$REPO/scripts" "$harness/scripts"
 pin="$harness/run-profiles/zfs-disk.json"
 fingerprint="$(ruby "$REPO/scripts/run-profile.rb" resolve "$REPO/run-profiles/zfs.toml" x86_64 |
@@ -31,13 +31,12 @@ disk = b"x" * (1 << 20) + b"second chunk"
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-vagrant = harness / "vagrant"
+boxes = harness / "guest-disks/boxes"
 version = "20220101.1.0"
 box_sha = sha(b"fixture box")
 arm_box_sha = sha(b"fixture arm64 box")
 script = b"true\n"
-(vagrant / "Vagrantfile").write_text(f'"debian-13" => ["cloud-image/debian-13", "{version}"],\n')
-(vagrant / "boxes/debian-13.json").write_text(json.dumps({
+(boxes / "debian-13.json").write_text(json.dumps({
     "name": "cloud-image/debian-13",
     "versions": [{"version": version, "providers": [{
         "name": "libvirt", "architecture": "amd64", "checksum_type": "sha256", "checksum": box_sha,
@@ -46,7 +45,7 @@ script = b"true\n"
     }]}],
 }))
 for name in ("apt-ready.sh", "disk-tmp.sh"):
-    (vagrant / "guest" / name).write_bytes(script)
+    (harness / "guest" / name).write_bytes(script)
 (harness / "run-profiles/zfs-disk.json").write_text(json.dumps({
     "repository": "antimatter-studios/fs-linux-test-harness-zfs-disk",
     "guest": "debian-13", "architecture": "x86_64", "virtual_size_gib": 10,
@@ -219,7 +218,7 @@ normal="$(cat "$REGISTRY/normal")"
 set_pin "$normal"
 check_eq "$(fetch "$SANDBOX/cold" changed)" "" "changed kernel or preparation bytes bypass the registry"
 check_eq "$(fetch "$SANDBOX/cold" "$fingerprint" 8G)" "" "a disk smaller than the published layout uses compilation"
-box="$harness/vagrant/boxes/debian-13.json"
+box="$harness/guest-disks/boxes/debian-13.json"
 cp "$box" "$SANDBOX/original-box"
 ruby -pi -e 'sub(/"checksum": "[0-9a-f]+"/, %q("checksum": "changed"))' "$box"
 check_eq "$(fetch "$SANDBOX/cold")" "" "a changed amd64 box pin bypasses the registry"
@@ -278,7 +277,7 @@ check_lacks "$(cat "$REGISTRY/disk-args")" "--max-time" "a slow disk transfer is
 check_eq "$(cd "${disk%/*}" && shopt -s dotglob && printf '%s ' *)" "chunks.json disk.qcow2 manifest.json " "no registry answer stays in the cache entry"
 
 # Drive the boot handoff with the real profile and engine functions, stopping
-# at the Vagrant boundary. Each boot attempt stamps its own key and seed.
+# at the engine boundary. Each boot attempt stamps its own key and seed.
 . "$REPO/scripts/lib/common.sh"
 FLTH_HARNESS="$harness"
 FLTH_CACHE_DIR="$SANDBOX/cold"
@@ -298,13 +297,12 @@ engine_state() { echo stopped; }
 engine_destroy() { rm -f "$FLTH_MACHINE_DIR/published-base"; }
 confirmed_stopped() { :; }
 unfinished_boot_marker() { echo "$FLTH_MACHINE_DIR/unfinished"; }
-engine_vagrant_tmpdir() { echo "$SANDBOX"; }
-engine_vagrant_ssh_port() { echo "$1"; }
+engine_ssh_port() { echo "$1"; }
 engine_ssh_close() { :; }
-engine_vagrant_forget_attached() { :; }
+engine_forget_attached() { :; }
 engine_ssh_config() { :; }
-engine_vagrant_up() { printf '%s|%s\n' "$FLTH_VM_DISPOSABLE" "$FLTH_VM_BOOT_KERNEL"; }
-engine_vagrant_prepare_disk_tmp() { bad "published boot must not prepare disk scratch on the base"; return 1; }
+engine_up() { engine_seed || return 1; printf '%s|\n' "${FLTH_VM_DISPOSABLE:-1}"; }
+engine_qemu_prepare_disk_tmp() { bad "published boot must not prepare disk scratch on the base"; return 1; }
 boot_engine() { echo "compile boot $*"; return 1; }
 
 out="$(profile_prepare 2>&1)"
@@ -332,58 +330,21 @@ done
 check_eq "$?" 1 "a marker that cannot be written fails the preparation"
 check_eq "$([ -e "$FLTH_MACHINE_DIR/published-base.new" ] && echo left)" "" "and leaves no half-written marker"
 
-# A refused memory check, then each way out of it, with the engine's real state
-# and destroy functions and a vagrant that reads the real Vagrantfile and refuses
-# a missing key file for every command, as Vagrant does.
-cat > "$SANDBOX/vagrant.rb" <<'RUBY'
-require "rbconfig"
-RbConfig::CONFIG.update("host_os" => "linux-gnu", "host_cpu" => "x86_64")
-class File
-  class << self
-    %i[exist? readable? writable?].each do |name|
-      real = File.method(name)
-      define_method(name) { |path| path == "/dev/kvm" || real.call(path) }
-    end
-  end
-end
-class Config
-  def initialize(name, seen) ; @name, @seen = name, seen ; end
-  def respond_to_missing?(*) ; true ; end
-  def method_missing(name, *args, **_)
-    key = "#{@name}.#{name}"
-    return @seen[key.chomp("=")] = args.first if key.end_with?("=")
-    yield Config.new(key, @seen) if block_given?
-    Config.new(key, @seen)
-  end
-end
-module Vagrant
-  def self.has_plugin?(name) ; name == "vagrant-qemu" ; end
-  def self.configure(_) ; yield Config.new("config", SEEN) ; end
-end
-SEEN = {}
-load ARGV[0]
-key = SEEN["config.ssh.private_key_path"]
-abort "private_key_path file must exist: #{key}" if key && !File.file?(key)
-RUBY
-cat > "$SANDBOX/bin/vagrant" <<STUB
-#!/usr/bin/env bash
-ruby "$SANDBOX/vagrant.rb" "$REPO/vagrant/Vagrantfile" || exit 1
-echo "\$1" >> "$SANDBOX/vagrant-calls"
-[ "\$1" != status ] || echo "0,default,state,not_created"
-STUB
-chmod +x "$SANDBOX/bin/vagrant"
+# A refused memory check, then each way out of it, with the engine's real state.
 # shellcheck disable=SC2030,SC2034,SC2317,SC2329,SC1090 # its own subshell, read and called by the sourced libraries
 stuck() (
     FLTH_MACHINE_DIR="$SANDBOX/stuck-$1" FLTH_MACHINE_NAME=flth-test
     FLTH_SHARE_HOST="$SANDBOX/share" CFG_vm_memory=2G CFG_vm_cpus=1 CFG_vm_deadline_minutes=10
     HOST_MEMORY_RESERVE_MIB=1024 BOX_RETRY_FIRST_WAIT=1 FLTH_QEMU_TB_LIMIT_MIB=0
-    for lib in qemu-memory engine-vagrant; do . "$REPO/scripts/lib/$lib.sh"; done
+    for lib in qemu-memory engine-qemu; do . "$REPO/scripts/lib/$lib.sh"; done
     for name in boot_engine host_memory_check job_guests_mib; do
         eval "$(awk -v start="$name() {" 'index($0, start) == 1 {on = 1} on {print} /^}/ {on = 0}' "$REPO/scripts/vm.sh")"
     done
-    engine_vagrant_prepare_disk_tmp() { return 1; }
-    engine_vagrant_ssh_port() { echo "$1"; }
+    engine_qemu_prepare_disk_tmp() { return 1; }
+    engine_ssh_port() { echo "$1"; }
     engine_ssh_config() { :; }
+    engine_up() { engine_seed || return 1; }
+    engine_destroy() { rm -f "$FLTH_MACHINE_DIR/published-base"; }
     watchdog_start() { :; }
     engine_prepare
     host_memory_mib() { echo 100; }
@@ -392,7 +353,7 @@ stuck() (
         echo "the refusal did not leave a base with no key"
         return 1
     fi
-    : > "$SANDBOX/vagrant-calls"
+    : > "$SANDBOX/engine-calls"
     host_memory_mib() { echo 999999; }
     if [ "$1" = up ]; then
         profile_prepare && boot_engine && [ -f "$FLTH_MACHINE_DIR/nocloud-seed/ssh-key" ]
@@ -404,7 +365,7 @@ for way in up destroy; do
     out="$(stuck "$way" 2>&1)"
     check_eq "$?" 0 "after a refused memory check, $way works (${out##*$'\n'})"
     check_contains "$out" "not enough host memory" "the memory check refused the boot before $way"
-    check_contains "$(cat "$SANDBOX/vagrant-calls")" "$way" "Vagrant accepted the $way"
+    check_contains "$out" "not enough host memory" "the memory check refused the boot before $way"
 done
 
 arm_id="$(awk '$1 == "fingerprint" {print $2}' <<<"$arm")"
@@ -456,7 +417,6 @@ from pathlib import Path
 repo = Path(sys.argv[1])
 names = sorted(p.stem for p in (repo / "guest-disks").glob("*.json"))
 assert names == ["debian-11-amd64", "debian-12-amd64", "debian-12-arm64", "debian-13-amd64", "debian-13-arm64", "rpi-arm64"], names
-vagrantfile = (repo / "vagrant/Vagrantfile").read_text()
 recipe = hashlib.sha256(
     (repo / ".github/guest-disk-publish.sh").read_bytes()
     + (repo / ".github/guest-disk-chunks.py").read_bytes()).hexdigest()[:16]
@@ -469,17 +429,17 @@ for name in names:
     arch = name.rsplit("-", 1)[1]
     assert pin["architecture"] == {"amd64": "x86_64", "arm64": "aarch64"}[arch], name
     if pin["guest"] == "rpi":
-        source = json.loads((repo / "vagrant/boxes/rpi.json").read_bytes())
+        source = json.loads((repo / "guest-disks/boxes/rpi.json").read_bytes())
         assert (pin["box_url"], pin["box_sha256"]) == (source["url"], source["sha256"]), name
-        assert f'"{source["url"]}"' in vagrantfile and f'"{source["name"]}"' in vagrantfile, name
+        assert source["name"] == pin["box_name"], name
         continue
-    catalog = json.loads((repo / f"vagrant/boxes/{pin['guest']}.json").read_bytes())
-    assert f'"{pin["guest"]}" => ["{catalog["name"]}", "{pin["box_version"]}"]' in vagrantfile, name
+    catalog = json.loads((repo / f"guest-disks/boxes/{pin['guest']}.json").read_bytes())
+    assert catalog["versions"][-1]["version"] == pin["box_version"], name
     providers = [p for v in catalog["versions"] if v["version"] == pin["box_version"]
                  for p in v["providers"] if p["architecture"] == arch]
     assert [(p["url"], p["checksum"]) for p in providers] == [(pin["box_url"], pin["box_sha256"])], name
 PY2
-check_eq "$?" 0 "every guest's checked-in pin names the box the Vagrantfile and its catalog pin"
+check_eq "$?" 0 "every guest's checked-in pin names the box its catalogue pins"
 
 cp "$REGISTRY/disk" "$REGISTRY/$disk_blob"
 mkdir -p "$harness/guest-disks"
@@ -509,10 +469,9 @@ check_contains "$out" "disk chunk 0 digest mismatch" "a damaged cached guest dis
 check_eq "$(cmp "$guest_disk" "$REGISTRY/disk"; echo $?)" 0 "and fetched again"
 
 rpi_url=https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box
-printf '%s\n' '"christhomas/vagrant-rpi-bookworm-arm64"' "\"$rpi_url\"" >> "$harness/vagrant/Vagrantfile"
 rpi_sha="$(printf 'fixture rpi box' | shasum -a 256 | cut -d' ' -f1)"
 printf '{"name":"christhomas/vagrant-rpi-bookworm-arm64","url":"%s","sha256":"%s"}\n' "$rpi_url" "$rpi_sha" \
-    > "$harness/vagrant/boxes/rpi.json"
+    > "$harness/guest-disks/boxes/rpi.json"
 rpi_pin="$harness/guest-disks/rpi-arm64.json"
 pi_digest="$(cat "$REGISTRY/pi")"
 printf '{"manifest_digest":"%s","repository":"antimatter-studios/fs-linux-test-harness-zfs-disk","guest":"rpi","architecture":"aarch64","virtual_size_gib":10,"box_name":"christhomas/vagrant-rpi-bookworm-arm64","box_version":"1.0.0","box_url":"%s","box_sha256":"%s"}\n' \
@@ -535,7 +494,7 @@ out="$(rpi_fetch 2>&1)"
 check_eq "$?" 1 "a Pi pin whose manifest has no boot files fails"
 check_contains "$out" "unexpected OCI layer for vmlinuz" "naming the missing boot file"
 rpi_set_pin "$pi_digest"
-ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/vagrant/boxes/rpi.json"
+ruby -rjson -e 'p = JSON.parse(File.read(ARGV[0])); p["sha256"] = "0" * 64; File.write(ARGV[0], JSON.generate(p))' "$harness/guest-disks/boxes/rpi.json"
 check_eq "$(rpi_fetch)" "" "a Pi pin whose box checksum is not the recorded one selects nothing"
 
 # A publisher rerun can find the content tag after an interrupted read-back.
@@ -547,7 +506,7 @@ jq -e --slurpfile source "$debian_11_source" '
         .name == "libvirt" and .architecture == "amd64" and
         .url == $box.box_url and .checksum_type == "sha256" and .checksum == $box.box_sha256
     )
-' "$REPO/vagrant/boxes/debian-11.json" >/dev/null
+' "$REPO/guest-disks/boxes/debian-11.json" >/dev/null
 check_eq "$?" 0 "the Debian 11 publisher source matches the libvirt catalog"
 publisher() {
     local verb="$1"
@@ -618,7 +577,7 @@ check_contains "$out" "expected a standalone qcow2" "and the refusal says why"
 # A STALE PIN (#381): the checked-in pin must name the fingerprint the bundled
 # profile resolves to. A profile change that does not republish the disk makes
 # published-disk.py select nothing, so the QEMU engine refuses the profile and
-# every Vagrant leg rebuilds from the box, with nothing red. Republish with
+# every leg rebuilds from the box, with nothing red. Republish with
 # zfs-vm-disk-trial.yml and check in its zfs-disk-pin-amd64 artifact.
 pinned="$(ruby -rjson -e 'puts JSON.parse(File.read(ARGV[0]))["profile_fingerprint"]' "$REPO/run-profiles/zfs-disk.json")"
 check_eq "$pinned" "$fingerprint" \
