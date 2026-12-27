@@ -122,7 +122,7 @@ check_eq "$?" 0 "the shutdown request with only a dead suite listed succeeds"
 check_true '! shared_vm "$one" status >/dev/null 2>&1' "and stops the guest" "and left the guest running"
 
 step "shared guest: a later boot of the same machine"
-# Nothing a boot writes reaches this machine's disk, Vagrant's own key included.
+# Nothing a boot writes reaches this machine's disk, the box's own key included.
 # Boot: the machine boots again after its first boot wrote nothing to it.
 shared_vm "$one" up > "$dir/up-again.log" 2>&1
 rc=$?

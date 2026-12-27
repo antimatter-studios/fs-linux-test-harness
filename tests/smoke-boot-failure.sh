@@ -6,7 +6,7 @@
 # tests/smoke.sh keeps going after a failed check, which suits checks that
 # stand alone. Every step after `up` needs a guest, though, and the
 # disposable step boots again: each boot costs up to three attempts of the
-# Vagrantfile's 600 s boot timeout, so two failed boots outlast the CI job's
+# 600 s boot timeout, so two failed boots outlast the CI job's
 # 60 minutes and the job ends CANCELLED, with no verdict and nothing for
 # `Collect results` to upload.
 #

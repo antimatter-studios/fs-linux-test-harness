@@ -14,14 +14,14 @@ disk_inputs() {
     # booted a guest that found no /share/zfs-<release>.tar (#374).
     prepare=run-profiles/build-zfs.sh
     profile_dir=run-profiles
-    box_version="$(sed -n 's/.*"debian-13" => \["cloud-image\/debian-13", "\([^"]*\)"\].*/\1/p' vagrant/Vagrantfile)" || return
+    box_version="$(jq -er '.versions[-1].version' guest-disks/boxes/debian-13.json)" || return
     [ -n "$box_version" ] || return 1
     local provider profile
     provider="$(jq -cer --arg v "$box_version" --arg a "$disk_arch" '
         [.versions[] | select(.version == $v) | .providers[] |
             select(.name == "libvirt" and .architecture == $a and
                    .checksum_type == "sha256" and (.checksum | test("^[0-9a-f]{64}$")))]
-        | select(length == 1) | .[0]' vagrant/boxes/debian-13.json)" || return
+        | select(length == 1) | .[0]' guest-disks/boxes/debian-13.json)" || return
     box_url="$(jq -er '.url | select(startswith("https://"))' <<<"$provider")" || return
     box_sha256="$(jq -er .checksum <<<"$provider")" || return
     profile="$(ruby scripts/run-profile.rb resolve run-profiles/zfs.toml "$kernel_arch")" || return

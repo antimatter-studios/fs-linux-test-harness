@@ -3,13 +3,13 @@
 # guest-layer.sh -- a prepared guest layer: what a guest's setup installs, built once.
 #
 #   guest-layer.sh key <box> <box-version> <kernel> <disk> <setup>
-#   guest-layer.sh box-pin <guest>            the "<box> <version>" the Vagrantfile pins
+#   guest-layer.sh box-pin <guest>            the "<box> <version>" in the box catalogue
 #   guest-layer.sh box-image <box> <box-version>
 #   guest-layer.sh build <root> <key> <box-image>
 #   guest-layer.sh use <root> <key> <box-image>       prints the layer, or says why not
 #
 # A layer is a qcow2 whose backing file is the box image. A guest booted from it has the
-# chain box <- layer <- machine image <- temporary overlay (vagrant/Vagrantfile,
+# chain box <- layer <- machine image <- temporary overlay (lib/engine-qemu.sh,
 # FLTH_VM_LAYER). `use` failing is not an error for the caller: it boots from the box.
 #
 # THE KEY covers the format, the box and its version, the kernel, the disk size, the
@@ -28,7 +28,7 @@
 # `build` drives the guest through the commands (or functions) the caller names:
 #   LAYER_BOOT    boot a new machine over the box, keeping writes and the box's SSH key
 #   LAYER_SETUP   run the setup in it
-#   LAYER_SCRUB   run vagrant/guest/layer-scrub.sh in it
+#   LAYER_SCRUB   run guest/layer-scrub.sh in it
 #   LAYER_DOWN    shut it down cleanly
 #   LAYER_DISK    print the machine's disk image, the qcow2 over the box
 set -uo pipefail
@@ -59,32 +59,38 @@ layer_key() {
         printf 'format %s\nbox %s\nversion %s\nkernel %s\ndisk %s\narch %s\n' \
             "$LAYER_FORMAT" "$box" "$version" "$kernel" "$disk" "${FLTH_LAYER_ARCH:-$(uname -m)}"
         for script in layer-setup layer-scrub; do
-            printf '%s %s\n' "$script" "$(sha < "$GUEST_LAYER_HERE/../vagrant/guest/$script.sh")"
+            printf '%s %s\n' "$script" "$(sha < "$GUEST_LAYER_HERE/../guest/$script.sh")"
         done
         printf 'week %s\n' "$(layer_week)"
         printf 'setup %s\n' "$(sha < "$setup")"
     } | sha
 }
 
-# "<box> <version>" the Vagrantfile pins for a guest: the same box a run
+# "<box> <version>" the box catalogue pins for a guest: the same box a run
 # profile's preparation starts from, named here because a layer is built over it.
 # FLTH_LAYER_BOX_PIN names one instead, for a test or a checkout without one.
 layer_box_pin() {
-    local guest="${1:-${CFG_vm_guest:-}}" pin
+    local guest="${1:-${CFG_vm_guest:-}}" catalog
     [ -n "$guest" ] || { say "no guest: its box is not named"; return 1; }
     if [ -n "${FLTH_LAYER_BOX_PIN:-}" ]; then
         printf '%s\n' "$FLTH_LAYER_BOX_PIN"
         return 0
     fi
-    pin="$(sed -n "s|^ *\"$guest\" => \[\"\(cloud-image[^\"]*\)\", \"\([^\"]*\)\"\].*|\1 \2|p" \
-        "$GUEST_LAYER_HERE/../vagrant/Vagrantfile" | sed -n 1p)"
-    [ -n "$pin" ] && printf '%s\n' "$pin"
+    catalog="$GUEST_LAYER_HERE/../guest-disks/boxes/$guest.json"
+    [ -f "$catalog" ] || return 1
+    python3 -I - "$catalog" <<'PY_CATALOG' || return 1
+import json, sys
+entry = json.load(open(sys.argv[1]))
+versions = entry.get("versions") or []
+if entry.get("name") and versions:
+    print(entry["name"], versions[-1]["version"])
+PY_CATALOG
 }
 
 # The box's URL and the SHA-256 of what it downloads, from its catalogue.
 layer_box_source() {
     local box="$1" version="$2" arch="$3" file rc
-    for file in "${FLTH_LAYER_BOX_CATALOG:-$GUEST_LAYER_HERE/../vagrant/boxes}"/*.json; do
+    for file in "${FLTH_LAYER_BOX_CATALOG:-$GUEST_LAYER_HERE/../guest-disks/boxes}"/*.json; do
         [ -f "$file" ] || continue
         python3 -I - "$file" "$box" "$version" "$arch" <<'PY_SOURCE'
 import json
@@ -123,10 +129,9 @@ PY_SOURCE
     return 1
 }
 
-# THE BOX'S IMAGE COMES FROM THE BOX ITSELF, NOT VAGRANT'S CACHE: the box its
-# catalogue pins is downloaded, its SHA-256 checked, and its box.img unpacked into
-# a cache the next build reads. What Vagrant's cache held was the same image,
-# unpacked by `vagrant box add`, which is the only thing this needed it for.
+# THE BOX'S IMAGE COMES FROM THE BOX ITSELF: the box its catalogue pins is
+# downloaded, its SHA-256 checked, and its box.img unpacked into a cache the
+# next build reads.
 layer_box_image() {
     local box="$1" version="$2" arch source url want cache dir image sum work
     arch="${FLTH_LAYER_ARCH:-$(uname -m)}"

@@ -1,35 +1,19 @@
 #!/usr/bin/env bash
 #
-# engine-shared.sh — what both engines share, held to each (#355): engine_alive's
-# process match, which liveness and the reaper rest on, and engine_run's rule
-# that a script is only sent twice when the connection changed. Both engines use
-# the same code for these, so the same checks run on each: this file on the
-# engine FLTH_ENGINE names (Vagrant by default), engine-shared-qemu.sh on qemu.
-# Stubbed `vagrant`, `ssh`, `ps` and `pgrep`; a real guest is the smoke run's.
+# engine-shared.sh — engine_alive's process match, which liveness and the reaper
+# rest on, and engine_run's rule that a script is only sent twice when the
+# connection changed (#355). Stubbed `ssh`, `ps` and `pgrep`; a real guest is
+# the smoke run's.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 TMPDIR="${FLTH_TEST_SOCKET_ROOT:-/tmp}" new_sandbox
 export FLTH_RESOURCE_PROFILE=low
-ENGINE="${FLTH_ENGINE:-vagrant}"
 
 BIN="$SANDBOX/bin"
 mkdir -p "$BIN"
 export STUBDIR="$SANDBOX/stubdir"
 mkdir -p "$STUBDIR"
-# On a Mac under HVF the guest is the Pi box, whose SSH uses Vagrant's
-# insecure key. The stand-in host supplies it, as tests/engine-qemu.sh does, so
-# the test needs no Vagrant installation or real key.
-mkdir -p "$SANDBOX/vagrant-home"
-printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
-export VAGRANT_HOME="$SANDBOX/vagrant-home"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/sleep"
-# vagrant: `ssh-config` prints $STUBDIR/ssh-config; everything is logged.
-cat > "$BIN/vagrant" <<'STUB'
-#!/usr/bin/env bash
-echo "vagrant $*" >> "$STUBDIR/log"
-[ "$1" != ssh-config ] || cat "$STUBDIR/ssh-config"
-exit 0
-STUB
 # ssh: runs the script from stdin locally; exits $STUBDIR/ssh-exit
 # (default: the script's own status); logs every call.
 cat > "$BIN/ssh" <<'STUB'
@@ -54,29 +38,18 @@ cat "$STUBDIR/pgrep"
 STUB
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
-# The QEMU engine on macOS boots the Pi box, whose SSH config uses Vagrant's
-# insecure key; a stand-in host here has none, so provide the fixture key.
-mkdir -p "$SANDBOX/vagrant-home"
-printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
-export VAGRANT_HOME="$SANDBOX/vagrant-home"
-
-make_consumer "$SANDBOX/c" "engine-shared-$ENGINE"
+make_consumer "$SANDBOX/c" engine-shared
 export FLTH_CONFIG="$SANDBOX/c/fs-linux-test-harness.toml"
 . "$REPO/scripts/lib/common.sh"
 flth_load
 engine_prepare
 ID="$(engine_identity)"
-check_eq "$(if type -t engine_qemu_args >/dev/null; then echo qemu; else echo vagrant; fi)" "$ENGINE" "the $ENGINE engine is the one under test"
+check_eq "$(type -t engine_qemu_args)" function "the QEMU engine is the one under test"
 
-# Where each engine reads the guest's SSH port from: Vagrant's ssh-config, or
-# the port the QEMU engine recorded when it booted.
+# The port the QEMU engine recorded when it booted.
 set_port() {
-    if [ "$ENGINE" = qemu ]; then
-        mkdir -p "$(engine_qemu_dir)"
-        echo "$1" > "$(engine_qemu_dir)/ssh-port"
-    else
-        printf 'Host default\n  Port %s\n' "$1" > "$STUBDIR/ssh-config"
-    fi
+    mkdir -p "$(engine_qemu_dir)"
+    echo "$1" > "$(engine_qemu_dir)/ssh-port"
 }
 
 # --- engine_alive ---------------------------------------------------------
@@ -113,11 +86,7 @@ out="$(engine_run 'echo "quoted  spaces"; echo err >&2; exit 6' 2>"$SANDBOX/err"
 check_eq "$?" 6 "run returns the script's exit status"
 check_eq "$out" "quoted  spaces" "and its stdout, quoting intact"
 check_eq "$(cat "$SANDBOX/err")" "err" "and its stderr"
-if [ "$ENGINE" = qemu ]; then
-    check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "Port 50122" "ssh settings are cached from the port QEMU recorded"
-else
-    check_eq "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "$(cat "$STUBDIR/ssh-config")" "ssh settings are cached from vagrant ssh-config"
-fi
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "Port 50122" "ssh settings are cached from the port QEMU recorded"
 check_contains "$(cat "$STUBDIR/ssh-log")" "-F $FLTH_MACHINE_DIR/ssh-config" "ssh is plain ssh with those settings"
 check_contains "$(cat "$STUBDIR/ssh-log")" "default -T sudo bash -s" "with the script on stdin, run as root"
 check_contains "$(cat "$STUBDIR/ssh-log")" "-o ControlPath=$FLTH_STATE_DIR/ssh/" "over a shared connection, whose socket is short and outside every repository"
@@ -127,15 +96,10 @@ check_contains "$(cat "$STUBDIR/ssh-log")" "-N -f default" "detached, with no co
 check_lacks "$(grep 'bash -s' "$STUBDIR/ssh-log")" "ControlMaster" "and the call that carries the script is only a client of it"
 
 : > "$STUBDIR/log"; : > "$STUBDIR/ssh-log"
-if [ "$ENGINE" = qemu ]; then
-    mv "$(engine_qemu_dir)/ssh-port" "$SANDBOX/ssh-port"
-    engine_run 'true'
-    check_eq "$?" 0 "a cached config needs no recorded port"
-    mv "$SANDBOX/ssh-port" "$(engine_qemu_dir)/ssh-port"
-else
-    engine_run 'true'
-    check_eq "$(grep -c ssh-config "$STUBDIR/log" | tr -d ' ')" 0 "a cached config costs no vagrant call"
-fi
+mv "$(engine_qemu_dir)/ssh-port" "$SANDBOX/ssh-port"
+engine_run 'true'
+check_eq "$?" 0 "a cached config needs no recorded port"
+mv "$SANDBOX/ssh-port" "$(engine_qemu_dir)/ssh-port"
 
 echo 255 > "$STUBDIR/ssh-exit"; : > "$STUBDIR/ssh-log"
 engine_run 'true'; rc=$?
@@ -167,4 +131,4 @@ else
 fi
 check_contains "$short_alive" "ControlPath=$short_control" "and its calls go through that master"
 
-finish "engine-shared-$ENGINE"
+finish engine-shared

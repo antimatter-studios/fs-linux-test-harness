@@ -349,8 +349,8 @@ The Linux aarch64 path is proven by `chore smoke` on an arm64 host by hand
 (hosted arm64 runners expose no KVM). Apple Silicon smoke evidence was
 recorded on 2026-11-20 (#162, #164): one `tests/smoke.sh` run from `main`
 at e0458d2, using the virtiofsd port release 1.14.0.1 (its `--version`
-prints 1.14.0), `vagrant-notify-forwarder-christhomas` 0.7.8,
-`vagrant-qemu-christhomas` 0.6.0, QEMU 10.2.2 and the guest kernel
+prints 1.14.0), `the forwarder plugin` 0.7.8,
+`the QEMU provider` 0.6.0, QEMU 10.2.2 and the guest kernel
 `6.1.0-42-cloud-arm64`. It passed 250 of 251 checks, among them both
 `O_DIRECT` checks and the hard-link checks of #162. The one failure was the
 exec cost check in #83 (295.1ms per call, not 20% faster than 365.8ms with
@@ -361,8 +361,8 @@ on some Mac smoke runs.
 
 Hosted macOS runners cannot boot it (no nested virtualisation, so no
 HVF); `macos-host.yml`, outside
-`ci-ok` and run only when the Vagrantfile, `host-tools.sh` or the Vagrant
-engine changes, proves the host setup installs and the Vagrantfile
+`ci-ok` and run only when the box catalogue, `host-tools.sh` or the QEMU
+engine changes, proves the host setup installs and the box catalogue
 validates under the real forked provider on a `macos-arm64` runner, and nothing more.
 
 **Do not boot VMs from an agent on a shared host** unless you were asked to.
@@ -386,14 +386,14 @@ prints `PASS  <name> (N checks)` and sets the exit status.
   `/var/lib/fs-linux-test-harness`, the hold marker and the deadline stamp in
   `/run`, and `/repo`. A new fixed guest path needs a rewrite line there, or
   the test will touch the host's real path.
-- **Guest scripts** (`vagrant/guest/*.sh`) are tested standalone, the way
+- **Guest scripts** (`guest/*.sh`) are tested standalone, the way
   `tests/deadline.sh` and `tests/apt-ready.sh` do it: `sed` their absolute
   paths into a sandbox and stub the commands they call.
 
 ## What `tests/generic.sh` will refuse
 
 - **No filesystem, filesystem tool, language, toolchain or package manager
-  named in `scripts/`, `vagrant/` or the chore files, comments included.**
+  named in `scripts/`, `` or the chore files, comments included.**
   "btrfs" in a comment fails the build. Filesystem knowledge belongs to the
   consumer, and so does knowing how to build it.
 - **Every public `vm.sh` command needs a task in `vm.chores.yml`.** "Public"
@@ -406,14 +406,14 @@ prints `PASS  <name> (N checks)` and sets the exit status.
 
 ## Things a newcomer trips on
 
-- **Vagrant is only ever driven through `scripts/vm.sh`.** The Vagrantfile
+- **QEMU is only ever driven through `scripts/vm.sh`.** The box catalogue
   reads `FLTH_*` variables that `engine_prepare` exports, and it stops at the
   first missing one if run by hand.
 - **There is one guest, and nobody has a VM of their own (#220).** The machine is
   `machines/shared-<guest>/`, and it shares no host directory at boot: each run
   attaches its own tree while the guest runs (#222), a `vhost-user-fs` device on a
   free root port, served by a virtiofsd of its own (`engine_attach_tree` in
-  `scripts/lib/engine-vagrant.sh`, through `scripts/lib/qmp.pl`), and mounts it
+  `scripts/lib/engine-QEMU.sh`, through `scripts/lib/qmp.pl`), and mounts it
   over `/repo` in a private mount namespace (`scripts/lib/guest-run.sh`, sent to the
   guest at boot). Calls into the guest go through `guest_call_script`, after
   `shared_attach`. `tests/stubs/engine.sh` records attachments and runs the guest's
@@ -439,19 +439,19 @@ prints `PASS  <name> (N checks)` and sets the exit status.
   keeps it and reports what it found on stderr (`report_lost_guest`, #105). A
   new path into the guest goes through `guest_run` or it gets a bare 255.
 - **On macOS the guest's kernel is not on its disk.** The box's own
-  Vagrantfile starts QEMU with `-kernel` and `-initrd` naming files beside the
+  box catalogue starts QEMU with `-kernel` and `-initrd` naming files beside the
   box, with no firmware, so a kernel a setup installs is never run. The shared
   guest refuses such a setup anyway, naming both kernels (#157), and the kernel
   step of `tests/smoke.sh` proves it.
 - **On macOS nothing in the guest listens for host file events.** The forwarder
   plugin stays enabled, because disabling it stops the boot, but its guest
   receiver wrote into the files an event named and truncated one it read as
-  empty, which emptied a payload the host had just written (#84). The Vagrantfile
-  gives the plugin `vagrant/guest/notify-receiver-off.sh` instead, and says why
+  empty, which emptied a payload the host had just written (#84). The box catalogue
+  gives the plugin `guest/notify-receiver-off.sh` instead, and says why
   that stays with notify-forwarder v1.2.1, which no longer writes data (#87).
 - **The forwarder's record has two forms.** `notify_watcher_host_pid` holds a pid
   a line up to plugin 0.7.5, and a pid and its identity from 0.7.7. A host may have
-  either, so `engine_vagrant_stop_forwarders` reads both, and the session end stops
+  either, so `engine_QEMU_stop_forwarders` reads both, and the session end stops
   them on a guest that powered itself off, where no halt runs (#135).
 - **The deadline (`FLTH_SHARED_DEADLINE`) is an idle timeout.** Every `run` and `exec` re-arms it
   as the call starts and ends, so a single call longer than it (a whole

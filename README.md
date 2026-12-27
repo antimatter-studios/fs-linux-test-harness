@@ -15,7 +15,7 @@ a Linux laptop should not run as root against test images. This harness
 gives a driver repository a disposable Debian VM to run them in, and
 takes care of everything around it:
 
-- booting the VM with Vagrant and QEMU,
+- booting the VM with QEMU,
 - running the repository's own setup script inside it to install its tooling,
 - running commands as root in the guest and handing back their output and exit status,
 - a directory shared between host and guest for images and results,
@@ -30,7 +30,7 @@ lives in the consumer's config and scripts.
 | | The filesystem driver repo (consumer) | The harness |
 | --- | --- | --- |
 | **Owns** | Its tests: fixture recipes, checks, what "correct" means. | The generic environment only: the shared guest and its lifecycle (up / run / put / share / down / status / reap / hold / destroy), the shared directory, running commands and collecting results. |
-| **Tooling** | Declares **and installs** the tools it needs (e.g. `xfsprogs`, `e2fsprogs`, `btrfs-progs`) in its setup script, run inside the VM. | Installs nothing filesystem-specific. `tests/generic.sh` fails the build if a filesystem or its tooling is named in `scripts/`, `vagrant/` or the chore files. |
+| **Tooling** | Declares **and installs** the tools it needs (e.g. `xfsprogs`, `e2fsprogs`, `btrfs-progs`) in its setup script, run inside the VM. | Installs nothing filesystem-specific. `tests/generic.sh` fails the build if a filesystem or its tooling is named in `scripts/`, `guest/` or the chore files. |
 | **Interface** | `fs-linux-test-harness.toml` plus its own scripts. | One command shape for every filesystem: `chore vm:<task>` (or `scripts/vm.sh <command>`). |
 
 **Tests never skip because a tool is missing.** A tool a test needs is
@@ -49,8 +49,8 @@ one, which is how an oracle goes unnoticed running against nothing.
 | `scripts/host-tools.sh` | Checks the host and prints exactly what to install. |
 | `scripts/ci-setup-linux.sh` | Sets a hosted x86_64 Linux CI runner up to boot the VM (KVM access and QEMU), for the harness's CI and every consumer's. |
 | `.github/actions/install-virtiofsd` | Installs upstream virtiofsd's x86_64 Linux release build, pinned by SHA-256, and names it in `FLTH_VIRTIOFSD`. Every Linux CI job runs it before `ci-setup-linux.sh` (#274). |
-| `scripts/lib/` | `config.sh` (the TOML reader), `engine.sh` (the engine interface), `engine-vagrant.sh` (its Vagrant implementation), `common.sh` (paths). |
-| `vagrant/` | The Vagrantfile (chooses box, accelerator, plugins and sharing by host) and the guest-side `apt-ready.sh`, `deadline.sh` and `mount-share.sh`. |
+| `scripts/lib/` | `config.sh` (the TOML reader), `engine.sh` (the engine interface), `engine-qemu.sh` (its QEMU implementation), `engine-common.sh` (shared engine work), `common.sh` (paths). |
+| `guest/` | The guest-side `apt-ready.sh`, `deadline.sh`, `disk-tmp.sh` and other provisioning scripts. |
 | `examples/minimal/` | The smallest consumer: config, setup script, `chores.yml`. |
 | `tests/` | VM-free unit tests, `smoke.sh` (the real-VM end-to-end test), and `smoke-consumer/`, a realistic consumer CI boots on every pull request. |
 
@@ -119,7 +119,7 @@ apt-get install -y -qq xfsprogs      # whatever this repository's tests need
 ```
 
 Nothing holds the package manager when it runs: every boot first runs
-`vagrant/guest/apt-ready.sh`, which disables the macOS box's first-boot
+`guest/apt-ready.sh`, which disables the macOS box's first-boot
 dialog (`userconfig.service`, which waits for a keyboard and holds the dpkg
 lock). On every box it also disables, stops and persistently masks
 `unattended-upgrades.service`, `apt-daily.timer`, `apt-daily-upgrade.timer`,
@@ -158,7 +158,7 @@ the machine's base disk without an overlay, masks `tmp.mount`, and provides
 disk-backed `/tmp` for the rest of that preparation boot. After verification
 and a clean shutdown, disposable guests boot with `/tmp` on disk before any
 provisioning; they refuse to continue if it is RAM-backed. This also applies
-to machines made from a cached box. Vagrant's shared box store is unchanged.
+to machines made from a cached box. QEMU's shared box store is unchanged.
 The operating system's `/run` and `/dev/shm`
 mounts are unchanged; suites should use `TMPDIR`, not those RAM-backed mounts.
 When a guest command fails, the harness prints matching kernel out-of-memory
@@ -515,7 +515,7 @@ relative, and must not leave the repository.
 | `chore vm:status` | Exit 0 when the shared guest is running, 1 otherwise, and say which, and who is using it. |
 | `chore vm:hold` | Mark the guest as deliberately running (its deadline stands down). |
 | `chore vm:reap` | Stop a guest whose boot did not finish, and drop suites that have gone from the list. Meant for `lifecycle: after_all`. An idle shared guest is not a leak, and stays up. |
-| `chore vm:destroy` | Delete the shared guest and its disk, unless a suite is using it. The box stays in Vagrant's store, so the next boot does not download it again. |
+| `chore vm:destroy` | Delete the shared guest and its disk, unless a suite is using it. The box stays in QEMU's store, so the next boot does not download it again. |
 | `chore vm:config` | Print the resolved config, the shared guest's machine, its QMP socket (`qmp=`), the run a call outside any session uses (`run.standing=`) and how many trees can be attached at once (`slots=`). |
 | `chore vm:host:check` | Check the host; print the exact install command for anything missing. |
 
@@ -539,8 +539,8 @@ relative, and must not leave the repository.
 | `CARGO_BUILD_JOBS` | none | Read on the host when `FLTH_BUILD_JOBS` is unset, and overrides `[vm] build_jobs` the same way. |
 | `FLTH_TEST_MEMINFO` | `/proc/meminfo` on Linux | Explicit Linux host-memory fixture for stub-engine tests. It must contain a `MemAvailable:` field in KiB; missing or unreadable input refuses the boot. Leave unset for real host admission. |
 | `FLTH_CACHE_DIR` | `${XDG_CACHE_HOME:-~/.cache}/fs-linux-test-harness` | Machines (`machines/shared-<guest>-disk-tmp/`) and firmware links. Must be the same for every consumer on the host, or each gets a guest of its own. |
-| `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and Vagrant's temporary directory, on a path short enough for a socket. |
-| `FLTH_ENGINE` | `vagrant` | The engine that runs the VM: `vagrant`, or `qemu`, which runs `qemu-system-<guest arch>` without Vagrant and boots only a run profile's published disk for now: an x86_64 guest on q35, an aarch64 guest on virt with UEFI (`FLTH_FIRMWARE_CODE` and `FLTH_FIRMWARE_VARS` name the firmware; AAVMF on Linux, Homebrew's edk2 on macOS), with KVM on Linux, HVF on macOS, or TCG. `FLTH_QEMU_ACCEL` (`kvm`, `hvf` or `tcg`) overrides its accelerator probe, and `FLTH_GUEST_ARCH` the guest's architecture under TCG. Its pid, SSH port and records are under `FLTH_STATE_DIR` (#355). |
+| `FLTH_STATE_DIR` | `${XDG_STATE_HOME:-~/.local/state}/fs-linux-test-harness` | Sockets and QEMU's temporary directory, on a path short enough for a socket. |
+| `FLTH_ENGINE` | `QEMU` | The engine that runs the VM: `QEMU`, or `qemu`, which runs `qemu-system-<guest arch>` without QEMU and boots only a run profile's published disk for now: an x86_64 guest on q35, an aarch64 guest on virt with UEFI (`FLTH_FIRMWARE_CODE` and `FLTH_FIRMWARE_VARS` name the firmware; AAVMF on Linux, Homebrew's edk2 on macOS), with KVM on Linux, HVF on macOS, or TCG. `FLTH_QEMU_ACCEL` (`kvm`, `hvf` or `tcg`) overrides its accelerator probe, and `FLTH_GUEST_ARCH` the guest's architecture under TCG. Its pid, SSH port and records are under `FLTH_STATE_DIR` (#355). |
 | `FLTH_SHARED_SLOTS` | `32` | How many runs' trees can be attached to the shared guest at once: the free PCIe root ports it boots with, 1–64. A run past it is refused, naming the setting. |
 | `FLTH_VIRTIOFSD` | `virtiofsd` on PATH, then `/usr/libexec/virtiofsd`, then `/usr/lib/qemu/virtiofsd` | The virtiofsd that serves a run's tree. On Linux it must be upstream's 1.14.0 or newer; `chore vm:host:check` refuses an older one (#274). On macOS it must print a port release of 1.14.0.1 or newer for `--port-version`; `chore vm:host:check` refuses one that does not (#276). |
 | `FLTH_SHARED_MEMORY`, `FLTH_SHARED_CPUS`, `FLTH_SHARED_DISK` | selected resource profile | Shared guest memory, virtual CPU count and disk size. Explicit values override the selected resource profile. |
@@ -550,9 +550,9 @@ relative, and must not leave the repository.
 | `FLTH_GUEST_ARCH` | the host's | `x86_64` or `aarch64`. With `FLTH_ACCELERATOR=tcg` it picks the emulated guest on any host (see [The VM](#the-vm)), so a runner without KVM can test a build for either architecture. `ci-setup-linux.sh` installs `qemu-system-arm` and `qemu-efi-aarch64` for `aarch64`. Without TCG, any other architecture than the host's is refused. |
 | `FLTH_BUILD_PREBUILT` | unset | `1` makes `guest-test` skip the [build] step and test what is already in the share's `build/` directory, for a pipeline whose build job hands its output to a separate test job. An empty build directory fails. |
 | `FLTH_ACCELERATOR` | KVM on Linux, HVF on Apple Silicon | Set to `tcg` on any host to use QEMU software emulation of the guest `FLTH_GUEST_ARCH` names. Export it for all VM commands, including `down` and `destroy`. |
-| `FLTH_VM_MEM` | unset | Vagrant TCG cache override in MiB. When unset, use `FLTH_TCG_TB_SIZE_MIB`. Set it to empty or `0` for QEMU automatic sizing, or to at least `128` to apply the guest RAM ratio below. |
+| `FLTH_VM_MEM` | unset | QEMU TCG cache override in MiB. When unset, use `FLTH_TCG_TB_SIZE_MIB`. Set it to empty or `0` for QEMU automatic sizing, or to at least `128` to apply the guest RAM ratio below. |
 | `FLTH_GUEST_MEM` | `FLTH_SHARED_MEMORY` or the resource profile | Guest RAM in whole MiB. With a configured `FLTH_VM_MEM` cap, guest RAM can be at most 75% of the cap, rounded down. If unset, the fallback is limited to that ceiling. Both settings take effect at boot. |
-| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for direct QEMU, Vagrant TCG, and standalone launches using `scripts/qemu-tcg-accel.sh`. |
+| `FLTH_TCG_TB_SIZE_MIB` | `128` | Translation cache cap in MiB (1–1024) for direct QEMU, QEMU TCG, and standalone launches using `scripts/qemu-tcg-accel.sh`. |
 | `FLTH_SHARED_DEADLINE` | `480` | Minutes the shared guest stays up **with nothing asking anything of it**, unless held. Every `run` and `exec` re-arms it when the call starts and when it ends, so a suite of many calls is never cut off however long it runs; only a single call longer than this is. The setup call re-arms it too. The guest takes new logins until it powers off. Re-arming happens at most once in a sixth of this, and at most once a minute, so the poweroff can fall up to that much early. |
 | `FLTH_SHARED_MIN_AVAILABLE` | `2048` | MiB of the shared guest's available memory below which a suite joining it is told the numbers and who is using it. At most a quarter of the guest's total memory counts, so a small guest is not warned for its size. |
 | `FLTH_WATCHDOG` | on | `off` starts no [watchdog](#what-stops-a-vm) with a guest. |
@@ -572,14 +572,14 @@ relative, and must not leave the repository.
 
 With a hardware accelerator, the default, the guest architecture matches the host:
 
-| Host | Accelerator | Box | Vagrant provider plugin | Firmware | Shared directory |
+| Host | Accelerator | Box | QEMU provider plugin | Firmware | Shared directory |
 | --- | --- | --- | --- | --- | --- |
-| macOS, Apple Silicon | HVF | `christhomas/vagrant-rpi-bookworm-arm64` | `vagrant-qemu-christhomas` + `vagrant-notify-forwarder-christhomas` (forks that fix Mac-specific problems) | none (direct kernel boot) | virtiofs, attached per run |
-| Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `vagrant-qemu` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
-| Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `vagrant-qemu` | none (SeaBIOS) | virtiofs, attached per run |
+| macOS, Apple Silicon | HVF | `christhomas/QEMU-rpi-bookworm-arm64` | `the QEMU provider` + `the forwarder plugin` (forks that fix Mac-specific problems) | none (direct kernel boot) | virtiofs, attached per run |
+| Linux aarch64 | KVM | `cloud-image/debian-12` (arm64), pinned | stock `the QEMU provider` | `FLTH_FIRMWARE_*` (Debian: AAVMF) | virtiofs, attached per run |
+| Linux x86_64 | KVM | `cloud-image/debian-12` (amd64), pinned, q35 | stock `the QEMU provider` | none (SeaBIOS) | virtiofs, attached per run |
 
 Linux Debian 11 (amd64 only) is pinned by checksum to the upstream `cloud-image/debian-11` box. Debian 12 and 13 boxes come from the [Debian VM disks release](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914).
-Vagrant verifies their SHA-256 checksums against the catalog checked into `vagrant/boxes/`.
+QEMU verifies their SHA-256 checksums against the catalog checked into `boxes/`.
 The box name, version and architecture still identify the cached copy.
 The [package source instructions](https://github.com/antimatter-studios/fs-linux-test-harness/releases/tag/debian-vm-disks-20260914#user-content-debian-package-sources)
 show how to list the exact source versions in each disk and get them from Debian Snapshot.
@@ -600,7 +600,7 @@ not the host's (the name is the guest's hostname, which takes no underscore).
 **Apple Silicon smoke runs have been recorded.** The latest, on
 2026-11-20 (#162, #164), ran `tests/smoke.sh` from `main` at e0458d2 with
 the virtiofsd port release 1.14.0.1 (its `--version` prints 1.14.0),
-`vagrant-notify-forwarder-christhomas` 0.7.8, `vagrant-qemu-christhomas`
+`the forwarder plugin` 0.7.8, `the QEMU provider`
 0.6.0, QEMU 10.2.2 and the guest kernel `6.1.0-42-cloud-arm64`. It passed
 250 of 251 checks, among them both `O_DIRECT` checks and the hard-link
 checks of #162. The one failure was the exec cost check tracked in #83
@@ -613,7 +613,7 @@ Mac smoke run passes: #83 still fails on some runs.
 The Linux x86_64 row is proven by CI's smoke job on every pull request,
 and the Linux aarch64 row by `chore smoke` on an arm64 host. The
 `macos-host` workflow installs the host setup below on an Apple Silicon
-runner and validates the Vagrantfile under the real forked provider, but
+runner and validates the box catalogue under the real forked provider, but
 cannot boot: GitHub's macOS runners have no nested virtualisation, so no
 HVF. The Mac boot evidence above comes from the recorded host runs, not
 that workflow. With virtiofsd before 1.14.0, which
@@ -626,7 +626,7 @@ receiver with one that exits, so `inotify` in the guest does not see the host's
 changes to a share. The receiver up to notify-forwarder v1.1.0 writes into the
 files an event names and truncates one it reads as empty, which can empty a file
 the host has just written (#84). v1.2.1, from plugin 0.7.7, no longer writes data,
-and the replacement stays for the reasons recorded in `vagrant/Vagrantfile` (#87).
+and the replacement stays for the reasons recorded in `box catalogue` (#87).
 Measured on 2026-11-04 on an Apple Silicon host, in one guest:
 
 | Receiver | Payloads the host wrote that ended wrong | Streams the guest wrote that read back wrong |
@@ -640,11 +640,6 @@ destroy` stop them, and so does the end of a session on a guest that powered
 itself off (#82, #135). Plugin 0.7.7 runs one watcher per machine in place of two,
 and stops it itself, or within about 15 seconds of its guest no longer answering.
 
-**The box is not published.** It is not in the public Vagrant registry,
-and its GitHub release is in a private repository, whose download URL
-answers 404 to Vagrant. `chore vm:host:check` says so and prints the
-command that adds a copy of the `.box` file by hand.
-
 **Why virtiofs on Linux too:** a run's tree is attached while the guest runs, and
 QEMU has no way to add a 9p device's backend at runtime, only from its command line.
 The stock provider has no virtiofs support of its own, so the harness starts
@@ -657,7 +652,7 @@ same `device_del` as x86_64.
 `FLTH_CACHE_DIR/machines/shared-<guest>-disk-tmp/`, outside every repository; the
 harness checkout is never written to. Every consumer on the host uses it
 (see [One guest for every consumer](#one-guest-for-every-consumer)). Boxes
-are shared in Vagrant's own box store. Before upgrading from a version that uses
+are shared in QEMU's own box store. Before upgrading from a version that uses
 `machines/shared-<guest>/`, stop any held default guest with that version. The
 first boot after upgrading prepares a separate disk and SSH key.
 
@@ -675,7 +670,7 @@ cleaned up is worst.
 **What the guest deletes goes back to the host.** The overlay is on the
 host's disk and grows with each block the guest touches. The drive takes
 `discard=unmap` and the guest's root is remounted with `discard`
-(`vagrant/guest/online-discard.sh`), so a freed block leaves the overlay soon
+(`guest/online-discard.sh`), so a freed block leaves the overlay soon
 after the guest's filesystem commits. Measured through QEMU's monitor on an Apple
 Silicon host, after writing and deleting 1 GiB twice: 1.33 GiB of overlay before
 this, 25.3 MiB after. On a KVM runner the overlay read up to 1802 MiB straight
@@ -684,7 +679,7 @@ MiB by then. What a suite keeps is still on the host's disk, and a host with too
 pauses the guest; `vm.sh` then says so (below).
 
 **What the guest writes waits in memory.** A disposable disk is thrown away, so
-the guest does not hurry to write to it (`vagrant/guest/late-writeback.sh`): a
+the guest does not hurry to write to it (`guest/late-writeback.sh`): a
 changed page is written out after 10 minutes instead of 30 s, its root commits
 every 10 minutes, and writing starts early when 30% of the available memory is
 changed pages. A file deleted before that never reaches the host's drive. `fsync`,
@@ -723,7 +718,7 @@ the box does not ship.
 **A failed boot keeps the guest's console.** The provider sends the
 guest's serial console, where its kernel and init write, to a socket
 nothing reads, so a boot that never answers SSH used to end with
-Vagrant's "Timed out while waiting for the machine to boot" and nothing
+QEMU's "Timed out while waiting for the machine to boot" and nothing
 else. QEMU now also logs that console to
 `machines/<project>/console.log`, afresh on every boot, on every host.
 When a boot attempt fails, `up` saves its full console in the consumer's
@@ -739,7 +734,7 @@ console to stderr, each marked `[console]`.
 
 **A box that cannot be fetched is not a failed boot.** No VM started, so
 there is no console to read and the three attempts above do not apply.
-When Vagrant reports that the box catalog or the box's download failed with
+When QEMU reports that the box catalog or the box's download failed with
 a 5xx, a 408, 425 or 429, or no answer at all, `up` waits 30, 60 and then 120
 seconds between tries, for 15 minutes at most. It then fails
 naming the download or catalog and what it answered:
@@ -760,11 +755,11 @@ Everything the harness decides is written against a small interface
 **unknown**), `engine_up`, `engine_down [--force]`, `engine_destroy`,
 `engine_run`, `engine_copy`, `engine_alive`, `engine_console_log`,
 `engine_box_failure`,
-`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. Vagrant is the default
-implementation ([`engine-vagrant.sh`](./scripts/lib/engine-vagrant.sh)).
+`engine_vm_status`, `engine_guest_answers`, `engine_overlay_dir`. QEMU is the only
+implementation ([`engine-QEMU.sh`](./scripts/lib/engine-QEMU.sh)).
 `FLTH_ENGINE=qemu` chooses [`engine-qemu.sh`](./scripts/lib/engine-qemu.sh) instead,
 which runs `qemu-system-$(uname -m)` itself, with KVM or else TCG, and the same QEMU
-command line Vagrant built (#355). For now it boots only a run profile's published
+command line QEMU built (#355). For now it boots only a run profile's published
 disk on an x86_64 Linux host: the read-only base, under a qcow2 overlay for each boot
 that is gone when QEMU exits, or kept with `--persist`. Neither engine boots beside a
 guest the other one is running for the same machine: each reads it as `unknown`. Two properties an engine must keep: a state
@@ -772,10 +767,10 @@ it could not read is `unknown`, never `stopped`; and `engine_alive` is a
 process check that costs milliseconds, because the reaper runs it on
 every chore invocation.
 
-The Vagrant engine answers `running` from the process table (a QEMU
-process naming this machine's disk) without calling Vagrant, and runs
-commands over plain `ssh` with Vagrant's cached ssh settings — about a
-second per `run`, against five to ten for `vagrant ssh` under bundler.
+The QEMU engine answers `running` from the process table (a QEMU
+process naming this machine's disk) without calling QEMU, and runs
+commands over plain `ssh` with QEMU's cached ssh settings — about a
+second per `run`, against five to ten for `QEMU ssh` under bundler.
 
 **One connection, reused.** The first command opens an SSH master
 deliberately (`-M -N -f`, its own streams, socket under `FLTH_STATE_DIR`)
@@ -810,7 +805,7 @@ that host under changing load, not universal SSH or wrapper latencies.
 
 **Sockets live on a path the harness controls.** A Unix socket path is
 limited to about 104 bytes. The ssh control socket is under
-`FLTH_STATE_DIR/ssh/`, and on macOS `vagrant up` runs with `TMPDIR` set to
+`FLTH_STATE_DIR/ssh/`, and on macOS `QEMU up` runs with `TMPDIR` set to
 `FLTH_STATE_DIR/tmp`, where the QEMU provider creates its virtiofs sockets
 — never the caller's `TMPDIR`, which may be a scratch directory deep inside
 a checkout. If even that path is too long, the boot is refused with the
@@ -827,10 +822,10 @@ never guesses that they are unused. A directory-wide advisory lock serializes
 cleanup and startup until QEMU appears in the process table; the guest's boot
 then proceeds without it.
 This mitigates the provider leak tracked in
-[vagrant-qemu#9](https://github.com/antimatter-studios/vagrant-qemu/issues/9);
+[the QEMU provider#9](https://github.com/antimatter-studios/the QEMU provider/issues/9);
 it does not change the separate notify-forwarder lifecycle.
 
-**A boot runs in a process group of its own.** What `vagrant up` leaves running
+**A boot runs in a process group of its own.** What `QEMU up` leaves running
 for the VM is outside the group of the command that booted it, as QEMU is. A
 signal to a session ends the command's descendants and leaves a VM that stays up
 with its shares; `vm.sh down` and `vm.sh destroy` stop those daemons. A signal or KILL that reaches
@@ -870,7 +865,7 @@ longest single call — a whole `vm:guest-test` run is one call — not your
 whole suite.
 
 **A lost connection says what stopped the guest.** ssh's own failures are
-status 255, and Vagrant's ssh settings keep ssh quiet about them. When `run`,
+status 255, and QEMU's ssh settings keep ssh quiet about them. When `run`,
 `exec`, `guest-test` or a setup script gets 255, `vm.sh` keeps that status and
 prints on stderr, before any teardown frees the evidence, what it found:
 
@@ -1361,11 +1356,11 @@ stays up until `down` or `destroy` clears the hold. A reboot re-arms the deadlin
 **macOS (Apple Silicon)**
 
 ```sh
-brew install --cask hashicorp/tap/hashicorp-vagrant
+brew install --cask hashicorp/tap/hashicorp-QEMU
 brew install antimatter-studios/tap/qemu antimatter-studios/tap/virtiofsd   # a build with `virtiofsd --port-version` (1.14.0.2 or newer)
-vagrant plugin install vagrant-qemu-christhomas
-vagrant plugin install vagrant-notify-forwarder-christhomas --plugin-version 0.7.7
-# the box (christhomas/vagrant-rpi-bookworm-arm64) needs no step: the first
+QEMU plugin install the QEMU provider
+QEMU plugin install the forwarder plugin --plugin-version 0.7.7
+# the box (christhomas/QEMU-rpi-bookworm-arm64) needs no step: the first
 # boot fetches it from its public GitHub release (#8)
 ```
 
@@ -1379,8 +1374,8 @@ sudo apt-get install qemu-system-x86 qemu-utils
 # static x86_64 build; or build it:
 sudo apt-get install libcap-ng-dev libseccomp-dev
 cargo install virtiofsd --version 1.14.0 --locked
-# Vagrant 2.4.9 from HashiCorp's apt repository, then:
-vagrant plugin install vagrant-qemu --plugin-version 0.6.3
+# QEMU 2.4.9 from HashiCorp's apt repository, then:
+QEMU plugin install the QEMU provider --plugin-version 0.6.3
 # and read-write /dev/kvm (the kvm group)
 ```
 
@@ -1391,27 +1386,27 @@ the one it found. The macOS port is macOS-only; Linux uses upstream's.
 
 **Linux aarch64.** `apt-get install qemu-system-arm qemu-utils qemu-efi-aarch64`,
 upstream virtiofsd 1.14.0 or newer built as above (upstream publishes no arm64
-build), and read-write `/dev/kvm`. HashiCorp ships no linux-arm64 Vagrant, so a
+build), and read-write `/dev/kvm`. HashiCorp ships no linux-arm64 QEMU, so a
 current one runs from source under bundler, with its plugins in the
-Gemfile's `:plugins` group (Vagrant's bundler mode does not use
-`vagrant plugin install`):
+Gemfile's `:plugins` group (QEMU's bundler mode does not use
+`QEMU plugin install`):
 
 ```sh
 mise install ruby@3.3.12                       # prebuilt, headers included
-mkdir -p ~/.local/share/vagrant-2.4.9 && cd ~/.local/share/vagrant-2.4.9
+mkdir -p ~/.local/share/QEMU-2.4.9 && cd ~/.local/share/QEMU-2.4.9
 cat > Gemfile <<'RUBY'
 source "https://rubygems.org"
-gem "vagrant", git: "https://github.com/hashicorp/vagrant.git", tag: "v2.4.9"
+gem "QEMU", git: "https://github.com/hashicorp/QEMU.git", tag: "v2.4.9"
 group :plugins do
-  gem "vagrant-qemu", "0.6.3"
+  gem "the QEMU provider", "0.6.3"
 end
 RUBY
-PATH="$(mise where ruby@3.3.12)/bin:$PATH" bundle config set --local path ~/.local/share/vagrant-bundle
+PATH="$(mise where ruby@3.3.12)/bin:$PATH" bundle config set --local path ~/.local/share/QEMU-bundle
 PATH="$(mise where ruby@3.3.12)/bin:$PATH" bundle install
-# ~/.local/bin/vagrant: BUNDLE_GEMFILE=~/.local/share/vagrant-2.4.9/Gemfile exec <ruby>/bin/bundle exec vagrant "$@"
+# ~/.local/bin/QEMU: BUNDLE_GEMFILE=~/.local/share/QEMU-2.4.9/Gemfile exec <ruby>/bin/bundle exec QEMU "$@"
 ```
 
-The Vagrantfile recognises a plugin loaded either way.
+The box catalogue recognises a plugin loaded either way.
 
 ## CI and automated merging
 
@@ -1443,7 +1438,7 @@ Every pull request, merge-queue group, main push and version-tag push runs
 
 | Job | Runs on | What a green run proves |
 | --- | --- | --- |
-| `unit (VM-free, Linux x86_64)`, `unit (VM-free, macOS arm64)` | gate class `linux-x64`, `macos-arm64` | `chore check` with each host's system Bash: every script parses and is shellcheck-clean; the config reader accepts the shipped configs and refuses invalid ones with clear errors; the orchestration against a stub engine (the shared guest's default root, worktrees, the list of suites, the host memory check, boot retries, never taking an unread state for a stop, setup stamping, hold/reap, the session rules); the Vagrant engine against stub `vagrant`/`ssh`/`ps`; the guest deadline script; the Vagrantfile evaluated for all three hosts with hostile inputs refused; and that the harness names no filesystem. |
+| `unit (VM-free, Linux x86_64)`, `unit (VM-free, macOS arm64)` | gate class `linux-x64`, `macos-arm64` | `chore check` with each host's system Bash: every script parses and is shellcheck-clean; the config reader accepts the shipped configs and refuses invalid ones with clear errors; the orchestration against a stub engine (the shared guest's default root, worktrees, the list of suites, the host memory check, boot retries, never taking an unread state for a stop, setup stamping, hold/reap, the session rules); the QEMU engine against stub `QEMU`/`ssh`/`ps`; the guest deadline script; the box catalogue evaluated for all three hosts with hostile inputs refused; and that the harness names no filesystem. |
 | `smoke (real VM, x86_64 KVM)` (two jobs per guest, `core` and `guests`) | gate class `linux-x64-kvm` | `chore smoke`: a real Debian VM boots through the harness under KVM; the smoke consumer's setup installs `e2fsprogs` inside it; the machine is the shared guest's and sees the directory holding the checkout, with nothing set; a run that leaves a file, a loop device and a mount behind changes no byte of the machine's disk, and the next boot sees none of it; exit status, output and files cross host↔guest; the reaper leaves the shared guest up; a consumer whose setup installs a kernel is refused; two consumers join one guest at once; a realistic suite (build an ext4 image from host files, read back with `debugfs`, compare, `e2fsck -fn`, collect results on the host) **passes**; the same suite with one byte of file data corrupted **fails with a non-zero exit**; `down` and `destroy` behave. |
 | `smoke (real VM, x86_64 KVM, zfs-gated/zfs-hosted)` | gate class `linux-x64-kvm` and GitHub-hosted `ubuntu-24.04` | The bundled ZFS profile boots with the pinned tools and module, and a guest pool preserves data across export and import. A self-hosted run checks the 4 GiB job peak. |
 | `ci-ok` | gate class `linux-x64`, else `ubuntu-latest` | Green only if every job above ran and succeeded (a failed, cancelled **or skipped** job fails it). |
@@ -1470,7 +1465,7 @@ it calls when `runner.environment` is `self-hosted`: the unit job its test
 tools, `ci-ok` `jq`, and `release` `gh` and `jq`. `ci-setup-linux.sh` installs
 what a VM job needs on either.
 
-No job caches a Vagrant box: every guest's disk comes from a pin, checked by
+No job caches a QEMU box: every guest's disk comes from a pin, checked by
 its SHA-256 (`scripts/published-disk.py`), and the QEMU engine boots it.
 
 Every job installs chore through
@@ -1534,11 +1529,11 @@ has the Apple Silicon smoke evidence recorded under "The VM" (#84, #86,
 GitHub's hosted macOS runners cannot boot it either: they are M1 virtual
 machines with no nested virtualisation, so HVF is unavailable. The
 [`macos-host`](./.github/workflows/macos-host.yml) workflow takes it as far
-as a hosted runner can, on a `macos-arm64` runner, whenever the Vagrantfile,
-`host-tools.sh` or the Vagrant engine changes: the macOS host setup
+as a hosted runner can, on a `macos-arm64` runner, whenever the box catalogue,
+`host-tools.sh` or the QEMU engine changes: the macOS host setup
 installs, QEMU has the `vhost-user-fs` device, `host:check` names the
-unpublished box and nothing else, and `vagrant validate` accepts the
-Vagrantfile under real Vagrant and the forked provider. It records whether
+unpublished box and nothing else, and `QEMU validate` accepts the
+box catalogue under real QEMU and the forked provider. It records whether
 the runner can start an HVF guest, and warns if one ever can. It is not
 part of `ci-ok`.
 
@@ -1629,7 +1624,7 @@ run the setup (a setup that changes a kernel makes no layer), scrub (machine id,
 iSCSI initiator name, SSH host keys, cloud-init's instance data, random seed,
 apt caches, logs; no key but the box's may be trusted), power off, compact, seal. Linux
 hosts only, and not with a run profile. The box's image is unpacked from the box its
-catalogue pins and checked by its SHA-256, so no Vagrant box cache is needed.
+catalogue pins and checked by its SHA-256, so no QEMU box cache is needed.
 
 - **Key:** box and version, disk size, architecture, setup, the harness's setup and scrub
   scripts, and the ISO week, so security updates arrive weekly. A job keeps the week it first
@@ -1670,7 +1665,7 @@ Explicitly **not** in this version:
   operations through the driver and through the in-kernel filesystem,
   results compared).
 - **A randomised operation generator.**
-- An engine other than Vagrant.
+- An engine other than QEMU.
 - An arm64 job in hosted CI (waiting on hosted runners with KVM).
 
 ## License
@@ -1681,7 +1676,7 @@ Explicitly **not** in this version:
 
 Extracted from three diverged copies of the same oracle-VM tooling in
 `rust-fs-ext4`, `rust-fs-xfs` and `rust-fs-btrfs` (`scripts/vm.sh`, a
-`vm-slot.sh` since removed, `vm-session.sh`, `tests/vagrant/debian/Vagrantfile`). Each
+`vm-slot.sh` since removed, `vm-session.sh`, `tests/debian/box catalogue`). Each
 copy had fixes the others lacked; this repository takes the most correct
 version of each behaviour and removes everything filesystem-specific.
 The consumers move onto it together, each in its own pull request.

@@ -53,11 +53,6 @@ VIRTIOFSD_PORT_MIN=1.14.0.1
 # so the call hangs (#274). Ubuntu 24.04 packages 1.10.0.
 VIRTIOFSD_LINUX_MIN=1.14.0
 
-# The oldest forwarder plugin that stops what it starts. Before it, a watcher
-# outlives its VM with nothing left to end it (#164), and a host that boots VMs all
-# day collects them.
-NOTIFY_FORWARDER_MIN=0.7.7
-
 version_at_least() {
     # version_at_least <have> <want>: numeric, component by component, so
     # 1.14.0.1 is newer than 1.14.0 and 1.9 is older than 1.14.
@@ -73,22 +68,6 @@ version_at_least() {
     }'
 }
 
-check_vagrant() {
-    local install="$1" version
-    # Perl picks the SSH forward port at boot (#49); bash cannot bind one.
-    have perl || need "perl" "picks a free host port for the VM's SSH forward" "it ships with every macOS and Debian base install"
-    # The qemu engine (lib/engine-qemu.sh) runs QEMU itself.
-    [ "${FLTH_ENGINE:-vagrant}" != qemu ] || return 0
-    if ! have vagrant; then
-        need "vagrant (2.4 or newer)" "drives the VM" "$install"
-        return
-    fi
-    version="$(vagrant --version 2>/dev/null | awk '{print $2}')"
-    if ! printf '%s\n' "$version" | awk -F. '$1 > 2 || ($1 == 2 && $2 >= 4) { ok = 1 } END { exit !ok }'; then
-        need "vagrant 2.4 or newer (found '${version:-unreadable}')" "older releases are untested with the QEMU provider" "$install"
-    fi
-}
-
 check_macos() {
     if [ "$(uname -m)" != arm64 ]; then
         need "an Apple Silicon Mac" "the macOS path runs arm64 guests under HVF" "(not installable)"
@@ -98,7 +77,6 @@ check_macos() {
         need "homebrew" "installs the hypervisor and the sharing daemon" "see https://brew.sh"
         return
     fi
-    check_vagrant "brew install --cask hashicorp/tap/hashicorp-vagrant"
     local f
     for f in qemu virtiofsd; do
         # `brew list`, not `command -v`: a stock qemu satisfies PATH while
@@ -134,34 +112,6 @@ check_macos() {
             fi
         fi
     fi
-    if have vagrant; then
-        local p plugins said rc=0
-        # Its errors are kept with its list: every read below is anchored on a
-        # plugin's name at the start of a line, and a failure needs them (#261).
-        plugins="$(vagrant plugin list 2>&1)" || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            # A list that could not be read says nothing about what is installed.
-            said="$(printf '%s\n' "$plugins" | head -n 5 | tr '\n' ' ' | sed 's/ *$//')"
-            need "a working 'vagrant plugin list'" \
-                "it failed (exit $rc), so which plugins are installed is unknown: ${said:-it printed nothing}" \
-                "run 'vagrant plugin list' to see why; 'vagrant plugin repair' rebuilds a broken plugin set"
-            return
-        fi
-        for p in vagrant-qemu-christhomas vagrant-notify-forwarder-christhomas; do
-            printf '%s\n' "$plugins" | grep "^$p " >/dev/null ||
-                need "$p" "the macOS QEMU provider and its required companion" "vagrant plugin install $p"
-        done
-        v="$(printf '%s\n' "$plugins" | sed -n 's/^vagrant-notify-forwarder-christhomas (\([0-9][0-9.]*\)[,)].*/\1/p')"
-        if printf '%s\n' "$plugins" | grep '^vagrant-notify-forwarder-christhomas ' >/dev/null &&
-            { [ -z "$v" ] || ! version_at_least "$v" "$NOTIFY_FORWARDER_MIN"; }; then
-            need "vagrant-notify-forwarder-christhomas $NOTIFY_FORWARDER_MIN or newer (found '${v:-unreadable}')" \
-                "older releases leave a watcher running for every folder of every VM after it stops" \
-                "vagrant plugin update vagrant-notify-forwarder-christhomas"
-        fi
-        # The box is not checked for: it is published as a public GitHub
-        # release, which the Vagrantfile names as its URL, so the first
-        # boot on a Mac fetches it (#8).
-    fi
     # Under TCG a Mac boots the Debian cloud box of either architecture: the
     # emulator for it, and for an arm64 guest the UEFI firmware Homebrew's QEMU
     # ships (FLTH_QEMU_DIR names another directory).
@@ -179,7 +129,7 @@ check_macos() {
 }
 
 # The virtiofsd the engine starts, in its order of choice
-# (engine_vagrant_virtiofsd in lib/engine-common.sh; tests/host-tools-linux.sh
+# (engine_virtiofsd in lib/engine-common.sh; tests/host-tools-linux.sh
 # holds the two to the same order).
 engine_virtiofsd() {
     local candidate
@@ -198,7 +148,6 @@ check_linux() {
         x86_64) qemu="qemu-system-x86_64"; pkg="qemu-system-x86" ;;
         *) need "a supported CPU (aarch64 or x86_64, found $arch)" "guests run at the host's architecture" "(not installable)"; return ;;
     esac
-    check_vagrant "HashiCorp's apt repository (x86_64), or Vagrant 2.4.x from source on arm64 — see README 'Host setup'"
     have "$qemu" || need "$qemu" "the hypervisor" "apt-get install $pkg"
     have qemu-img || need "qemu-img" "creates the VM's disk overlay" "apt-get install qemu-utils"
     # Each run's tree is attached to the running guest over virtiofs (#222), by
@@ -215,10 +164,7 @@ check_linux() {
                 "$vfs_install"
         fi
     fi
-    if [ "${FLTH_ENGINE:-vagrant}" = qemu ]; then
-        # The qemu engine falls back to TCG, and says so at boot.
-        :
-    elif [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
+    if [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
         if [ ! -e "$kvm" ]; then
             need "$kvm" "hardware acceleration for the default Linux guest" "enable KVM for this host (kvm module / nested virtualisation)"
         elif [ ! -r "$kvm" ] || [ ! -w "$kvm" ]; then
@@ -231,9 +177,6 @@ check_linux() {
             [ -r "$f" ] || need "$f" "UEFI firmware for the arm64 guest (FLTH_FIRMWARE_CODE / FLTH_FIRMWARE_VARS override the paths)" "apt-get install qemu-efi-aarch64"
         done
     fi
-    # The stock vagrant-qemu plugin is checked by the Vagrantfile itself,
-    # which can see a plugin loaded through a bundler Gemfile as well as
-    # one from `vagrant plugin install`; `vagrant plugin list` cannot.
 }
 
 host="$(uname -s)"

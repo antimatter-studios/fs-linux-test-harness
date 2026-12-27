@@ -11,7 +11,7 @@ set -euo pipefail
 MINS="${1:-}"
 HOLD=/run/fs-linux-test-harness-held
 
-# Validated again here, although the Vagrantfile validated it: this is a
+# Validated again here, although the harness validated it: this is a
 # root shell, and the check costs one line.
 case "$MINS" in
     '' | *[!0-9]* | 0*) echo "deadline: minutes must be a positive integer, got '$MINS'" >&2; exit 1 ;;

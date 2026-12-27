@@ -10,15 +10,10 @@ name: macos-host
 # not pretend to: what it proves is everything short of the boot.
 #
 #   setup      the README's macOS host setup installs on a real Apple
-#              Silicon Mac: Vagrant, the tap's QEMU and virtiofsd, the two
-#              forked plugins.
+#              Silicon Mac: the tap's QEMU and virtiofsd.
 #   qemu       that QEMU has the vhost-user-fs device virtiofs needs, and
 #              virtiofsd runs.
-#   host:check scripts/host-tools.sh on real macOS names the box, and
-#              nothing else, as missing.
-#   validate   vagrant/Vagrantfile loads under real Vagrant with the real
-#              forked provider and passes its config validation. The unit
-#              tier only evaluates it under a stand-in for Vagrant's DSL.
+#   host:check scripts/host-tools.sh on real macOS names every requirement.
 #   hvf        whether this runner can start an HVF guest, recorded. A
 #              warning, not a failure, if it ever can: the boot can then
 #              be attempted here. Measured 2026-10-02 on image
@@ -32,9 +27,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - vagrant/**
+      - guest/**
+      - guest-disks/boxes/**
       - scripts/host-tools.sh
-      - scripts/lib/engine-vagrant.sh
+      - scripts/lib/engine-qemu.sh
       - scripts/lib/engine-common.sh
       - .github/workflows/macos-host.yml
 
@@ -80,12 +76,9 @@ jobs:
           set -euo pipefail
           uname -sm
           sw_vers
-          brew install --cask hashicorp/tap/hashicorp-vagrant
           brew install antimatter-studios/tap/qemu antimatter-studios/tap/virtiofsd
-          vagrant plugin install vagrant-qemu-christhomas
-          vagrant plugin install vagrant-notify-forwarder-christhomas --plugin-version 0.7.7
-          vagrant --version
-          vagrant plugin list
+          qemu-system-aarch64 --version | head -1
+          virtiofsd --version
 
       - name: QEMU can serve a virtiofs share
         run: |
@@ -95,44 +88,15 @@ jobs:
             { echo "::error::this QEMU has no vhost-user-fs device; the macOS shares need it"; exit 1; }
           virtiofsd --version
 
-      # The box is published (#8): the first boot fetches it from its
-      # public release, so a Mac with the tools above is ready without it.
       - name: host:check finds every requirement present
         run: |
           set +e -uo pipefail  # the step shell has -e; these read a status
           out="$(bash scripts/host-tools.sh 2>&1)"; rc=$?
           printf '%s\n' "$out"
           if [ "$rc" -ne 0 ] || ! grep -qF 'all present (Darwin arm64)' <<<"$out"; then
-            echo "::error::expected every requirement present, the box being fetched on first boot (exit $rc)"
+            echo "::error::expected every requirement present, every requirement present (exit $rc)"
             exit 1
           fi
-
-      - name: The box's public release answers without credentials
-        run: |
-          set -euo pipefail
-          code=$(curl -sIL -o /dev/null -w '%{http_code}' \
-            https://github.com/christhomas/vagrant-rpi-bookworm-arm64/releases/download/v1.0.0/rpi-arm64.box)
-          [ "$code" = 200 ] || { echo "::error::the box's release answered $code"; exit 1; }
-
-      - name: The Vagrantfile validates under real Vagrant and the forked provider
-        env:
-          VAGRANT_DEFAULT_PROVIDER: qemu
-          FLTH_VM_NAME: macos-host
-          FLTH_VM_MEMORY: 2G
-          FLTH_VM_CPUS: "2"
-          FLTH_VM_DISK: 16G
-          FLTH_VM_SSH_PORT: "50222"
-          FLTH_VM_DEADLINE_MINUTES: "30"
-          FLTH_VM_GUEST: debian-12
-          FLTH_VM_DISPOSABLE: "1"
-        run: |
-          set -euo pipefail
-          export VAGRANT_DOTFILE_PATH="$RUNNER_TEMP/machine/vagrant"
-          export FLTH_VM_QMP="$RUNNER_TEMP/qmp.sock" FLTH_VM_SLOTS=32 FLTH_VM_MEM_DIR="$RUNNER_TEMP/mem"
-          export FLTH_VM_CONSOLE_LOG="$RUNNER_TEMP/machine/console.log"
-          mkdir -p "$VAGRANT_DOTFILE_PATH" "$FLTH_VM_MEM_DIR"
-          cd vagrant
-          vagrant validate
 
       - name: Can this runner start an HVF guest?
         run: |

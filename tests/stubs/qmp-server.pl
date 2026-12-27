@@ -1,7 +1,7 @@
 #!/usr/bin/env perl
 #
 # qmp-server.pl <socket> <slots> [<owner pid>] — a stand-in for QEMU's QMP, for the tests that
-# drive the real engine with no QEMU (#222). It answers what engine-vagrant.sh asks:
+# drive the real engine with no QEMU (#222). It answers what engine-common.sh asks:
 # the root ports flth_rp1..<slots> and the devices added since, as
 # /machine/peripheral's children; a device's parent_bus; chardev-add and -remove;
 # device_add and device_del, which removes the device at once, as q35's ACPI unplug

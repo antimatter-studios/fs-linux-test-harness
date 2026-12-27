@@ -132,7 +132,7 @@ flth_apt_missing() {
     local pkg policy missing=""
     local -a pkgs=()
     shift
-    # A version or release pinned to a name (`vagrant=2.4.9-*`) is the name's.
+    # A version or release pinned to a name (`ruby=3.3.*`) is the name's.
     for pkg in "$@"; do
         case "$pkg" in -*) ;; *) pkg="${pkg%%=*}"; pkgs+=("${pkg%%/*}") ;; esac
     done

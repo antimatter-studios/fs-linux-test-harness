@@ -44,7 +44,7 @@ flth_resolve_vm_memory() {
         CFG_vm_memory="${FLTH_GUEST_MEM}M"
     fi
     # The shared cache setting controls translations only. The RAM ratio is
-    # kept for callers that explicitly opt into the Vagrant-specific limit.
+    # kept for callers that explicitly opt into the engine-specific limit.
     if [ "${FLTH_ACCELERATOR:-}" = tcg ] && [ -z "${FLTH_VM_MEM+x}" ]; then
         FLTH_QEMU_TB_LIMIT_MIB="$(flth_tcg_cache_mib)" || return
         return 0

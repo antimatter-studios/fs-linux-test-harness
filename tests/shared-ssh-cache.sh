@@ -9,9 +9,9 @@ make_consumer "$SANDBOX/one" ssh-cache-one
 make_consumer "$SANDBOX/two" ssh-cache-two
 
 legacy="$FLTH_CACHE_DIR/machines/shared-debian-12"
-mkdir -p "$legacy/vagrant/machines/default/qemu"
+mkdir -p "$legacy/legacy/machines/default/qemu"
 touch "$legacy/disk-tmp-ready"
-printf 'prepared guest key\n' > "$legacy/vagrant/machines/default/qemu/private_key"
+printf 'prepared guest key\n' > "$legacy/legacy/machines/default/qemu/private_key"
 
 machine_for() {
     (cd "$1" && "$REPO/scripts/vm.sh" config) | sed -n 's/^machine=//p'
@@ -24,7 +24,7 @@ check_eq "$(machine_for "$SANDBOX/two")" "$machine" \
     'consumers with the same boot contract still share one machine'
 check_eq "$(test -f "$machine/disk-tmp-ready" && echo ready)" '' \
     'the marked legacy disk is never taken as a prepared current disk'
-check_eq "$(cat "$legacy/vagrant/machines/default/qemu/private_key")" 'prepared guest key' \
+check_eq "$(cat "$legacy/legacy/machines/default/qemu/private_key")" 'prepared guest key' \
     'the legacy cache and its key are left intact'
 
 finish shared-ssh-cache

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/qemu-boot-overlay.sh, the QEMU wrapper FLTH_DIRECT_OVERLAY=1 puts in
-# front of a disposable boot (vagrant/Vagrantfile, qemu_bin).
+# front of a disposable boot (the engine wrapper).
 #
 # Nothing boots: stand-ins for qemu-img and QEMU record what they were given.
 # What is pinned: a disposable disk's drive becomes a per-boot qcow2 overlay

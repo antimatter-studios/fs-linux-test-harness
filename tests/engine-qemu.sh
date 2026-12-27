@@ -3,15 +3,14 @@
 # engine-qemu.sh — scripts/lib/engine-qemu.sh (#355) against a stand-in
 # `qemu-system-*`, `qemu-img`, `ssh`, `ps`, `pgrep` and `uname`.
 #
-# What is pinned: the QEMU command line is the one vagrant-qemu and the
-# Vagrantfile built, with the binary named after the guest's architecture and the
-# accelerator KVM, HVF on macOS, or TCG when asked or for another architecture;
+# What is pinned: the QEMU command line has the binary named after the guest's
+# architecture and the accelerator KVM, HVF on macOS, or TCG when asked or for
+# another architecture;
 # an aarch64 guest on virt with UEFI and variables of its own; the engine's
 # records (pid, SSH port, created) under FLTH_STATE_DIR; the published base is never written, a
 # disposable boot's overlay is gone once QEMU has it, and --persist keeps one;
-# the four states, with `unknown` for an unread process table and for a guest the
-# other engine booted (both ways round), and no second QEMU beside a running one;
-# what the Vagrantfile provisioned is run in the guest in its order; a stop is
+# the four states, with `unknown` for an unread process table, and no second
+# QEMU beside a running one; the guest provisioning runs in its order; a stop is
 # confirmed by the state; and a run's tree is attached and detached over the
 # stand-in QMP. A real guest is the smoke run's.
 set -uo pipefail
@@ -129,12 +128,10 @@ check_eq "$(state)" absent "a machine never booted is absent"
 
 # --- the engine switch ------------------------------------------------------------
 
-check_eq "$(FLTH_ENGINE=vagrant bash -c '. "$1/scripts/lib/common.sh"; type -t engine_qemu_args || echo none' _ "$REPO")" none \
-    "FLTH_ENGINE=vagrant keeps the Vagrant engine"
-check_eq "$(bash -c 'unset FLTH_ENGINE; . "$1/scripts/lib/common.sh"; type -t engine_qemu_args || echo none' _ "$REPO")" none \
-    "and Vagrant is the default"
+check_eq "$(bash -c 'unset FLTH_ENGINE; . "$1/scripts/lib/common.sh"; type -t engine_qemu_args || echo none' _ "$REPO")" function \
+    "QEMU is the only engine and the default"
 out="$(FLTH_ENGINE=bogus bash -c '. "$1/scripts/lib/common.sh"; . "$1/scripts/lib/engine.sh"' _ "$REPO" 2>&1)"
-check_contains "$out" "FLTH_ENGINE must be vagrant or qemu" "an unknown engine is refused by name"
+check_contains "$out" "FLTH_ENGINE must be qemu" "an unknown engine is refused by name"
 
 # --- no published disk ------------------------------------------------------------
 
@@ -144,7 +141,7 @@ check_contains "$out" "FLTH_ENGINE must be vagrant or qemu" "an unknown engine i
 HARNESS="$SANDBOX/harness"
 mkdir -p "$HARNESS/guest-disks"
 ln -sfn "$REPO/scripts" "$HARNESS/scripts"
-ln -sfn "$REPO/vagrant" "$HARNESS/vagrant"
+ln -sfn "$REPO/guest" "$HARNESS/guest"
 printf '{"manifest_digest": "UNPUBLISHED"}\n' > "$HARNESS/guest-disks/$CFG_vm_guest-amd64.json"
 
 check_eq "$(FLTH_HARNESS="$HARNESS" up)" 1 "with no published disk the qemu engine does not boot"
@@ -174,7 +171,7 @@ check_eq "$(cat "$STUBDIR/disk-at-start" 2>/dev/null)" present "QEMU is given th
 check_eq "$([ -e "$RUN_DISK" ] && echo kept || echo gone)" gone "and it is unlinked once QEMU has it, so it goes with QEMU however it stops"
 check_eq "$(cat "$BASE")|$([ -w "$BASE" ] && echo writable || echo read-only)" "base|read-only" "the base is untouched and read-only"
 check_eq "$(cat "$STUBDIR/qemu-env")" "TMPDIR=$(engine_overlay_dir)" "QEMU's TMPDIR is the harness's overlay directory"
-check_eq "$(arg_after -machine)" "q35,accel=kvm" "q35 with KVM, as the Vagrantfile asked"
+check_eq "$(arg_after -machine)" "q35,accel=kvm" "q35 with KVM"
 check_eq "$(arg_after -cpu)" host "the host's CPU"
 check_eq "$(arg_after -smp)" "cpus=$CFG_vm_cpus,sockets=1,cores=$CFG_vm_cpus,threads=1" "the provider's smp"
 check_eq "$(arg_after -m)" "$CFG_vm_memory" "the profile's memory"
@@ -218,7 +215,7 @@ for step in cloud-init disk-tmp apt-ready online-discard late-writeback deadline
     check_contains "$(cat "$SANDBOX/up-err")" "provisioning: $step" "provisioning step $step runs"
 done
 check_eq "$(grep -o 'provisioning: [a-z-]*' "$SANDBOX/up-err" | cut -d' ' -f2 | paste -sd, -)" \
-    "cloud-init,disk-tmp,apt-ready,online-discard,late-writeback,deadline" "in the Vagrantfile's order"
+    "cloud-init,disk-tmp,apt-ready,online-discard,late-writeback,deadline" "in their order"
 
 # --- never two at once ------------------------------------------------------------
 
@@ -231,7 +228,7 @@ rm -f "$STUBDIR/ps-fails"
 
 # --- the monitor ------------------------------------------------------------------
 
-check_eq "$(engine_vagrant_monitor 'info status' >/dev/null 2>&1; echo $?)" 1 "the monitor socket is found on the command line (none listens here)"
+check_eq "$(engine_monitor 'info status' >/dev/null 2>&1; echo $?)" 1 "the monitor socket is found on the command line (none listens here)"
 
 # --- a run's tree -----------------------------------------------------------------
 
@@ -278,20 +275,6 @@ check_contains "$(cat "$SANDBOX/up-err")" "did not answer SSH" "and says so"
 rm -f "$STUBDIR/ssh-exit"
 engine_down --force >/dev/null 2>&1
 check_eq "$(state)" stopped "a forced down kills QEMU at once"
-
-# --- the other engine's guest ---------------------------------------------------
-
-# Not a job of this shell's, so its end is not announced.
-(/bin/sleep 600 >/dev/null 2>&1 & echo $! > "$STUBDIR/pid")
-printf 'qemu-system-x86_64 -drive if=virtio,id=disk0,format=qcow2,file=%s/vagrant/machines/default/qemu/vq_x/linked-box.img\n' "$FLTH_MACHINE_DIR" > "$STUBDIR/ps-line"
-check_eq "$(state)" unknown "a guest Vagrant booted for this machine is unknown to the qemu engine"
-check_contains "$(engine_state 2>&1 >/dev/null)" "Vagrant engine booted" "which says why"
-check_eq "$(up)" 1 "and no guest is booted beside it"
-printf 'qemu-system-x86_64 -pidfile %s/qemu.pid\n' "$ID" > "$STUBDIR/ps-line"
-check_eq "$(FLTH_ENGINE=vagrant bash -c '. "$1/scripts/lib/common.sh"; flth_load; ENGINE_VAGRANT_LOCK_TRIES=0; engine_state 2>/dev/null' _ "$REPO" | tail -n 1)" unknown \
-    "and the Vagrant engine reads a guest the qemu engine booted as unknown"
-stand_in_gone
-: > "$STUBDIR/ps-line"
 
 # --- --persist ------------------------------------------------------------------
 
@@ -404,7 +387,8 @@ check_contains "$(cat "$SANDBOX/up-err")" "$SANDBOX/nofw/edk2-aarch64-code.fd is
 RPI_HARNESS="$SANDBOX/rpi-harness"
 mkdir -p "$RPI_HARNESS/guest-disks" "$STUBDIR/rpi"
 cp -R "$REPO/scripts" "$RPI_HARNESS/scripts"
-ln -s "$REPO/vagrant" "$RPI_HARNESS/vagrant"
+ln -s "$REPO/guest" "$RPI_HARNESS/guest"
+ln -s "$REPO/guest-disks/rpi-insecure-key" "$RPI_HARNESS/guest-disks/rpi-insecure-key"
 cat > "$RPI_HARNESS/scripts/published-disk.py" <<'STUB_PD'
 import os, sys
 if sys.argv[4:6] != ["rpi", "aarch64"]:
@@ -417,9 +401,6 @@ printf 'initrd\n' > "$STUBDIR/rpi/initrd.img"
 printf 'root=/dev/vda2 console=ttyAMA0\n' > "$STUBDIR/rpi/cmdline"
 printf 'base\n' > "$STUBDIR/rpi/disk.qcow2"
 rm -f "$FLTH_MACHINE_DIR/published-base"
-mkdir -p "$SANDBOX/vagrant-home"
-printf 'fixture private key\n' > "$SANDBOX/vagrant-home/insecure_private_key"
-export VAGRANT_HOME="$SANDBOX/vagrant-home"
 : > "$STUBDIR/qemu-args"
 : > "$STUBDIR/ssh-stdin"
 check_eq "$(FLTH_HARNESS="$RPI_HARNESS" FLTH_QEMU_ACCEL='' up)" 0 "a Mac boots the Pi's published guest disk under HVF"
@@ -437,12 +418,12 @@ check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kerne
 check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
 check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
 check_lacks "$(cat "$STUBDIR/ssh-stdin")" "cloud-init status --wait" "with no cloud-init wait, as the Pi box has none"
-check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's vagrant user"
-check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $SANDBOX/vagrant-home/insecure_private_key" "with the key the box trusts"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's login user"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $RPI_HARNESS/guest-disks/rpi-insecure-key" "with the key the box trusts"
 check_contains "$(cat "$STUBDIR/ssh-stdin")" "set -- verify" "verifying the Pi's disk scratch"
 engine_down >/dev/null 2>&1
 rm -f "$STUBDIR/os" "$STUBDIR/arch"
-unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS VAGRANT_HOME
+unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS
 export FLTH_GUEST_ARCH=x86_64
 
 # --- what a boot leaves on the host ---------------------------------------------

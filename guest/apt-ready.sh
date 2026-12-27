@@ -6,7 +6,7 @@
 #
 # WHY. A consumer's setup script installs its tooling with apt, and apt
 # fails at once on a held dpkg lock. The macOS box
-# (christhomas/vagrant-rpi-bookworm-arm64) ships Raspberry Pi OS's
+# (the Pi box image) ships Raspberry Pi OS's
 # first-boot dialog, userconfig.service, which waits for a keyboard that
 # a headless VM does not have and holds the lock for ever. So it is
 # disabled, stopped and masked here. Automatic update services and their

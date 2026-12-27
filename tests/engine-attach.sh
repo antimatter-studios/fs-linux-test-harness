@@ -32,7 +32,7 @@ RUNS="$SANDBOX/guest-runs"
 # The guest is up while $SANDBOX/alive exists, and what is asked of it is logged.
 : > "$SANDBOX/alive"
 engine_alive() { [ -f "$SANDBOX/alive" ]; }
-# A Debian box's vagrant user is 1000.
+# A Debian box's login user is 1000.
 engine_run() {
     printf '%s\n' "$1" >> "$RUNS"
     case "$1" in *'id -u'*) printf '1000 1000\n' ;; esac
@@ -56,11 +56,11 @@ check_eq "$(engine_tree_slot run-one)" 1 "on the first free slot"
 check_eq "$(engine_tree_record run-one tree)" "$SANDBOX/tree-one" "the record names the tree it serves"
 check_eq "$(engine_tree_record run-one pid)" "$(pid_of run-one)" "and its virtiofsd's pid"
 check_eq "$(engine_tree_record run-none tree)" "" "a run with no record has neither"
-check_contains "$(cat "$QMP_LOG")" '"execute":"chardev-add","arguments":{"id":"c-run-one","backend":{"type":"socket","data":{"addr":{"type":"unix","data":{"path":"'"$(engine_vagrant_vfs_socket run-one)"'"}},"server":false}}}' \
+check_contains "$(cat "$QMP_LOG")" '"execute":"chardev-add","arguments":{"id":"c-run-one","backend":{"type":"socket","data":{"addr":{"type":"unix","data":{"path":"'"$(engine_vfs_socket run-one)"'"}},"server":false}}}' \
     "QEMU connects a chardev to the run's own daemon socket"
 check_contains "$(cat "$QMP_LOG")" '"driver":"vhost-user-fs-pci","id":"fs-run-one","chardev":"c-run-one","tag":"run-one","bus":"flth_rp1"' \
     "and adds the device on that slot's root port, tagged with the run id"
-vfs_args="$(cat "$(engine_vagrant_vfs_socket run-one).args")"
+vfs_args="$(cat "$(engine_vfs_socket run-one).args")"
 check_contains "$vfs_args" "--shared-dir=$SANDBOX/tree-one" "the daemon serves the run's tree"
 check_contains "$vfs_args" "--sandbox=none" "with no sandbox, as the host user"
 check_contains "$vfs_args" "--inode-file-handles=never" "no file handles"
@@ -121,17 +121,17 @@ check_contains "$(cat "$RUNS")" "echo 0 > /sys/bus/pci/slots/1/power" "on macOS 
 check_eq "$(qmp_lines device_del)" 1 "and a guest that did not is asked with device_del, after a wait"
 check_eq "$(( SECONDS - t0 >= 2 ))" 1 "of about three seconds"
 engine_attach_tree run-mac "$SANDBOX/tree-one" 2>/dev/null
-check_contains "$(cat "$(engine_vagrant_vfs_socket run-mac).args")" "--thread-pool-size=1" \
+check_contains "$(cat "$(engine_vfs_socket run-mac).args")" "--thread-pool-size=1" \
     "a macOS daemon has one thread: the port switches credentials process-wide"
-check_eq "$(engine_vagrant_guest_ids)" "1001 1001" "the Mac's own box has its vagrant user at 1001"
+check_eq "$(engine_guest_ids)" "1001 1001" "the Mac's own box has its login user at 1001"
 
 # --- macOS under TCG: the Debian cloud box, as on Linux ------------------------------
 
 export FLTH_ACCELERATOR=tcg
 rm -f "$FLTH_MACHINE_DIR/guest-ids"
 : > "$RUNS"
-check_eq "$(engine_vagrant_guest_ids)" "1000 1000" "under TCG a Mac asks the Debian box for its vagrant user's ids"
-check_eq "$(engine_vagrant_guest_ids)" "1000 1000" "  and keeps the answer"
+check_eq "$(engine_guest_ids)" "1000 1000" "under TCG a Mac asks the Debian box for its login user's ids"
+check_eq "$(engine_guest_ids)" "1000 1000" "  and keeps the answer"
 check_eq "$(grep -c 'id -u' "$RUNS" | tr -d ' ')" 1 "  asking only once"
 engine_attach_tree run-tcg "$SANDBOX/tree-two" 2>/dev/null
 : > "$QMP_LOG"
@@ -146,7 +146,7 @@ unset FLTH_TEST_UNAME
 
 mac_pid="$(pid_of run-mac)"
 rm -f "$SANDBOX/alive"
-engine_vagrant_forget_attached
+engine_forget_attached
 ticks=0
 while alive "$mac_pid" && [ "$ticks" -lt 50 ]; do /bin/sleep 0.1; ticks=$((ticks + 1)); done
 check_eq "$(alive "$mac_pid" && echo alive || echo gone)" gone "once the guest has gone, every daemon is stopped"

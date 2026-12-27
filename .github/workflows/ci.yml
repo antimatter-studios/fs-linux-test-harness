@@ -4,9 +4,9 @@ name: CI
 #
 #   unit-linux,     every script parses and is shellcheck-clean; the config
 #   unit-macos      parser, the shared guest's orchestration (against a
-#                   stub engine), the session rules, the Vagrant engine
-#                   (against stub vagrant/ssh/ps), the guest deadline, the
-#                   Vagrantfile for every host, and the no-filesystem-
+#                   stub engine), the session rules, the QEMU engine
+#                   (against stub QEMU/ssh/ps), the guest deadline, and the
+#                   no-filesystem-
 #                   specifics contract — all without a VM.
 #   smoke-x86_64    a REAL VM boots under KVM through the harness, a
 #                   consumer's setup installs its tooling inside it, a
@@ -344,7 +344,7 @@ jobs:
       - uses: ./.github/actions/install-virtiofsd
       # The same script every consumer's CI runs from its sibling
       # checkout: KVM access and QEMU, pinned. Every leg that boots a guest
-      # takes its disk from a pin, so none asks the script for a Vagrant box.
+      # takes its disk from a pin, so none asks the script for a box.
       - name: KVM and QEMU
         run: scripts/ci-setup-linux.sh
       - name: chore host:check
@@ -400,7 +400,7 @@ jobs:
     runs-on: ${{ needs.layer-x86_64-gate.outputs.runner }}
     timeout-minutes: 45
     env:
-      # THE ENGINE, WITHOUT VAGRANT: the layer's box image comes from the box
+      # THE ENGINE: the layer's box image comes from the box
       # its catalogue pins, and the engine builds and boots the layer.
       FLTH_ENGINE: qemu
       FLTH_VM_GUEST: debian-12
@@ -469,7 +469,7 @@ jobs:
       #
       # THE GUEST COMES FROM THE CONSUMER'S CONFIG, NOT FROM AN ENVIRONMENT:
       # the QEMU engine boots the guest its `[vm] guest` names and exports
-      # FLTH_VM_GUEST from it, which is the Vagrant path's to read. A leg
+      # FLTH_VM_GUEST from it. A leg
       # that set the environment alone booted debian-12's disk under its
       # debian-13 legs (run 49076223971), so each guest has its own copy of
       # the consumer's config here, as tests/smoke.sh gives one (#70).
@@ -484,7 +484,7 @@ jobs:
         # A separate runner job for each cap gives each trial its own cgroup peak.
         include: ${{ inputs.tcg_memory_trial && fromJSON('[{"boot":{"guest":"debian-12","config":"fs-linux-test-harness.toml"},"arch":"aarch64","trial":"default"},{"boot":{"guest":"debian-12","config":"fs-linux-test-harness.toml"},"arch":"aarch64","trial":"256"}]') || fromJSON('[]') }}
     env:
-      # THE ENGINE, WITHOUT VAGRANT: the guests' base disks are published, so
+      # THE ENGINE: the guests' base disks are published, so
       # the QEMU engine boots them here too, on a runner pod with no KVM.
       FLTH_ENGINE: qemu
       FLTH_ACCELERATOR: tcg

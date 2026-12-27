@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# deadline.sh — vagrant/guest/deadline.sh, the guest's own poweroff timer,
+# deadline.sh — guest/deadline.sh, the guest's own poweroff timer,
 # run here against a stubbed `shutdown` and a fake /run.
 #
 # The defects this pins were all silent: a backgrounded `shutdown` that
@@ -10,7 +10,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 
-SCRIPT="$REPO/vagrant/guest/deadline.sh"
+SCRIPT="$REPO/guest/deadline.sh"
 
 # run_deadline <minutes> <shutdown exit|NONE> <armed|unarmed|nosystemd> <held|free>
 run_deadline() {

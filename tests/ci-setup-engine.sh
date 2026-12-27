@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 #
-# ci-setup-engine.sh — the engine a CI runner boots on (#416). Since #397,
-# scripts/ci-setup-linux.sh installs no Vagrant, and every guest comes from a
-# pin, which is the QEMU engine's. The engine still defaults to Vagrant, so a
-# consumer that set no FLTH_ENGINE took v0.15.0 and failed in host-tools.sh
-# ("missing: vagrant") before any test ran. The setup's "Engine" group decides
-# the engine for the runner: unset is the QEMU engine, for host-tools.sh and,
-# through $GITHUB_ENV, for every later step; an engine the setup cannot serve
-# is refused there, naming itself.
+# ci-setup-engine.sh — the engine a CI runner boots on (#416). The QEMU engine
+# is the only engine (#355), and the setup's "Engine" group makes an unset
+# engine qemu for host-tools.sh and, through $GITHUB_ENV, every later step; any
+# other engine is refused there, naming itself.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
@@ -47,10 +43,10 @@ check_eq "$rc" 0 "the QEMU engine is accepted"
 check_contains "$out" "engine=qemu" "the QEMU engine stays the QEMU engine"
 check_eq "$env_file" "FLTH_ENGINE=qemu" "the QEMU engine is passed on"
 
-FLTH_ENGINE=vagrant run_setup
-check_eq "$rc" 1 "the Vagrant engine is refused: the setup installs no Vagrant"
-check_contains "$out" "FLTH_ENGINE=vagrant" "the refusal names the engine asked for"
-check_contains "$out" "#397" "the refusal names why"
+FLTH_ENGINE=xen run_setup
+check_eq "$rc" 1 "another engine is refused: qemu is the only engine"
+check_contains "$out" "FLTH_ENGINE=xen" "the refusal names the engine asked for"
+check_contains "$out" "#355" "the refusal names why"
 check_eq "$env_file" "" "a refused engine passes nothing on"
 
 unset GITHUB_ENV

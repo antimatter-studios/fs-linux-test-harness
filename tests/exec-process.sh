@@ -21,10 +21,10 @@ chmod +x "$PROCESS_STUB/bin/pgrep" "$PROCESS_STUB/bin/ps"
 export PATH="$PROCESS_STUB/bin:$PATH"
 . "$REPO/scripts/lib/common.sh"
 
-identity="$SANDBOX/machine.with[characters]/vagrant"
+identity="$SANDBOX/machine.with[characters]/qemu"
 # Candidates that are there: a ps that cannot read processes that exist is an
 # unreadable table, while one whose candidates have all gone is a QEMU that exited
-# (#205, tests/engine-vagrant.sh).
+# (#205, tests/engine-qemu.sh).
 /bin/sleep 300 >/dev/null 2>&1 &
 first=$!
 /bin/sleep 300 >/dev/null 2>&1 &

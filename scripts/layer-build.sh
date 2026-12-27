@@ -60,7 +60,7 @@ step_setup() {
 tmp=\"\$(mktemp)\"
 printf '%s\n' '$payload' | base64 -d > \"\$tmp\"
 export LAYER_SETUP_FILE=\"\$tmp\"
-$(cat "$FLTH_HARNESS/vagrant/guest/layer-setup.sh")
+$(cat "$FLTH_HARNESS/guest/layer-setup.sh")
 rm -f \"\$tmp\""
 }
 # THE KEY THE ENGINE SEEDED IS TAKEN OUT TOO: a layer keeps the box's key and
@@ -69,13 +69,13 @@ step_scrub() {
     local seed=""
     seed="$(engine_seed_key 2>/dev/null)" || seed=""
     engine_run "export FLTH_LAYER_SEED_KEY='$seed'
-$(cat "$FLTH_HARNESS/vagrant/guest/layer-scrub.sh")"
+$(cat "$FLTH_HARNESS/guest/layer-scrub.sh")"
 }
 # Over the connection already open: the scrub removed the guest's host keys, so no new one
 # can be made.
 step_down() {
     engine_run 'sync; systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' || return
-    engine_vagrant_confirm_poweroff || return
+    engine_confirm_poweroff || return
     engine_down "" >&2 || return
     built_down=1
 }

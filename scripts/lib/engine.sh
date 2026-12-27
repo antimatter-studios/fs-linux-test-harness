@@ -5,9 +5,8 @@
 #
 # Everything the harness decides — the hold, the reaper, the list of
 # suites, the setup stamp, stop confirmation — is written against the functions
-# below and nothing else. Vagrant is the only engine today; replacing it
-# means writing one file that defines these, and changing the line at
-# the bottom.
+# below and nothing else. QEMU is the only engine.
+#
 #
 #   engine_prepare             export whatever the engine reads; call
 #                              after flth_load, before anything else
@@ -84,7 +83,7 @@
 #   engine_guest_answers       exit 0 when the guest answers a new connection
 #                              within a limit, 3 when it answers and says it
 #                              is shutting down (systemd's `stopping`)
-#   engine_guest_report        what vagrant/guest/watchdog-probe.sh says in the
+#   engine_guest_report        what guest/watchdog-probe.sh says in the
 #                              guest, within a limit. Non-zero when the guest
 #                              did not answer in time.
 #   engine_overlay_dir         print the directory holding a disposable
@@ -95,17 +94,13 @@
 #                              guest to reach it, or nothing when it seeds
 #                              the box's own
 
-case "${FLTH_ENGINE:-vagrant}" in
-    vagrant)
-        # shellcheck source=scripts/lib/engine-vagrant.sh
-        . "$FLTH_HARNESS/scripts/lib/engine-vagrant.sh"
-        ;;
+case "${FLTH_ENGINE:-qemu}" in
     qemu)
         # shellcheck source=scripts/lib/engine-qemu.sh
         . "$FLTH_HARNESS/scripts/lib/engine-qemu.sh"
         ;;
     *)
-        echo "vm: FLTH_ENGINE must be vagrant or qemu, got '$FLTH_ENGINE'" >&2
+        echo "vm: FLTH_ENGINE must be qemu, got '$FLTH_ENGINE'" >&2
         return 1 2>/dev/null || exit 1
         ;;
 esac

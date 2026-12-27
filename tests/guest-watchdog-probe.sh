@@ -7,7 +7,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 require_guest_bash || exit 1
-PROBE="$REPO/vagrant/guest/watchdog-probe.sh"
+PROBE="$REPO/guest/watchdog-probe.sh"
 PROC="$SANDBOX/proc"
 RUNS="$SANDBOX/runs"
 BIN="$SANDBOX/bin"
@@ -120,7 +120,7 @@ check_lacks "$(cat "$PROBE")" "/cmdline" "or its command line"
 export FLTH_HARNESS="$REPO" FLTH_MACHINE_DIR="$SANDBOX/machine" FLTH_GUEST_RUNS="$RUNS"
 mkdir -p "$FLTH_MACHINE_DIR"
 echo 'Host default' > "$FLTH_MACHINE_DIR/ssh-config"
-. "$REPO/scripts/lib/engine-vagrant.sh"
+. "$REPO/scripts/lib/engine-qemu.sh"
 cat > "$BIN/ssh" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" > "$SSH_ARGS"
@@ -134,7 +134,7 @@ check_eq "$(engine_guest_report)" answered "it asks over ssh"
 check_eq "$(cat "$SSH_SCRIPT")" "$(cat "$PROBE")" "sending the probe"
 check_contains "$(cat "$SSH_ARGS")" "ControlPath=none" "on a connection of its own"
 # shellcheck disable=SC2034  # read by engine_guest_report
-ENGINE_VAGRANT_REPORT_LIMIT=1
+ENGINE_REPORT_LIMIT=1
 : > "$SSH_HANG"
 started=$SECONDS
 if { engine_guest_report >/dev/null; } 2>/dev/null; then

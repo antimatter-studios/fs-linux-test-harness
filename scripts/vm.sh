@@ -17,7 +17,7 @@
 #   vm.sh status           exit 0 when the VM is running, 1 otherwise
 #   vm.sh state            print running, stopped, absent or unknown (exit 0, 1, 1, 3)
 #   vm.sh ssh <cmd...>     run a command in the guest (the same as exec)
-#   vm.sh disk             fetch and verify the guest's published disk (FLTH_ENGINE=qemu)
+#   vm.sh disk             fetch and verify the guest's published disk
 #   vm.sh attach <dir>     attach a host folder to the running guest; print its run id
 #   vm.sh detach <run>     detach it
 #   vm.sh hold             keep the VM up: reap leaves it, the guest deadline is cancelled
@@ -58,7 +58,7 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE
 
 HOST_TOOLS="$FLTH_HARNESS/scripts/host-tools.sh"
 BOOT_ATTEMPTS=3
-# An emulated boot is given 1200 s each (the Vagrantfile), so it gets two.
+# An emulated boot is given 1200 s each, so it gets two.
 [ "${FLTH_ACCELERATOR:-}" != tcg ] || BOOT_ATTEMPTS=2
 BOOT_RETRY_WAIT=5
 # How long a box that will not arrive is waited for, in seconds (boot_engine).
@@ -666,7 +666,7 @@ save_boot_console() {
 }
 
 # A LOST CONNECTION SAYS WHAT STOPPED THE GUEST (#105). ssh's own failures are
-# status 255, Vagrant's settings carry `LogLevel FATAL` so ssh prints nothing about
+# status 255, ssh settings carry `LogLevel FATAL` so ssh prints nothing about
 # them, and the teardown that follows frees whatever could have told why. A guest
 # paused on a full host disk ended a consumer's run with a bare 255, two minutes
 # after QEMU had stopped it. So this looks while there is something to look at:
@@ -876,7 +876,7 @@ boot_engine() {
         [ "$attempt" -lt "$BOOT_ATTEMPTS" ] ||
         show_console || true
         if engine_ssh_boot_timeout; then
-            echo "vm: SSH authentication timed out during guest boot. Check that the prepared disk and its Vagrant SSH key belong to the same machine." >&2
+            echo "vm: SSH authentication timed out during guest boot. Check that the prepared disk and its SSH key belong to the same machine." >&2
             engine_down --force >/dev/null 2>&1 || true
             confirmed_stopped || true
             return 1
@@ -1010,12 +1010,9 @@ job_guests_mib() {
 host_memory_check() {
     local available others=0 source measured reserve accelerator="${FLTH_ACCELERATOR:-native}"
     local cache_limit="$FLTH_QEMU_TB_LIMIT_MIB"
-    if [ "${FLTH_ENGINE:-vagrant}" = qemu ]; then
-        accelerator="$(engine_qemu_accel_name)" || return
-        # Direct QEMU builds -accel with qemu-tcg-accel.sh. Use that helper's
-        # cache rule here too, before checking host headroom or recording a budget.
-        cache_limit=""
-    fi
+    accelerator="$(engine_qemu_accel_name)" || return
+    # Direct QEMU builds -accel with qemu-tcg-accel.sh. Use that helper's
+    # cache rule here too, before checking host headroom or recording a budget.
     [ -z "$HOST_MEMORY_RESERVE_MIB" ] || [[ "$HOST_MEMORY_RESERVE_MIB" =~ ^[0-9]{1,6}$ ]] || {
         echo "vm: FLTH_HOST_MEMORY_RESERVE_MIB must be a whole number of MiB, got $HOST_MEMORY_RESERVE_MIB" >&2
         return 1
@@ -1029,7 +1026,11 @@ host_memory_check() {
         return 1
     }
     [ "${GITHUB_ACTIONS:-}" != true ] || others="$(job_guests_mib)"
-    flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" ${cache_limit:+"$cache_limit"} || return
+    if { [ -n "$cache_limit" ] && [ "$cache_limit" != 0 ]; } || [ -n "${FLTH_VM_MEM+x}" ]; then
+        flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" "$cache_limit" || return
+    else
+        flth_qemu_memory_check "$accelerator" "$CFG_vm_memory" "$others" || return
+    fi
     mkdir -p "$FLTH_MACHINE_DIR" && printf '%s\n' "$FLTH_QEMU_TOTAL_MIB" > "$FLTH_MACHINE_DIR/qemu-memory-mib" || return
     while :; do
         read -r available source < <(host_memory_mib || true) || true
@@ -1667,11 +1668,8 @@ vm_state() {
     esac
 }
 
-# Fetch the guest's published base disk and verify its checksum. Only the QEMU
-# engine boots a published disk; Vagrant has its box.
+# Fetch the guest's published base disk and verify its checksum.
 vm_disk() {
-    declare -F engine_qemu_guest_base >/dev/null 2>&1 \
-        || flth_die "vm.sh disk needs FLTH_ENGINE=qemu: only that engine boots a published disk."
     engine_qemu_guest_base || return
     if [ -s "$FLTH_MACHINE_DIR/published-base" ]; then
         cat "$FLTH_MACHINE_DIR/published-base"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# online-discard.sh -- vagrant/guest/online-discard.sh, which has the guest's
+# online-discard.sh -- guest/online-discard.sh, which has the guest's
 # root give the blocks it frees back to the disposable overlay (#105), run here
 # against a stubbed `mount`. That it really shrinks the overlay is measured on a
 # real guest by tests/smoke.sh.
@@ -8,7 +8,7 @@ set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 new_sandbox
 
-SCRIPT="$REPO/vagrant/guest/online-discard.sh"
+SCRIPT="$REPO/guest/online-discard.sh"
 
 # run_discard <mount's exit status>
 run_discard() {

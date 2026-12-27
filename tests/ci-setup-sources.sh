@@ -5,7 +5,7 @@ set -uo pipefail
 new_sandbox
 
 mkdir -p "$SANDBOX/bin" "$SANDBOX/harness/scripts" "$SANDBOX/apt/sources.list.d"
-export APT_FIXTURE="$SANDBOX/apt" APT_CALLS="$SANDBOX/calls" VAGRANT_INSTALLED="$SANDBOX/vagrant"
+export APT_FIXTURE="$SANDBOX/apt" APT_CALLS="$SANDBOX/calls"
 export QEMU_INSTALL_ARGS="$SANDBOX/qemu-install-args"
 export PATH="$SANDBOX/bin:$PATH" FLTH_APT_ATTEMPTS=1 FLTH_VM_GUEST=debian-12
 unset FLTH_APT_SOURCES
@@ -14,7 +14,6 @@ sed "s@/dev/kvm@$SANDBOX/kvm@g; s@/etc/apt@$APT_FIXTURE@g; s@/usr/share/keyrings
     "$REPO/scripts/ci-setup-linux.sh" > "$SANDBOX/harness/scripts/ci-setup-linux.sh"
 mkdir -p "$SANDBOX/harness/scripts/lib"
 sed "s@/etc/apt@$APT_FIXTURE@g" "$REPO/scripts/lib/apt.sh" > "$SANDBOX/harness/scripts/lib/apt.sh"
-ln -s "$REPO/vagrant" "$SANDBOX/harness/vagrant"
 touch "$SANDBOX/kvm"
 printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble\nComponents: main\n' > "$APT_FIXTURE/sources.list.d/ubuntu.sources"
 printf 'deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n' > "$APT_FIXTURE/sources.list.d/microsoft.list"
@@ -36,7 +35,7 @@ for file in "$list" "$parts/"*.list "$parts/"*.sources; do
     [ ! -f "$file" ] || sources="$sources $(cat "$file")"
 done
 hosts=
-for host in archive.ubuntu.com apt.releases.hashicorp.com packages.microsoft.com; do
+for host in archive.ubuntu.com packages.microsoft.com; do
     case "$sources" in *"$host"*) hosts="$hosts $host" ;; esac
 done
 echo "$action:$hosts" >> "$APT_CALLS"
@@ -49,21 +48,13 @@ if [ "$action" = update ]; then
     done
 elif [[ " $* " = *" qemu-system-x86 "* ]]; then
     printf '%s\n' "$@" > "$QEMU_INSTALL_ARGS"
-elif [[ " $* " = *" vagrant="* ]]; then
-    [[ "$hosts" = *archive.ubuntu.com* && "$hosts" = *apt.releases.hashicorp.com* ]] || exit 100
-    touch "$VAGRANT_INSTALLED"
 fi
 STUB
 cat > "$SANDBOX/bin/apt-cache" <<'STUB'
 #!/usr/bin/env bash
 for arg in "$@"; do
-    case "$arg" in qemu-*|vagrant|ruby) printf '%s:\n  Candidate: 1.0\n' "$arg" ;; esac
+    case "$arg" in qemu-*|ruby) printf '%s:\n  Candidate: 1.0\n' "$arg" ;; esac
 done
-STUB
-cat > "$SANDBOX/bin/vagrant" <<'STUB'
-#!/usr/bin/env bash
-[ -f "$VAGRANT_INSTALLED" ] || exit 127
-case "$1" in --version) echo 'Vagrant 2.4.9' ;; plugin) echo 'vagrant-qemu (0.6.3)' ;; esac
 STUB
 printf '#!/usr/bin/env bash\nexec env "$@"\n' > "$SANDBOX/bin/sudo"
 printf '#!/usr/bin/env bash\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n' > "$SANDBOX/bin/uname"
@@ -79,7 +70,6 @@ chmod +x "$SANDBOX/bin/"* "$SANDBOX/harness/scripts/host-tools.sh"
 
 run_setup() {
     : > "$APT_CALLS"
-    rm -f "$VAGRANT_INSTALLED"
     out="$(FAIL_APT_HOST="$1" bash "$SANDBOX/harness/scripts/ci-setup-linux.sh" 2>&1)"
     rc=$?
     calls="$(cat "$APT_CALLS")"

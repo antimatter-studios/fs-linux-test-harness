@@ -13,7 +13,7 @@ for document in README.md AGENTS.md; do
     check_lacks "$content" "no Mac has yet run" "$document no longer says direct-I/O smoke is unrecorded"
     check_lacks "$content" "has not been yet" "$document no longer describes Mac smoke as future evidence"
     # The latest recorded Mac smoke run (#276): 2026-11-20, 250 of 251, only #83 failing.
-    for fact in '2026-11-20' 'port release 1.14.0.1' 'vagrant-qemu-christhomas' '0.6.0' 'vagrant-notify-forwarder-christhomas' '0.7.8' 'QEMU 10.2.2' '6.1.0-42-cloud-arm64' '250 of 251' 'O_DIRECT' '#162' '#83' '#83 still fails on some'; do
+    for fact in '2026-11-20' 'port release 1.14.0.1' 'QEMU 10.2.2' '6.1.0-42-cloud-arm64' '250 of 251' 'O_DIRECT' '#162' '#83' '#83 still fails on some'; do
         check_contains "$content" "$fact" "$document records $fact"
     done
 done

@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
 #
-# engine-common.sh — what the engine interface (lib/engine.sh) promises that both
-# engines keep, held to each (#355): the environment engine_prepare hands the
-# boot, engine_copy, the kernel a profile keeps, and the SSH port a boot takes.
-# The QEMU engine inherits these from lib/engine-vagrant.sh, so this file runs on
-# the engine FLTH_ENGINE names (Vagrant by default) and engine-common-qemu.sh on
-# qemu. What only one engine does is tests/engine-vagrant.sh's or engine-qemu.sh's.
+# engine-common.sh — what the engine interface (lib/engine.sh) promises (#355):
+# the environment engine_prepare hands the boot, engine_copy, the kernel a
+# profile keeps, and the SSH port a boot takes, on the QEMU engine.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 TMPDIR="${FLTH_TEST_SOCKET_ROOT:-/tmp}" new_sandbox
 # These check the low profile's defaults.
 export FLTH_RESOURCE_PROFILE=low
-ENGINE="${FLTH_ENGINE:-vagrant}"
 
-make_consumer "$SANDBOX/c" "engine-common-$ENGINE"
+make_consumer "$SANDBOX/c" "engine-common-qemu"
 export FLTH_CONFIG="$SANDBOX/c/fs-linux-test-harness.toml"
 . "$REPO/scripts/lib/common.sh"
 flth_load
 engine_prepare
-check_eq "$(if type -t engine_qemu_args >/dev/null; then echo qemu; else echo vagrant; fi)" "$ENGINE" "the $ENGINE engine is the one under test"
+check_eq "$(type -t engine_qemu_args)" function "the QEMU engine is the one under test"
 
 # --- what engine_prepare exports -------------------------------------------
 
@@ -52,19 +48,19 @@ check_eq "$([ -d "$FLTH_MACHINE_DIR/boot" ] && echo kept || echo removed)" remov
 
 # QEMU cannot forward a port another socket holds, and the configured one sits
 # inside Linux's ephemeral range, so any outgoing connection on the host can be
-# holding it at boot. Both engines pick the port with engine_vagrant_ssh_port: the
+# holding it at boot. The engine picks the port with engine_ssh_port: the
 # configured one when it is free, and another free one when it is not.
-command -v perl >/dev/null || { fail "perl is required to hold a port (it is in every macOS and Debian base install)"; finish "engine-common-$ENGINE"; }
+command -v perl >/dev/null || { fail "perl is required to hold a port (it is in every macOS and Debian base install)"; finish engine-common; }
 bindable() { perl -MIO::Socket::INET -e 'exit(IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => $ARGV[0], Proto => "tcp", Listen => 1) ? 0 : 1)' "$1"; }
 perl -MIO::Socket::INET -e 'my $s = IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => 0, Proto => "tcp", Listen => 1) or die; open(my $f, ">", $ARGV[0]) or die; print $f $s->sockport, "\n"; close $f; sleep 60' "$SANDBOX/held-port" &
 holder=$!
 held=""
 for _ in $(seq 50); do held="$(cat "$SANDBOX/held-port" 2>/dev/null)"; [ -n "$held" ] && break; perl -e 'select(undef, undef, undef, 0.1)'; done
-got="$(engine_vagrant_ssh_port "$held")"
+got="$(engine_ssh_port "$held")"
 check_eq "$(case "$got" in ('' | *[!0-9]*) echo "no port: '$got'" ;; ("$held") echo same ;; (*) echo moved ;; esac)" moved "a configured port another socket holds is not handed to the boot ($held)"
 check_eq "$( [ -n "$got" ] && bindable "$got" && echo free || echo "not free: $got")" free "the boot gets a port nothing holds"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
-free="$(engine_vagrant_ssh_port "$got")"
+free="$(engine_ssh_port "$got")"
 check_eq "$free" "$got" "a configured port nothing holds is the one taken"
 
-finish "engine-common-$ENGINE"
+finish engine-common

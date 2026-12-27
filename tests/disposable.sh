@@ -12,7 +12,7 @@
 #
 # Against the stub engine, whose disk keeps a boot's writes only when it was booted
 # with --persist. That the real engine keeps its side — QEMU opening the disk
-# read-only and discarding the overlay — is pinned by tests/vagrantfile.sh (the
+# read-only and discarding the overlay — is pinned by tests/engine-qemu.sh (the
 # flag) and proven by tests/smoke.sh (a VM).
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
