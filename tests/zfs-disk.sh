@@ -297,11 +297,13 @@ engine_state() { echo stopped; }
 engine_destroy() { rm -f "$FLTH_MACHINE_DIR/published-base"; }
 confirmed_stopped() { :; }
 unfinished_boot_marker() { echo "$FLTH_MACHINE_DIR/unfinished"; }
+# shellcheck disable=SC2329  # called by the engine functions the test drives
 engine_ssh_port() { echo "$1"; }
 engine_ssh_close() { :; }
 engine_forget_attached() { :; }
 engine_ssh_config() { :; }
 engine_up() { engine_seed || return 1; printf '%s|\n' "${FLTH_VM_DISPOSABLE:-1}"; }
+# shellcheck disable=SC2329  # a compile boot path this published boot must not take
 engine_qemu_prepare_disk_tmp() { bad "published boot must not prepare disk scratch on the base"; return 1; }
 boot_engine() { echo "compile boot $*"; return 1; }
 
