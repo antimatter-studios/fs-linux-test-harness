@@ -9,6 +9,53 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## v0.17.0 — 2026-12-27
+
+### Added
+
+- The Pi guest's published artifact carries its kernel, initrd and root command line beside the disk, and `published-disk.py` verifies each by checksum.
+- The QEMU engine selects the published Pi disk on macOS under HVF and boots it from those published boot files with no UEFI firmware.
+
+### Changed
+
+- `FLTH_ENGINE` defaults to `qemu` and any other engine value is refused.
+- Guest provisioning scripts moved from `vagrant/guest/` to `guest/`; box catalogues moved to `guest-disks/boxes/`.
+- Host setup and checks no longer require Vagrant or its plugins; the Pi key is shipped at `guest-disks/rpi-insecure-key`.
+- This is a breaking release for consumers that still set `FLTH_ENGINE=vagrant` or install Vagrant on hosts.
+
+- A Pi pin whose manifest lacks the boot files is refused rather than booted.
+
+- A boot refused for host memory, and each line it prints while waiting, names the figure that decided it: the machine's `MemAvailable` or the room under the cgroup limit.
+
+### Removed
+
+- The Vagrant engine, its box catalogue workflow, provider helpers and guest-disk `Vagrantfile` dependency are removed; QEMU is the only engine (#355).
+- The dual-engine test wrappers and Vagrant-only test suites are removed, with the remaining engine contract and engine tests run on QEMU.
+
+### Fixed
+
+- The QEMU engine boots the Pi box through its vagrant user with the insecure key the box trusts, waiting only for SSH, since the Pi box has no cloud-init.
+
+- QEMU can boot the pinned Debian 11 amd64 guest disk.
+
+- Direct QEMU boot admission budgets the selected accelerator’s memory, including the same translation-cache cap and overhead as standalone TCG launches.
+
+- **A published disk download that is cut continues where it stopped.** The next
+  attempt asks only for the bytes after the last verified chunk, and the log says
+  how long each cut attempt took. Every chunk and the whole disk are still checked.
+
+- A guest shutting down during an SSH health check is reported as powering off when its console shows that systemd has stopped a system target.
+
+- **A stopped session or `up` does not wait for a process that is already dead.** Where
+  nothing reaped a dead member of the command's process group, as under a container's
+  init that reaps nothing, the stop took five seconds longer than it had to.
+
+- QEMU boots recover when cloud-init briefly restarts SSH after the guest first answers.
+- Interrupted published disk downloads identify the serving hostname and runner.
+
+- **`vm.sh status` shows what the watchdog has logged.** The watchdog wrote its log
+  first, so for a moment after a boot the status could show no watchdog at all.
+
 ## v0.16.1 — 2026-12-15
 
 ### Fixed
