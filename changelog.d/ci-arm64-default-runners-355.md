@@ -12,3 +12,5 @@
 
 - The Pi box boots its published disk with no cloud-init seed disk attached, so
   its root filesystem stays `/dev/vda2` instead of becoming `/dev/vdb2`.
+- The Pi box's shipped private key is the ed25519 Vagrant insecure key its
+  published disk trusts, so SSH authentication succeeds on the arm64 legs.
