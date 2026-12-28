@@ -417,6 +417,7 @@ check_lacks "$(cat "$STUBDIR/qemu-args")" "virtio-balloon" "and no free page rep
 check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kernel"
 check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
 check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "flth-seed" "with no cloud-init seed disk to push the root disk off /dev/vda"
 check_lacks "$(cat "$STUBDIR/ssh-stdin")" "cloud-init status --wait" "with no cloud-init wait, as the Pi box has none"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's login user"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $RPI_HARNESS/guest-disks/rpi-insecure-key" "with the key the box trusts"
@@ -440,6 +441,7 @@ check_lacks "$(cat "$STUBDIR/qemu-args")" "if=pflash" "with no UEFI firmware: th
 check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kernel"
 check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
 check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "flth-seed" "with no cloud-init seed disk to push the root disk off /dev/vda"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's login user"
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $RPI_HARNESS/guest-disks/rpi-insecure-key" "with the key the box trusts"
 engine_down >/dev/null 2>&1

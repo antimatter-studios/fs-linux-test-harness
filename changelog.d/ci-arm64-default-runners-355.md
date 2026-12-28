@@ -7,3 +7,8 @@
   TCG with the published `rpi` disk; `install-virtiofsd` now builds upstream's
   pinned release from source on arm64 Linux, and `ci-setup-linux.sh` accepts
   arm64 runners.
+
+### Fixed
+
+- The Pi box boots its published disk with no cloud-init seed disk attached, so
+  its root filesystem stays `/dev/vda2` instead of becoming `/dev/vdb2`.
