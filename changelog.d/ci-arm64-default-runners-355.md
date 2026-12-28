@@ -1,0 +1,9 @@
+### Added
+
+- `FLTH_GUEST_BOX=debian|rpi` selects the guest box explicitly, so the Pi's
+  published disk boots under TCG on arm64 Linux as well as under HVF on macOS.
+- CI runs the Pi-arm64 smoke leg on GitHub's default `ubuntu-24.04-arm` runner
+  and the macOS arm64 smoke leg on the default `macos-15` runner, both under
+  TCG with the published `rpi` disk; `install-virtiofsd` now builds upstream's
+  pinned release from source on arm64 Linux, and `ci-setup-linux.sh` accepts
+  arm64 runners.

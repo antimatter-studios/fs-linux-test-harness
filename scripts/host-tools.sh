@@ -171,7 +171,7 @@ check_linux() {
             need "read-write access to $kvm" "hardware acceleration for the default Linux guest" "add $(id -un) to the kvm group, then log in again"
         fi
     fi
-    if [ "$qemu" = qemu-system-aarch64 ]; then
+    if [ "$qemu" = qemu-system-aarch64 ] && [ "${FLTH_GUEST_BOX:-}" != rpi ]; then
         local f
         for f in "${FLTH_FIRMWARE_CODE:-/usr/share/AAVMF/AAVMF_CODE.fd}" "${FLTH_FIRMWARE_VARS:-/usr/share/AAVMF/AAVMF_VARS.fd}"; do
             [ -r "$f" ] || need "$f" "UEFI firmware for the arm64 guest (FLTH_FIRMWARE_CODE / FLTH_FIRMWARE_VARS override the paths)" "apt-get install qemu-efi-aarch64"
@@ -187,6 +187,11 @@ esac
 case "${FLTH_GUEST_ARCH:-}:${FLTH_ACCELERATOR:-}:$(uname -m)" in
     :* | x86_64:*:x86_64 | aarch64:*:aarch64 | aarch64:*:arm64 | x86_64:tcg:* | aarch64:tcg:*) ;;
     *) echo "host tools: FLTH_GUEST_ARCH=${FLTH_GUEST_ARCH} must be x86_64 or aarch64, and one of another architecture needs FLTH_ACCELERATOR=tcg." >&2; exit 1 ;;
+esac
+
+case "${FLTH_GUEST_BOX:-}" in
+    '' | debian | rpi) ;;
+    *) echo "host tools: FLTH_GUEST_BOX must be debian or rpi, got '$FLTH_GUEST_BOX'." >&2; exit 1 ;;
 esac
 
 case "$host" in

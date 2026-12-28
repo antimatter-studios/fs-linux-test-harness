@@ -49,6 +49,13 @@ EXPECTED = {
   "zfs-vm-disk-trial.yml" => { "trial" => DISK_BUILDER, "publish" => "linux-x64" },
   "guest-disks.yml" => { "publish" => "linux-x64" },
 }
+# Jobs on GitHub's default hosted runners, with the exact label they use and
+# no self-hosted gate (#355 owner direction 2026-12-28). The arm64 smoke legs
+# run on GitHub-hosted arm64 images; each is held to its exact default label.
+HOSTED = {
+  "ci.yml" => { "smoke-rpi-arm64" => "ubuntu-24.04-arm",
+                "smoke-macos-arm64" => "macos-15" },
+}
 # What a job's own steps call that our runner's image may not carry.
 TOOLS = { "ci.yml" => { "unit-linux" => %w[jq ruby shellcheck], "smoke-tcg" => %w[ruby perl jq lsb-release],
                         "ci-ok" => %w[jq curl], "release" => %w[gh jq] } }
@@ -83,6 +90,15 @@ files.each do |wf|
     check !(id == "gate" || id.end_with?("-gate")), "#{wf}: #{id} is not named as a gate"
     if job.key?("uses")
       check !jobs.key?("#{id}-gate"), "#{wf}: #{id} only calls a reusable workflow, and has no gate"
+      next
+    end
+    if (HOSTED[wf] || {}).key?(id)
+      label = HOSTED[wf][id]
+      check !jobs.key?("#{id}-gate"), "#{wf}: #{id} runs on GitHub's default #{label} runner and has no gate"
+      check job["runs-on"] == label, "#{wf}: #{id} runs on GitHub's default #{label} runner (#{job["runs-on"].inspect})"
+      check job.dig("env", "FLTH_ENGINE") == "qemu", "#{wf}: #{id} boots on the QEMU engine"
+      check job.dig("env", "FLTH_GUEST_BOX") == "rpi", "#{wf}: #{id} boots the Pi box"
+      check job.dig("env", "FLTH_ACCELERATOR") == "tcg", "#{wf}: #{id} uses TCG (hosted arm64 runners expose no KVM/HVF)"
       next
     end
     g = jobs["#{id}-gate"]
@@ -136,6 +152,7 @@ files.each do |wf|
     end
   end
   check (expected.keys - jobs.keys).empty?, "#{wf}: every job listed here exists (#{(expected.keys - jobs.keys).join(' ')})"
+  check ((HOSTED[wf] || {}).keys - jobs.keys).empty?, "#{wf}: every hosted job listed here exists (#{((HOSTED[wf] || {}).keys - jobs.keys).join(' ')})"
 end
 
 # The draft switch (the rollout of rust-fs-ext4#723): a draft pull request

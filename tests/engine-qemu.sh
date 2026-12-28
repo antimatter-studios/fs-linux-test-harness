@@ -422,6 +422,29 @@ check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as th
 check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $RPI_HARNESS/guest-disks/rpi-insecure-key" "with the key the box trusts"
 check_contains "$(cat "$STUBDIR/ssh-stdin")" "set -- verify" "verifying the Pi's disk scratch"
 engine_down >/dev/null 2>&1
+
+# THE PI BOX ON LINUX ARM64 UNDER TCG (#355, option 2): selectable with
+# FLTH_GUEST_BOX=rpi, booted from its published kernel/initrd/cmdline and key,
+# with no UEFI firmware required.
+rm -f "$STUBDIR/os"
+printf 'aarch64\n' > "$STUBDIR/arch"
+rm -f "$FLTH_MACHINE_DIR/published-base"
+: > "$STUBDIR/qemu-args"
+: > "$STUBDIR/ssh-stdin"
+check_eq "$(FLTH_HARNESS="$RPI_HARNESS" FLTH_ACCELERATOR=tcg FLTH_QEMU_ACCEL=tcg FLTH_GUEST_BOX=rpi up)" 0 \
+    "a Linux arm64 host under TCG boots the Pi's published guest disk when FLTH_GUEST_BOX=rpi"
+check_eq "$(cat "$FLTH_MACHINE_DIR/published-base")" "$STUBDIR/rpi/disk.qcow2" "selecting the pinned Pi disk on Linux"
+check_eq "$(arg_after -machine)|$(arg_after -cpu)" "virt,highmem=on|max,pauth-impdef=on" "with the TCG virt machine and emulated CPU"
+check_contains "$(cat "$STUBDIR/qemu-args")" "virtio-net-device,netdev=net0" "and a virtio-net-device network"
+check_lacks "$(cat "$STUBDIR/qemu-args")" "if=pflash" "with no UEFI firmware: the Pi box boots directly"
+check_eq "$(arg_after -kernel)" "$STUBDIR/rpi/vmlinuz" "from the published kernel"
+check_eq "$(arg_after -initrd)" "$STUBDIR/rpi/initrd.img" "its initrd"
+check_contains "$(arg_after -append)" "root=/dev/vda2 console=ttyAMA0" "and its boot command line"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "User vagrant" "SSH as the Pi box's login user"
+check_contains "$(cat "$FLTH_MACHINE_DIR/ssh-config")" "IdentityFile $RPI_HARNESS/guest-disks/rpi-insecure-key" "with the key the box trusts"
+engine_down >/dev/null 2>&1
+check_eq "$(FLTH_ACCELERATOR=tcg FLTH_QEMU_ACCEL=tcg FLTH_GUEST_BOX=bogus up)" 1 "an unknown FLTH_GUEST_BOX is refused"
+check_contains "$(cat "$SANDBOX/up-err")" "FLTH_GUEST_BOX must be debian or rpi" "by name"
 rm -f "$STUBDIR/os" "$STUBDIR/arch"
 unset FLTH_FIRMWARE_CODE FLTH_FIRMWARE_VARS
 export FLTH_GUEST_ARCH=x86_64

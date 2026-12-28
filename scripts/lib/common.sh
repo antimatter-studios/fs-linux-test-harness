@@ -169,10 +169,20 @@ flth_guest_arch() {
 }
 
 # THE GUEST'S BOX: rpi for the Mac's own box, which only an Apple Silicon host
-# boots and only under HVF, and debian for the Debian cloud box every other guest
-# boots, TCG on a Mac included. What differs between them is the box's, not the
-# host's: the guest user's id, how a slot is powered off.
+# boots under HVF, and debian for the Debian cloud box every other guest boots,
+# TCG on a Mac included. FLTH_GUEST_BOX selects either box explicitly, which
+# is how a Linux arm64 CI runner boots the Pi box under TCG (#355). What differs
+# between them is the box's, not the host's: the guest user's id, how a slot is
+# powered off.
 flth_guest_box() {
+    case "${FLTH_GUEST_BOX:-}" in
+        debian | rpi) printf '%s\n' "$FLTH_GUEST_BOX"; return 0 ;;
+        '') ;;
+        *)
+            echo "vm: FLTH_GUEST_BOX must be debian or rpi, got '$FLTH_GUEST_BOX'." >&2
+            return 1
+            ;;
+    esac
     if [ "$(uname -s)" = Darwin ] && [ "${FLTH_ACCELERATOR:-}" != tcg ]; then
         printf 'rpi\n'
     else

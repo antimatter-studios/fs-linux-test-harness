@@ -107,6 +107,26 @@ cat > "$bin/uname" <<'STUB'
 #!/bin/sh
 case "$1" in -m) echo "${FLTH_TEST_ARCH:-x86_64}" ;; -s) echo Linux ;; esac
 STUB
+cat > "$bin/sudo" <<'STUB'
+#!/bin/sh
+exec "$@"
+STUB
+cat > "$bin/apt-get" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$FLTH_TEST_APT_LOG"
+exit 0
+STUB
+cat > "$bin/cargo" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$FLTH_TEST_CARGO_LOG"
+root=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in --root) root="$2"; shift 2 ;; *) shift ;; esac
+done
+[ -n "$root" ] || exit 2
+mkdir -p "$root/bin"
+cp "$FLTH_TEST_RELEASE/virtiofsd" "$root/bin/virtiofsd"
+STUB
 printf '#!/bin/sh\necho "$1" >> "$FLTH_TEST_SLEEP_LOG"\n' > "$bin/sleep"
 chmod +x "$bin"/*
 export FLTH_TEST_RELEASE="$release"
@@ -121,7 +141,8 @@ run_action() {
     mkdir -p "$runner/temp"
     : > "$runner/github_output"; : > "$runner/github_env"; : > "$runner/github_path"
     export FLTH_TEST_CURL_LOG="$runner/curl.log" FLTH_TEST_SLEEP_LOG="$runner/sleep.log"
-    : > "$FLTH_TEST_CURL_LOG"; : > "$FLTH_TEST_SLEEP_LOG"
+    export FLTH_TEST_APT_LOG="$runner/apt.log" FLTH_TEST_CARGO_LOG="$runner/cargo.log"
+    : > "$FLTH_TEST_CURL_LOG"; : > "$FLTH_TEST_SLEEP_LOG"; : > "$FLTH_TEST_APT_LOG"; : > "$FLTH_TEST_CARGO_LOG"
     local version="${FLTH_TEST_VERSION:-1.14.0}"
     out="$(cd "$runner" && env PATH="$bin:$PATH" RUNNER_TEMP="$runner/temp" GITHUB_OUTPUT="$runner/github_output" \
         VIRTIOFSD_VERSION="$version" bash --noprofile --norc -e -o pipefail "$steps/1" 2>&1)"
@@ -133,6 +154,7 @@ run_action() {
     fi
     out="$out$(cd "$runner" && env PATH="$bin:$PATH" RUNNER_TEMP="$runner/temp" GITHUB_OUTPUT="$runner/github_output" \
         GITHUB_ENV="$runner/github_env" GITHUB_PATH="$runner/github_path" VIRTIOFSD_VERSION="$version" \
+        VIRTIOFSD_SOURCE="$(output source)" \
         VIRTIOFSD_ZIP="$(output zip)" VIRTIOFSD_URL="$(output url)" VIRTIOFSD_CACHE_DIR="$(output dir)" \
         VIRTIOFSD_ZIP_SHA256="${FLTH_TEST_ZIP_SHA:-$fake_zip_sha}" VIRTIOFSD_BIN_SHA256="${FLTH_TEST_BIN_SHA:-$fake_bin_sha}" \
         bash --noprofile --norc -e -o pipefail "$steps/2" 2>&1)"
@@ -198,7 +220,10 @@ check_contains "$out" "no pinned virtiofsd 1.13.3" "  saying so"
 check_eq "$(wc -l < "$runner/curl.log" | tr -d ' ')" 0 "  and downloads nothing"
 
 FLTH_TEST_ARCH=aarch64 run_action arm64
-check_true '[ "$status" -ne 0 ]' "an arm64 runner fails: upstream publishes no build for it" "an arm64 runner was accepted"
-check_contains "$out" "cargo install virtiofsd --version 1.14.0 --locked" "  naming how to build one"
+check_eq "$status" 0 "an arm64 Linux runner builds the pinned release from source instead of failing"
+check_eq "$(output source)" cargo "  marking the source build"
+check_contains "$(output key)" "virtiofsd-1.14.0-linux-arm64-" "  cached under a key naming arm64"
+check_contains "$(cat "$FLTH_TEST_CARGO_LOG")" "install virtiofsd --version 1.14.0 --locked" "  running cargo install for the pinned version"
+check_true installed "  and the built binary is in place" "  and no binary was installed"
 
 finish install-virtiofsd

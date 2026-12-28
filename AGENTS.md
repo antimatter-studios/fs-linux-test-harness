@@ -345,8 +345,13 @@ installs what it calls in a step under `if: runner.environment ==
 each job to the class listed in it, so a new job is added there too, and
 `.github/actionlint.yaml` declares the gate's label.
 
-The Linux aarch64 path is proven by `chore smoke` on an arm64 host by hand
-(hosted arm64 runners expose no KVM). Apple Silicon smoke evidence was
+The Linux aarch64 path and the Pi box are proven in CI on GitHub's default
+`ubuntu-24.04-arm` runner under TCG (`FLTH_GUEST_BOX=rpi FLTH_ACCELERATOR=tcg`,
+`tests/smoke-rpi/run.sh` plus `tests/smoke.sh`), and the macOS arm64 smoke runs
+on the default `macos-15` runner under TCG for the same Pi box because hosted
+macOS runners cannot nest HVF. These two jobs run without a gate (owner
+direction for #355, 2026-12-28). Earlier Linux aarch64 evidence came from
+`chore smoke` on an arm64 host by hand (hosted arm64 runners expose no KVM). Apple Silicon smoke evidence was
 recorded on 2026-11-20 (#162, #164): one `tests/smoke.sh` run from `main`
 at e0458d2, using the virtiofsd port release 1.14.0.1 (its `--version`
 prints 1.14.0), `the forwarder plugin` 0.7.8,

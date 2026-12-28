@@ -435,6 +435,7 @@ engine_up() {
     local disposable=1 base backing disk port state arch firmware vars="" rc=0
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
+    flth_guest_box >/dev/null || return 1
     rm -f "$(engine_qemu_up_log)"
     # A LAYER IS THE BASE WHEN ONE IS THERE: its chain is box <- layer <- run
     # disk, and the layer is read-only, so a boot cannot change it.
