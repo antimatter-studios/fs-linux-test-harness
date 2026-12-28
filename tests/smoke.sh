@@ -109,6 +109,13 @@ unset FLTH_SHARED_SLOTS FLTH_SHARED_MEMORY
 export FLTH_SHARED_CPUS=2 FLTH_SHARED_DISK=16G
 # Looks often enough to be seen here, with the limits as a consumer gets them.
 export FLTH_WATCHDOG_INTERVAL=5
+# The box the engine will boot: FLTH_GUEST_BOX when named, otherwise the host's
+# default. The smoke checks follow it: only the Debian box is the cloud box with
+# cloud-init's hostname and /boot/config-$(uname -r); the Pi box keeps its image's
+# hostname and has no kernel config file.
+# shellcheck source=scripts/lib/common.sh
+. "$REPO/scripts/lib/common.sh"
+SMOKE_BOX="$(flth_guest_box)" || { echo "smoke: the guest box could not be resolved" >&2; exit 2; }
 
 fails=0
 passes=0
@@ -299,8 +306,13 @@ check_true '! devices | grep "\"fs-$session_run\"" >/dev/null' "and when it ende
 attach_pid="$(cat "$attach_dir/pid" 2>/dev/null)"
 check_true '[ -n "$attach_pid" ] && ! kill -0 "$attach_pid" 2>/dev/null' "and its virtiofsd ($attach_pid) is gone" "its virtiofsd is still running"
 check_contains "$(devices)" "\"fs-$standing\"" "while the standing run keeps its own"
-check_eq "$("$VM" run hostname 2>/dev/null)" "$smoke_machine" "the guest's hostname is the shared machine's name"
-check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux $smoke_machine" "uname -a runs in the guest"
+if [ "$SMOKE_BOX" = rpi ]; then
+    check_eq "$("$VM" run hostname 2>/dev/null)" rpi-dev "the guest's hostname is the Pi image's own"
+    check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux rpi-dev " "uname -a runs in the guest"
+else
+    check_eq "$("$VM" run hostname 2>/dev/null)" "$smoke_machine" "the guest's hostname is the shared machine's name"
+    check_contains "$("$VM" run 'uname -a' 2>/dev/null)" "Linux $smoke_machine" "uname -a runs in the guest"
+fi
 check_contains "$("$VM" run 'mkfs.ext4 -V 2>&1 | head -1' 2>/dev/null)" "mke2fs" "the consumer's setup installed its tooling inside the VM"
 # The guest's serial console is logged in the machine directory, for a
 # failed boot to show (#61). The oracle is the guest's own kernel: the
@@ -1168,9 +1180,10 @@ check_eq "$?" 0 "the guest whose virtiofsd stopped answering is destroyed"
 rm -rf "$tree_root/tmp/flth-tree"
 
 # The kernel and run-profile steps boot Debian 12 whichever guest this run is for: the
-# kernel consumer pins no guest and the profiles pin debian-12. So the Debian 12 run
-# has them, and a run for another guest would only repeat them.
-if [ "$SMOKE_GUEST" = debian-12 ]; then
+# kernel consumer pins no guest and the profiles pin debian-12. So only the Debian 12
+# run on the Debian box has them; the Pi box replaces the root disk and boot, and a
+# run for another guest would only repeat them.
+if [ "$SMOKE_GUEST" = debian-12 ] && [ "$SMOKE_BOX" = debian ]; then
 step "kernel: a setup that installs a kernel is refused on the shared guest (#157)"
 # The shared guest does not restart for one consumer's setup, so its tests would run
 # on the guest's kernel while the join reported success. The oracle is the guest's

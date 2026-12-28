@@ -329,9 +329,20 @@ def host(vm, pid, share, repo):
     def run_guest(mode, argument):
         return f"python3 -u -c {source} {mode} {shlex.quote(argument)}"
 
+    # The Debian cloud box keeps /boot/config-$(uname -r). The Pi image's build
+    # removes it after mkinitramfs and its kernel has no CONFIG_IKCONFIG_PROC, so
+    # there ask the live kernel: page_reporting's parameter proves it is built in,
+    # and the bound virtio_balloon module and feature bit below prove the driver.
     guest_check = (
-        "set -e; grep -x CONFIG_PAGE_REPORTING=y /boot/config-$(uname -r); "
-        "grep -Ex 'CONFIG_VIRTIO_BALLOON=[my]' /boot/config-$(uname -r); "
+        "set -e; "
+        "config=/boot/config-$(uname -r); "
+        'if [ -r "$config" ]; then '
+        'grep -x CONFIG_PAGE_REPORTING=y "$config"; '
+        "grep -Ex 'CONFIG_VIRTIO_BALLOON=[my]' \"$config\"; "
+        "else "
+        "test -r /sys/module/page_reporting/parameters/page_reporting_order; "
+        "test -d /sys/module/virtio_balloon; "
+        "fi; "
         f'test "$(findmnt -n -o FSTYPE {shlex.quote(repo)})" = virtiofs; '
         # features prints bit 0 first; VIRTIO_BALLOON_F_REPORTING is bit 5.
         f"grep '^.....1' {DRIVER}/virtio[0-9]*/features"

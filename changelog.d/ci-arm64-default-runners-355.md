@@ -14,3 +14,6 @@
   its root filesystem stays `/dev/vda2` instead of becoming `/dev/vdb2`.
 - The Pi box's shipped private key is the ed25519 Vagrant insecure key its
   published disk trusts, so SSH authentication succeeds on the arm64 legs.
+- The smoke assertions follow the effective guest box: the Pi box is checked
+  for its own image hostname and its live kernel's page-reporting and balloon
+  support, and the Debian 12 kernel/profile steps run only on the Debian box.
