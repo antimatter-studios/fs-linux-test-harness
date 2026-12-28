@@ -21,7 +21,7 @@ H="$SANDBOX/harness"
 CALLS="$SANDBOX/calls"
 mkdir -p "$H/tests/smoke-consumer" "$H/scripts/lib"
 cp "$REPO/tests/smoke.sh" "$H/tests/smoke.sh"
-cp "$REPO/scripts/lib/common.sh" "$H/scripts/lib/common.sh"
+cp "$REPO/scripts/lib/"*.sh "$H/scripts/lib/"
 cp "$REPO/tests/smoke-consumer/"* "$H/tests/smoke-consumer/" 2>/dev/null
 : > "$CALLS"
 
