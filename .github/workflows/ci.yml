@@ -677,6 +677,12 @@ jobs:
       FLTH_GUEST_BOX: rpi
       FLTH_GUEST_ARCH: aarch64
       FLTH_SHARED_CPUS: "2"
+      # The hosted macOS runner's vm_stat reports about 3.1 GiB available, and
+      # the guest needs 2560 MiB (2048 RAM + 128 TCG cache + 384 overhead). The
+      # 2048 MiB workstation reserve refuses it; 256 MiB keeps room for the job
+      # as the other CI smoke jobs do (run 52347242091 was refused at 3069 MiB
+      # available against the 4608 MiB the default reserve required).
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
     steps:
       - uses: actions/checkout@v4
       # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
