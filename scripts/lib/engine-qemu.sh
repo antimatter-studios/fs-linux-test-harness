@@ -619,6 +619,9 @@ engine_qemu_guest_script() {
 engine_qemu_rpi_key() {
     local key="$FLTH_HARNESS/guest-disks/rpi-insecure-key"
     if [ -f "$key" ]; then
+        # Git checks the key out 0644; OpenSSH ignores a private key that
+        # others can read. Secure it before naming it in the SSH config.
+        chmod 600 "$key" || return 1
         printf '%s\n' "$key"
         return 0
     fi
