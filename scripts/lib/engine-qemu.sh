@@ -420,10 +420,18 @@ engine_qemu_prepare_disk_tmp() {
     echo "[vm] preparing disk-backed /tmp on the guest base disk" >&2
     engine_up --persist || return 1
     if ! engine_run 'set -e
-test "$(systemctl is-enabled tmp.mount 2>/dev/null || true)" = masked
-case "$(findmnt -n -o FSTYPE -T /tmp)" in tmpfs|ramfs|"") exit 1 ;; esac
+mask_state="$(systemctl is-enabled tmp.mount 2>/dev/null || true)"
+case "$mask_state" in
+    masked|masked-runtime) ;;
+    *) echo "vm: disk scratch: tmp.mount is ${mask_state:-unknown}, not masked" >&2; exit 1 ;;
+esac
+fs="$(findmnt -n -o FSTYPE -T /tmp || true)"
+case "$fs" in
+    tmpfs|ramfs|"") echo "vm: disk scratch: /tmp is ${fs:-unknown}, not disk-backed" >&2; exit 1 ;;
+esac
 sync
-systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' >&2; then
+systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff ||
+    { echo "vm: disk scratch: could not request power-off" >&2; exit 1; }' >&2; then
         engine_down --force >&2 || true
         echo "vm: disk scratch preparation could not verify /tmp and request power-off" >&2
         return 1
