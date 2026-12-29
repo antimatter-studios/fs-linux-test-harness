@@ -17,3 +17,9 @@
 - The smoke assertions follow the effective guest box: the Pi box is checked
   for its own image hostname and its live kernel's page-reporting and balloon
   support, and the Debian 12 kernel/profile steps run only on the Debian box.
+
+### Changed
+
+- The TCG exec per-call budget is 5000 ms (owner decision, 2026-12-29), leaving
+  42% headroom over the 3521.6 ms measured on hosted `ubuntu-24.04-arm`; the
+  native KVM/HVF 500 ms budget and the 0.8 SSH reuse-ratio check are unchanged.

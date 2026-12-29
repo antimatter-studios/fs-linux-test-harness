@@ -16,7 +16,15 @@ module ExecCost
   # connection was shared and the path was not slower. A budget below a loaded
   # runner's scheduling cost fails the queue for the machine's load, not for
   # the exec path.
-  TCG_BUDGET_MS = 1000
+  #
+  # TCG IS 5000MS (owner decision 2026-12-29). Hosted arm64 TCG smoke runs
+  # measured 1032.1ms and 3521.6ms per reused call (github actions run
+  # 52401834782 on macos-15 and ubuntu-24.04-arm; forced fresh SSH was
+  # 3167.3ms and 9105.7ms, reuse ratios 0.326 and 0.387). The 5000ms budget
+  # leaves 42% headroom over the 3521.6ms maximum while the 0.8 reuse ratio
+  # below still proves the connection is shared and the native 500ms budget
+  # is unchanged.
+  TCG_BUDGET_MS = 5000
   REUSE_RATIO = 0.8
 
   def self.budget_ms(platform = RUBY_PLATFORM, accelerator = ENV.fetch('FLTH_ACCELERATOR', ''))
