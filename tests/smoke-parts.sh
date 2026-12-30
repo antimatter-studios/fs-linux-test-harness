@@ -31,15 +31,32 @@ check_eq "$([ "$guest_steps" -ge 3 ] && echo enough)" enough "the guests half ho
 check_eq "$(printf '%s\n' "$placed" | cut -d'|' -f2 | sort | uniq -d | paste -sd, -)" "" \
     "no step is run by both halves under one name"
 
-# The steps only the Debian 12 run has are the ones that boot Debian 12 whichever guest
-# the run is for. A step moved in here that boots the run's own guest would no longer
-# run on Debian 13, and a fixture given another guest would no longer be a repeat.
-only="$(awk '/^if \[ "\$SMOKE_GUEST" = debian-12 \]; then$/ { here = 1; next }
+# The steps only the Debian 12 run on the Debian box has are the ones that boot
+# Debian 12 whichever guest the run is for. A step moved in here that boots the run's
+# own guest would no longer run on Debian 13, and a fixture given another guest would
+# no longer be a repeat. The Pi box replaces the Debian root and boot, so it runs its
+# own hostname and kernel-config assertions instead.
+only="$(awk '/^if \[ "\$SMOKE_GUEST" = debian-12 \] && \[ "\$SMOKE_BOX" = debian \]; then$/ { here = 1; next }
     /^fi # end of debian-12 only$/ { here = 0 } here' "$smoke")"
 check_eq "$(printf '%s\n' "$only" | sed -n -e 's/^step "\([^:]*\):.*/\1/p' -e 's/^\. "\$REPO\/\(.*\)"$/\1/p' | paste -sd, -)" \
     "kernel,tests/smoke-profiles/guest.sh,tests/smoke-profiles/concurrent.sh" \
     "the kernel and run-profile steps, and no others, run for Debian 12 alone"
 check_eq "$(printf '%s\n' "$only" | grep -cE '"\$VM"|SMOKE_GUEST' || true)" 0 "none of them boots the guest the run is for"
+check_eq "$(grep -cF 'SMOKE_BOX="$(flth_guest_box)"' "$smoke")" 1 \
+    "smoke.sh asks the engine for the box it boots"
+check_eq "$(grep -cF 'check_eq "$("$VM" run hostname 2>/dev/null)" rpi-dev' "$smoke")" 1 \
+    "the rpi box asserts the Pi image's own hostname"
+check_eq "$(grep -cF 'check_eq "$("$VM" run hostname 2>/dev/null)" "$smoke_machine"' "$smoke")" 1 \
+    "the Debian box still asserts the shared machine's hostname"
+check_eq "$(grep -cF '"Linux rpi-dev "' "$smoke")" 1 "the rpi uname check names its hostname"
+check_eq "$(grep -cF '"Linux $smoke_machine"' "$smoke")" 1 "the Debian uname check still names the shared machine"
+return_check="$(sed -n '/guest_check = (/,/^    )/p' "$REPO/tests/smoke-memory/return.py")"
+check_contains "$return_check" 'if [ -r "$config" ]; then' \
+    "the memory guest check reads the running kernel's config when present"
+check_contains "$return_check" '/sys/module/page_reporting/parameters/page_reporting_order' \
+    "and otherwise asks the live kernel for page reporting"
+check_contains "$return_check" 'test -d /sys/module/virtio_balloon' \
+    "and the bound balloon driver"
 check_eq "$(sed -n 's/^guest = //p' "$REPO/tests/smoke-kernel-consumer/fs-linux-test-harness.toml")" "" "the kernel consumer pins no guest, so it boots the default one"
 check_eq "$(grep -ho 'guest = "[^"]*"' "$REPO"/tests/smoke-profiles/*.sh | sort -u)" 'guest = "debian-12"' "and every run profile pins Debian 12"
 

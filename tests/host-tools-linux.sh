@@ -22,6 +22,7 @@ BIN="$SANDBOX/bin"
 mkdir -p "$BIN"
 printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n' > "$BIN/uname"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/qemu-system-x86_64"
+printf '#!/bin/sh\nexit 0\n' > "$BIN/qemu-system-aarch64"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/qemu-img"
 # virtiofsd answers --version from a file, as `virtiofsd 1.10.0` and the like,
 # and logs every call's arguments.
@@ -93,5 +94,8 @@ check_contains "$tools_order" '"${FLTH_VIRTIOFSD:-}" "$(command -v virtiofsd 2>/
 echo "virtiofsd 1.14.0" > "$SANDBOX/virtiofsd-version"
 out="$(FLTH_ACCELERATOR=tcg host_tools)"
 check_lacks "$out" "/dev/kvm" "TCG does not require KVM"
+out="$(FLTH_ACCELERATOR=tcg FLTH_GUEST_ARCH=aarch64 FLTH_GUEST_BOX=rpi host_tools)"
+check_eq "$?" 0 "a Linux arm64 Pi box under TCG needs no UEFI firmware"
+check_lacks "$out" "AAVMF" "and does not report missing firmware"
 
 finish host-tools-linux

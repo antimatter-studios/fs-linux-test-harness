@@ -85,8 +85,8 @@ while IFS= read -r line; do
 done < "$(dirname "$0")/.generic-scripts.out"
 rm -f "$(dirname "$0")/.generic-scripts.out"
 
-check_eq "$(grep -c 'run: scripts/ci-setup-linux.sh$' "$REPO/.github/workflows/ci.yml" | tr -d ' ')" 3 \
-    "the harness's own native smoke, TCG smoke and guest layer jobs set their runners up with the script consumers use"
+check_eq "$(grep -c 'run: scripts/ci-setup-linux.sh$' "$REPO/.github/workflows/ci.yml" | tr -d ' ')" 4 \
+    "the harness's own native smoke, TCG smoke, arm64 rpi smoke and guest layer jobs set their runners up with the script consumers use"
 
 # A WORKTREE'S tmp/ IS SCRATCH, NEVER SOURCE. Each worktree points TMPDIR at
 # its own tmp/, so the sandboxes these tests make stay off a shared /tmp;

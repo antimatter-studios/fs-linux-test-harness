@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# ci-setup-linux.sh — make a hosted x86_64 Linux CI runner able to boot
-# the VM: accelerator access and QEMU, both pinned.
+# ci-setup-linux.sh — make a hosted x86_64 or arm64 Linux CI runner able to
+# boot the VM: accelerator access and QEMU, both pinned.
 #
 #   ci-setup-linux.sh    set the runner up
 #
@@ -44,8 +44,18 @@ HARNESS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=lib/apt.sh
 . "$HARNESS/scripts/lib/apt.sh"
 
-if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
-    echo "ci-setup-linux: for x86_64 Linux CI runners; this is $(uname -s) $(uname -m)." >&2
+host_arch="$(uname -m)"
+case "$host_arch" in
+    arm64) host_arch=aarch64 ;;
+    x86_64 | aarch64) ;;
+    *)
+        echo "ci-setup-linux: for x86_64 or arm64 Linux CI runners; this is $(uname -s) $(uname -m)." >&2
+        echo "                Other hosts: README 'Host setup'." >&2
+        exit 1
+        ;;
+esac
+if [ "$(uname -s)" != Linux ]; then
+    echo "ci-setup-linux: for Linux CI runners; this is $(uname -s) $(uname -m)." >&2
     echo "                Other hosts: README 'Host setup'." >&2
     exit 1
 fi
@@ -124,13 +134,24 @@ done <<< "$ubuntu_sources"
 #
 # A runner image that already has them reads no index: it is 23 s and a
 # hundred megabytes of a job for an install with nothing to do.
-if [ "${FLTH_GUEST_ARCH:-x86_64}" = aarch64 ]; then
-    qemu="qemu-system-aarch64"
-    qemu_packages=(qemu-system-arm qemu-efi-aarch64 qemu-utils)
-else
-    qemu="qemu-system-x86_64"
-    qemu_packages=(qemu-system-x86 qemu-utils)
-fi
+guest_arch="${FLTH_GUEST_ARCH:-$host_arch}"
+case "$guest_arch" in
+    arm64 | aarch64)
+        qemu="qemu-system-aarch64"
+        qemu_packages=(qemu-system-arm qemu-utils)
+        # The Pi box boots its own published kernel directly; Debian arm64 guests
+        # need UEFI firmware.
+        [ "${FLTH_GUEST_BOX:-}" = rpi ] || qemu_packages+=(qemu-efi-aarch64)
+        ;;
+    x86_64)
+        qemu="qemu-system-x86_64"
+        qemu_packages=(qemu-system-x86 qemu-utils)
+        ;;
+    *)
+        echo "ci-setup-linux: FLTH_GUEST_ARCH must be x86_64 or aarch64, got '$guest_arch'." >&2
+        exit 1
+        ;;
+esac
 qemu_installed() {
     local package
     for package in "${qemu_packages[@]}"; do

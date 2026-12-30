@@ -614,18 +614,108 @@ jobs:
         run: |
           source scripts/lib/host-memory-peak.sh
           flth_report_ci_job_memory "$FLTH_REQUIRE_JOB_PEAK"
-
-  # ci-ok-gate picks only ci-ok's runner. Like ci-ok it runs whatever became
-  # of the jobs before it, and ci-ok falls back to GitHub's runner when it
-  # answered nothing.
       # WHAT THE JOB HELD, memory and disk, even when a step failed: the
       # reading worth having is the one from the run that went wrong.
       - name: Report what the job held
         if: ${{ !cancelled() }}
         run: bash scripts/report-peak-memory.sh
+
+  # THE ARM64 LEGS ON GITHUB'S DEFAULT HOSTED RUNNERS (#355, owner direction
+  # 2026-12-28). No self-hosted Apple Silicon HVF or Pi hardware exists: the
+  # Pi's published disk boots under TCG on ubuntu-24.04-arm (real arm64 Linux)
+  # and on macos-15 (arm64 macOS, where hosted runners cannot nest HVF). Each
+  # leg checks the verified published rpi disk line and then runs tests/smoke.sh
+  # against the same Pi box.
+  smoke-rpi-arm64:
+    name: smoke (real VM, arm64 TCG, rpi on ubuntu-24.04-arm)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      FLTH_ENGINE: qemu
+      FLTH_ACCELERATOR: tcg
+      FLTH_GUEST_BOX: rpi
+      FLTH_GUEST_ARCH: aarch64
+      FLTH_SHARED_CPUS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - uses: ./.github/actions/install-chore
+        with:
+          version: ${{ env.CHORE_VERSION }}
+      - uses: ./.github/actions/install-virtiofsd
+      - name: QEMU, without KVM
+        run: scripts/ci-setup-linux.sh
+      - name: chore host:check
+        run: chore host:check
+      - name: Boot the verified published rpi disk
+        run: bash tests/smoke-rpi/run.sh
+      - name: Full smoke on the arm64 default runner
+        run: bash tests/smoke.sh
+      - name: Destroy the guest
+        if: always()
+        run: scripts/vm.sh destroy || true
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
+
+  smoke-macos-arm64:
+    name: smoke (real VM, arm64 TCG, rpi on macos-15)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      FLTH_ENGINE: qemu
+      FLTH_ACCELERATOR: tcg
+      FLTH_GUEST_BOX: rpi
+      FLTH_GUEST_ARCH: aarch64
+      FLTH_SHARED_CPUS: "2"
+      # The hosted macOS runner's vm_stat reports about 3.1 GiB available, and
+      # the guest needs 2560 MiB (2048 RAM + 128 TCG cache + 384 overhead). The
+      # 2048 MiB workstation reserve refuses it; 256 MiB keeps room for the job
+      # as the other CI smoke jobs do (run 52347242091 was refused at 3069 MiB
+      # available against the 4608 MiB the default reserve required).
+      FLTH_HOST_MEMORY_RESERVE_MIB: "256"
+    steps:
+      - uses: actions/checkout@v4
+      # WHAT THIS JOB HELD, from its own cgroup: the sampler outlives every
+      # step, and the report at the end stops it.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: macOS VM tools for hosted arm64
+        run: |
+          brew install antimatter-studios/tap/qemu antimatter-studios/tap/virtiofsd
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: The host uses its system Bash
+        run: echo '/bin:/usr/bin:/usr/sbin:/sbin' >> "$GITHUB_PATH"
+      - uses: ./.github/actions/install-chore
+        with:
+          version: ${{ env.CHORE_VERSION }}
+      - name: chore host:check
+        run: chore host:check
+      - name: Boot the verified published rpi disk
+        run: bash tests/smoke-rpi/run.sh
+      - name: Full smoke on the arm64 default runner
+        run: bash tests/smoke.sh
+      - name: Destroy the guest
+        if: always()
+        run: scripts/vm.sh destroy || true
+      # WHAT THE JOB HELD, memory and disk, even when a step failed: the
+      # reading worth having is the one from the run that went wrong.
+      - name: Report what the job held
+        if: ${{ !cancelled() }}
+        run: bash scripts/report-peak-memory.sh
+
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg]
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg, smoke-rpi-arm64, smoke-macos-arm64]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -637,7 +727,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg, ci-ok-gate]
+    needs: [changes-gate, changes, unit-linux-gate, unit-linux, unit-macos-gate, unit-macos, smoke-x86_64-gate, smoke-x86_64, layer-x86_64-gate, layer-x86_64, smoke-tcg-gate, smoke-tcg, smoke-rpi-arm64, smoke-macos-arm64, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     # actions: read lets scripts/ci-ok.sh read this run's jobs, to name a job
     # that was cancelled before a runner was assigned (#369).

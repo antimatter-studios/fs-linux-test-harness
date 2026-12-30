@@ -256,16 +256,17 @@ engine_qemu_plain_path() {
 # aarch64 guest's UEFI variables (engine_qemu_make_vars), empty for x86_64.
 engine_qemu_args() {
     local disk="$1" disposable="$2" port="$3" vars="${4:-}" arch accel name machine cpu net i addr multifunction
-    local seed="$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" kdir drive path code="" darwin=0
+    local seed="$FLTH_MACHINE_DIR/nocloud-seed/seed.iso" kdir drive path code="" darwin=0 seedless=0
     [ "$(uname -s)" != Darwin ] || darwin=1
     name="$(engine_qemu_accel_name)" || return 1
     arch="$(engine_qemu_guest_arch)" || return 1
     accel="$(engine_qemu_accel)" || return 1
+    [ "$(flth_guest_box)" != rpi ] || seedless=1
     case "$arch" in
         x86_64) machine=q35 net=virtio-net-pci ;;
         aarch64)
             machine=virt,highmem=on net=virtio-net-device
-            if [ "$(flth_guest_box)" = rpi ]; then
+            if [ "$seedless" = 1 ]; then
                 # The Pi box has no bootloader: it boots its kernel directly.
                 code=""
             else
@@ -288,10 +289,11 @@ engine_qemu_args() {
             [ "$arch" != aarch64 ] || cpu=max,pauth-impdef=on
             ;;
     esac
-    for path in "$disk" "$seed" "$FLTH_VM_QMP" "$FLTH_VM_CONSOLE_LOG" "$(engine_qemu_socket mon)" "$(engine_qemu_socket ser)" \
+    for path in "$disk" "$FLTH_VM_QMP" "$FLTH_VM_CONSOLE_LOG" "$(engine_qemu_socket mon)" "$(engine_qemu_socket ser)" \
         ${code:+"$code"} ${vars:+"$vars"} "$FLTH_VM_MEM_DIR"; do
         engine_qemu_plain_path "$path" || return 1
     done
+    [ "$seedless" = 1 ] || engine_qemu_plain_path "$seed" || return 1
     printf '%s\n' "qemu-system-$arch" -machine "$machine"
     [ "$name" != tcg ] || printf '%s\n' -accel "$accel"
     printf '%s\n' -cpu "$cpu" \
@@ -307,12 +309,17 @@ engine_qemu_args() {
     # zeroes the guest writes stored as holes. A kept disk is meant to be kept.
     [ "$disposable" = 0 ] || drive="$drive,discard=unmap,detect-zeroes=unmap"
     printf '%s\n' -drive "$drive"
-    if [ "$arch" = aarch64 ]; then
-        # The virt machine has no IDE bus for a CD-ROM.
-        printf '%s\n' -drive "file=$seed,if=none,id=flth-seed,format=raw,readonly=on" \
-            -device virtio-blk-pci,drive=flth-seed
-    else
-        printf '%s\n' -drive "file=$seed,media=cdrom,format=raw,readonly=on"
+    # The Pi box has no cloud-init and uses its shipped key, so it gets no
+    # NoCloud seed disk: a virtio seed would take virtio0 and push the root
+    # disk from /dev/vda to /dev/vdb, breaking the published cmdline's vda2.
+    if [ "$seedless" = 0 ]; then
+        if [ "$arch" = aarch64 ]; then
+            # The virt machine has no IDE bus for a CD-ROM.
+            printf '%s\n' -drive "file=$seed,if=none,id=flth-seed,format=raw,readonly=on" \
+                -device virtio-blk-pci,drive=flth-seed
+        else
+            printf '%s\n' -drive "file=$seed,media=cdrom,format=raw,readonly=on"
+        fi
     fi
     printf '%s\n' -chardev "socket,id=mon0,path=$(engine_qemu_socket mon),server=on,wait=off" \
         -mon chardev=mon0,mode=readline \
@@ -413,10 +420,18 @@ engine_qemu_prepare_disk_tmp() {
     echo "[vm] preparing disk-backed /tmp on the guest base disk" >&2
     engine_up --persist || return 1
     if ! engine_run 'set -e
-test "$(systemctl is-enabled tmp.mount 2>/dev/null || true)" = masked
-case "$(findmnt -n -o FSTYPE -T /tmp)" in tmpfs|ramfs|"") exit 1 ;; esac
+mask_state="$(systemctl is-enabled tmp.mount 2>/dev/null || true)"
+case "$mask_state" in
+    masked|masked-runtime) ;;
+    *) echo "vm: disk scratch: tmp.mount is ${mask_state:-unknown}, not masked" >&2; exit 1 ;;
+esac
+fs="$(findmnt -n -o FSTYPE -T /tmp || true)"
+case "$fs" in
+    tmpfs|ramfs|"") echo "vm: disk scratch: /tmp is ${fs:-unknown}, not disk-backed" >&2; exit 1 ;;
+esac
 sync
-systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff' >&2; then
+systemd-run --quiet --on-active=1s /usr/bin/systemctl poweroff ||
+    { echo "vm: disk scratch: could not request power-off" >&2; exit 1; }' >&2; then
         engine_down --force >&2 || true
         echo "vm: disk scratch preparation could not verify /tmp and request power-off" >&2
         return 1
@@ -435,6 +450,7 @@ engine_up() {
     local disposable=1 base backing disk port state arch firmware vars="" rc=0
     local -a args=()
     [ "${1:-}" = --persist ] && disposable=0
+    flth_guest_box >/dev/null || return 1
     rm -f "$(engine_qemu_up_log)"
     # A LAYER IS THE BASE WHEN ONE IS THERE: its chain is box <- layer <- run
     # disk, and the layer is read-only, so a boot cannot change it.
@@ -611,6 +627,9 @@ engine_qemu_guest_script() {
 engine_qemu_rpi_key() {
     local key="$FLTH_HARNESS/guest-disks/rpi-insecure-key"
     if [ -f "$key" ]; then
+        # Git checks the key out 0644; OpenSSH ignores a private key that
+        # others can read. Secure it before naming it in the SSH config.
+        chmod 600 "$key" || return 1
         printf '%s\n' "$key"
         return 0
     fi
