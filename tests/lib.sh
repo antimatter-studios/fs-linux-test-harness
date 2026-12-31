@@ -57,7 +57,7 @@ require_tool() {
 # require_chore — for the tests that drive a real chore. CI's unit job installs
 # it; a guest has it only when a consumer's setup installs it.
 require_chore() {
-    require_tool chore "install a release (.github/actions/install-chore does it for CI's unit job), or have the guest's setup install it"
+    require_tool chore "install a release (rust-fs-core's install-chore action does it for CI's unit job), or have the guest's setup install it"
 }
 
 # NOTHING A TEST STARTED IS LEFT WHEN IT EXITS (#302), whether it passes, fails or

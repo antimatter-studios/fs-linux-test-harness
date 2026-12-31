@@ -51,6 +51,7 @@ EXPECTED = {
   "macos-host.yml" => { "host" => "macos-arm64" },
   "branch-reap.yml" => {},
   "zfs-vm-disk-trial.yml" => { "trial" => DISK_BUILDER, "publish" => "linux-x64" },
+  "keep-chore.yml" => {},
   "guest-disks.yml" => { "publish" => "linux-x64" },
 }
 # Jobs on GitHub's default hosted runners, with the exact label they use and
