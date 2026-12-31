@@ -61,8 +61,8 @@ action_says 'CHORE_TOKEN: ${{ inputs.token }}' "the run script reads the token f
 action_says 'CHORE_TARBALL: ${{ steps.pin.outputs.tarball }}' "the install step reads the pinned tarball's name"
 action_says 'CHORE_SHA256: ${{ steps.pin.outputs.sha256 }}' "the install step reads the pinned SHA-256"
 action_says 'CHORE_CACHE_DIR: ${{ steps.pin.outputs.dir }}' "the install step reads the cache directory"
-action_says 'uses: actions/cache/restore@v4' "the action restores a cached tarball"
-action_says 'uses: actions/cache/save@v4' "the action saves a verified tarball"
+action_says 'uses: actions/cache/restore@v6' "the action restores a cached tarball"
+action_says 'uses: actions/cache/save@v6' "the action saves a verified tarball"
 action_says "if: steps.restore.outputs.cache-hit != 'true'" "the action saves only when nothing was restored"
 if [ "$(grep -c 'key: ${{ steps.pin.outputs.key }}' "$action")" = 2 ] &&
     [ "$(grep -c 'path: ${{ steps.pin.outputs.dir }}' "$action")" = 2 ]; then
